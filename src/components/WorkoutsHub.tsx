@@ -17,10 +17,13 @@ import {
   Trophy,
   HeartPulse,
   Layers,
-  Edit3
+  Edit3,
+  BookOpen,
+  Check
 } from 'lucide-react';
-import { WorkoutPlan, WorkoutRecord, UserProfile, DailyReadiness, GoalMarathon } from '../types';
+import { WorkoutPlan, WorkoutRecord, UserProfile, DailyReadiness, GoalMarathon, KnowledgeNote, KnowledgeReminder } from '../types';
 import { FeatureFlags } from '../lib/features';
+import { workoutChecklist } from '../lib/knowledgeBase';
 
 /**
  * Тяжёлые модалки и марафоны грузим только при открытии: в первый экран
@@ -66,6 +69,10 @@ interface WorkoutsHubProps {
   /** Марафоны живут в облачном состоянии — бот обновляет их вместе с тренировками. */
   marathons?: GoalMarathon[];
   onUpdateMarathons?: (marathons: GoalMarathon[]) => void;
+  /** Личные шпаргалки: быстрый вход и чек-лист перед тренировкой. */
+  knowledgeNotes?: KnowledgeNote[];
+  knowledgeReminders?: KnowledgeReminder[];
+  onOpenKnowledge?: () => void;
 }
 
 export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
@@ -85,8 +92,13 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
   onMarathonOpened,
   marathons = [],
   onUpdateMarathons,
+  knowledgeNotes = [],
+  knowledgeReminders = [],
+  onOpenKnowledge,
 }) => {
   const [subTab, setSubTab] = useState<'workouts' | 'marathons'>('workouts');
+  const [checkedKnowledge, setCheckedKnowledge] = useState<Set<string>>(() => new Set());
+  const knowledgeChecklist = workoutChecklist(knowledgeNotes, knowledgeReminders);
   const [showNewPlanModal, setShowNewPlanModal] = useState(false);
   const [showReadinessModal, setShowReadinessModal] = useState(false);
   const [expandedRecordId, setExpandedRecordId] = useState<string | null>(null);
@@ -385,6 +397,86 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
             </div>
             <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-emerald-400 group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
           </button>
+          )}
+
+          {/* Личная шпаргалка: быстрый вход в базу знаний и чек-лист перед тренировкой */}
+          {onOpenKnowledge && (
+            <div className="rounded-2xl border border-[#22303f] bg-[#0f1720] p-3">
+              <div className="flex items-start justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenKnowledge}
+                  className="flex min-w-0 items-center gap-2.5 text-left"
+                >
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-300">
+                    <BookOpen className="h-4 w-4" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-xs font-bold text-slate-100">Шпаргалка знаний</span>
+                    <span className="block truncate text-[10px] text-slate-500">
+                      {knowledgeNotes.filter(note => !note.archived).length
+                        ? `${knowledgeNotes.filter(note => !note.archived).length} заметок · проверка ИИ и напоминания`
+                        : 'Запишите то, что узнали, и проверьте формулировки'}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenKnowledge}
+                  className="shrink-0 rounded-lg border border-[#2b3d51] px-2 py-1 text-[9px] font-bold text-slate-400 hover:border-emerald-500/40 hover:text-emerald-300"
+                >
+                  Открыть
+                </button>
+              </div>
+
+              {knowledgeChecklist.length > 0 && (
+                <div className="mt-2 space-y-1 border-t border-[#1b2533] pt-2">
+                  <div className="text-[9px] font-bold uppercase tracking-wider text-amber-300/90">
+                    Перед тренировкой
+                  </div>
+                  {knowledgeChecklist.slice(0, 4).map(note => {
+                    const checked = checkedKnowledge.has(note.id);
+                    return (
+                      <button
+                        key={note.id}
+                        type="button"
+                        onClick={() =>
+                          setCheckedKnowledge(prev => {
+                            const next = new Set(prev);
+                            if (next.has(note.id)) next.delete(note.id);
+                            else next.add(note.id);
+                            return next;
+                          })
+                        }
+                        className="flex w-full items-start gap-2 rounded-lg px-1 py-0.5 text-left hover:bg-[#141f2b]"
+                      >
+                        <span
+                          className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+                            checked
+                              ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
+                              : 'border-[#3a4c60] text-transparent'
+                          }`}
+                        >
+                          <Check className="h-2.5 w-2.5" />
+                        </span>
+                        <span className={`min-w-0 text-[10px] leading-snug ${checked ? 'text-slate-500 line-through' : 'text-slate-300'}`}>
+                          {note.title}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {knowledgeChecklist.length > 4 && (
+                    <button
+                      type="button"
+                      onClick={onOpenKnowledge}
+                      className="text-[9px] font-semibold text-slate-500 hover:text-emerald-300"
+                    >
+                      Ещё {knowledgeChecklist.length - 4}…
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           )}
 
           {/* Widget: recommendation for today */}

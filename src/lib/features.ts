@@ -7,7 +7,7 @@ import { UserProfile } from '../types';
  * прогресс и профиль. Всё, что ниже, включает сам пользователь в настройках —
  * так приложение не выглядит перегруженным для тех, кому нужен простой дневник.
  */
-export type FeatureKey = 'marathons' | 'battles' | 'discipline' | 'ranks' | 'lab' | 'periodization' | 'body';
+export type FeatureKey = 'marathons' | 'battles' | 'discipline' | 'ranks' | 'lab' | 'periodization' | 'body' | 'knowledge';
 
 export type FeatureFlags = Record<FeatureKey, boolean>;
 
@@ -85,6 +85,15 @@ export const FEATURES: FeatureInfo[] = [
       'Появится вкладка «Циклы»: тренировки группируются в блоки, видно общий вес, среднюю тяжесть подходов и рекомендацию, когда переходить к следующему циклу.',
     where: 'Нижнее меню → Циклы',
   },
+  {
+    key: 'knowledge',
+    label: 'База знаний',
+    tabLabel: 'База знаний',
+    description: 'Личные шпаргалки по тренировкам, питанию и восстановлению с проверкой ИИ.',
+    details:
+      'Под кнопкой «Ещё» появится «База знаний»: заметки с категориями, тегами, источниками и историей изменений. ИИ разбирает утверждения по уровню доказательности, а по заметкам можно настроить напоминания.',
+    where: 'Ещё → База знаний',
+  },
 ];
 
 export const DEFAULT_FEATURES: FeatureFlags = {
@@ -95,6 +104,7 @@ export const DEFAULT_FEATURES: FeatureFlags = {
   lab: false,
   periodization: false,
   body: false,
+  knowledge: false,
 };
 
 export const ALL_FEATURES_ON: FeatureFlags = {
@@ -105,6 +115,7 @@ export const ALL_FEATURES_ON: FeatureFlags = {
   lab: true,
   periodization: true,
   body: true,
+  knowledge: true,
 };
 
 export function isAdvancedMode(user?: UserProfile | null): boolean {

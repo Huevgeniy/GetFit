@@ -11,12 +11,17 @@
  */
 import { getLastNotification, listAllUserStates, recordNotification } from './storage.ts';
 
-export type ReminderType = 'workout' | 'morning_log' | 'experiment';
+export type ReminderType = 'workout' | 'morning_log' | 'experiment' | `knowledge:${string}`;
 
 export interface ReminderDecision {
   userId: string;
   type: ReminderType;
   text: string;
+}
+
+export interface ReminderOptions {
+  /** Публичный адрес Mini App — добавляем ссылку в напоминания знаний. */
+  appUrl?: string;
 }
 
 export interface NotificationRunResult {
@@ -42,9 +47,77 @@ const MORNING_WINDOW = { from: 9, to: 12 };
 const EXPERIMENT_WINDOW = { from: 19, to: 22 };
 const COOLDOWN_HOURS = 20;
 
-export function localNow(at: Date = new Date()): { hour: number; dateKey: string } {
+/** Окно доставки для напоминаний знаний: проход планировщика раз в 30 минут. */
+const KNOWLEDGE_WINDOW_MINUTES = 60;
+/** Если в плане нет времени тренировки, считаем её вечерней. */
+const DEFAULT_WORKOUT_TIME = '18:00';
+
+export function localNow(at: Date = new Date()): {
+  hour: number;
+  minute: number;
+  minutes: number;
+  weekday: number;
+  dateKey: string;
+} {
   const shifted = new Date(at.getTime() + tzOffsetHours() * HOUR_MS);
-  return { hour: shifted.getUTCHours(), dateKey: shifted.toISOString().slice(0, 10) };
+  const hour = shifted.getUTCHours();
+  const minute = shifted.getUTCMinutes();
+  const day = shifted.getUTCDay();
+  return {
+    hour,
+    minute,
+    minutes: hour * 60 + minute,
+    weekday: day === 0 ? 7 : day,
+    dateKey: shifted.toISOString().slice(0, 10),
+  };
+}
+
+/** Экранируем пользовательский текст: Telegram получает HTML. */
+export function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** 'HH:MM' → минуты от полуночи. Некорректное значение → null. */
+function parseClock(value: unknown): number | null {
+  const text = String(value || '').trim();
+  if (!/^\d{1,2}:\d{2}$/.test(text)) return null;
+  const [hours, minutes] = text.split(':').map(Number);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+/** Тихие часы: интервал может переходить через полночь. */
+function inQuietHours(reminder: any, nowMinutes: number): boolean {
+  const start = parseClock(reminder?.quietStart);
+  const end = parseClock(reminder?.quietEnd);
+  if (start === null || end === null || start === end) return false;
+  if (start < end) return nowMinutes >= start && nowMinutes < end;
+  return nowMinutes >= start || nowMinutes < end;
+}
+
+function noteExcerpt(content: unknown, limit = 700): string {
+  const text = String(content || '').replace(/\s+/g, ' ').trim();
+  if (text.length <= limit) return text;
+  return `${text.slice(0, limit).trim()}…`;
+}
+
+function knowledgeText(note: any, reminder: any, appUrl?: string): string {
+  const title = escapeHtml(note?.title || 'Заметка');
+  const excerpt = escapeHtml(noteExcerpt(note?.content));
+  const prefix =
+    reminder?.kind === 'pre_workout'
+      ? '🏋️ <b>Перед тренировкой</b>'
+      : reminder?.kind === 'post_workout'
+        ? '🧘 <b>После тренировки</b>'
+        : '📌 <b>Напоминание из базы знаний</b>';
+  const footer = appUrl
+    ? `\n\n<a href="${escapeHtml(appUrl)}">Открыть GetFit → База знаний</a>`
+    : '\n\nОткрой GetFit → «База знаний», чтобы прочитать полностью.';
+  return `${prefix}\n<b>${title}</b>\n\n${excerpt}${footer}`;
 }
 
 const inWindow = (hour: number, window: { from: number; to: number }): boolean =>
@@ -65,13 +138,18 @@ function sameDay(iso: string | undefined, dateKey: string): boolean {
 }
 
 /** Что отправить этому пользователю прямо сейчас. */
-export function decideReminders(userId: string, state: any, now: Date = new Date()): ReminderDecision[] {
+export function decideReminders(
+  userId: string,
+  state: any,
+  now: Date = new Date(),
+  options: ReminderOptions = {},
+): ReminderDecision[] {
   const decisions: ReminderDecision[] = [];
   if (!state || typeof state !== 'object') return decisions;
   // Пользователь может отключить напоминания в профиле
   if (state.user?.notificationsEnabled === false) return decisions;
 
-  const { hour, dateKey } = localNow(now);
+  const { hour, minutes: nowMinutes, weekday, dateKey } = localNow(now);
   const yesterdayKey = dateKeyShifted(-1, now);
 
   const plans = Array.isArray(state.workoutPlans) ? state.workoutPlans : [];
@@ -119,6 +197,73 @@ export function decideReminders(userId: string, state: any, now: Date = new Date
     }
   }
 
+  // 4. Личные напоминания из базы знаний
+  const knowledgeNotes = Array.isArray(state.knowledgeNotes)
+    ? state.knowledgeNotes.filter((note: any) => note?.id && !note.archived)
+    : [];
+  const knowledgeReminders = Array.isArray(state.knowledgeReminders)
+    ? state.knowledgeReminders.filter((reminder: any) => reminder?.id && reminder?.noteId && reminder.enabled !== false)
+    : [];
+
+  if (knowledgeNotes.length && knowledgeReminders.length) {
+    const noteById = new Map(knowledgeNotes.map((note: any) => [String(note.id), note]));
+    const plan = plannedToday[0];
+    const planMinutes = plan ? parseClock(plan.scheduledTime) ?? parseClock(DEFAULT_WORKOUT_TIME)! : null;
+
+    const recentWorkout = workouts.some((workout: any) => {
+      const iso = workout?.completedAt || workout?.date || workout?.startedAt;
+      if (!iso) return false;
+      const timestamp = new Date(iso).getTime();
+      if (Number.isNaN(timestamp)) return false;
+      const elapsed = now.getTime() - timestamp;
+      return elapsed >= 0 && elapsed <= 4 * HOUR_MS;
+    });
+
+    for (const reminder of knowledgeReminders) {
+      const note = noteById.get(String(reminder.noteId));
+      if (!note) continue;
+      if (inQuietHours(reminder, nowMinutes)) continue;
+
+      const kind = String(reminder.kind || 'daily');
+      let due = false;
+
+      if (kind === 'pre_workout') {
+        // "Перед тренировкой" имеет смысл только в день запланированной тренировки.
+        if (planMinutes !== null && !trainedToday) {
+          const lead = Math.min(240, Math.max(0, Number(reminder.leadMinutes) || 60));
+          const target = Math.max(0, planMinutes - lead);
+          due = nowMinutes >= target && nowMinutes < target + KNOWLEDGE_WINDOW_MINUTES;
+        }
+      } else if (kind === 'post_workout') {
+        due = recentWorkout;
+      } else if (kind === 'once') {
+        due = reminder.date === dateKey;
+        if (due) {
+          const scheduled = parseClock(reminder.time) ?? parseClock(DEFAULT_WORKOUT_TIME)!;
+          due = nowMinutes >= scheduled && nowMinutes < scheduled + KNOWLEDGE_WINDOW_MINUTES;
+        }
+      } else {
+        // daily и weekdays: время обязательно, иначе не угадываем.
+        const scheduled = parseClock(reminder.time);
+        if (scheduled !== null) {
+          const days = Array.isArray(reminder.weekdays) ? reminder.weekdays.map(Number) : [];
+          const dayMatches = kind !== 'weekdays' || days.length === 0 || days.includes(weekday);
+          due =
+            dayMatches &&
+            nowMinutes >= scheduled &&
+            nowMinutes < scheduled + KNOWLEDGE_WINDOW_MINUTES;
+        }
+      }
+
+      if (!due) continue;
+      decisions.push({
+        userId,
+        type: `knowledge:${reminder.id}`,
+        text: knowledgeText(note, reminder, options.appUrl),
+      });
+    }
+  }
+
   return decisions;
 }
 
@@ -128,7 +273,7 @@ export function decideReminders(userId: string, state: any, now: Date = new Date
  */
 export async function runNotificationCycle(
   send: (userId: string, text: string) => Promise<boolean | void>,
-  options: { dryRun?: boolean; now?: Date } = {},
+  options: { dryRun?: boolean; now?: Date; appUrl?: string } = {},
 ): Promise<NotificationRunResult> {
   const now = options.now || new Date();
   const dryRun = Boolean(options.dryRun);
@@ -140,7 +285,7 @@ export async function runNotificationCycle(
   for (const user of users) {
     // Напоминания отправляем только тем, кого бот может достать
     if (!user.userId.startsWith('tg:')) continue;
-    for (const decision of decideReminders(user.userId, user.state, now)) {
+    for (const decision of decideReminders(user.userId, user.state, now, { appUrl: options.appUrl })) {
       const last = await getLastNotification(user.userId, decision.type);
       if (last && now.getTime() - new Date(last).getTime() < COOLDOWN_HOURS * HOUR_MS) {
         skippedByCooldown += 1;

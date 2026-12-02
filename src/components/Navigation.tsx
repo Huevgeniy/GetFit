@@ -10,6 +10,7 @@ import {
   Layers,
   Swords,
   PersonStanding,
+  BookOpen,
   MoreHorizontal,
   X,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ export type NavTab =
   | 'ranks'
   | 'discipline'
   | 'body'
+  | 'knowledge'
   | 'profile'
   | 'battles';
 
@@ -100,6 +102,16 @@ export const Navigation: React.FC<NavigationProps> = ({
             label: 'Тело',
             icon: PersonStanding,
             description: featureDescription('body'),
+          },
+        ]
+      : []),
+    ...(features?.knowledge
+      ? [
+          {
+            id: 'knowledge' as NavTab,
+            label: 'База знаний',
+            icon: BookOpen,
+            description: featureDescription('knowledge'),
           },
         ]
       : []),

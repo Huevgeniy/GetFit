@@ -229,7 +229,7 @@ export interface UserProfile {
   /** 'basic' — только четыре базовые вкладки, 'advanced' — плюс включённые разделы. */
   uiMode?: 'basic' | 'advanced';
   /** Какие дополнительные разделы включены в расширенном режиме. */
-  enabledFeatures?: Partial<Record<'marathons' | 'battles' | 'discipline' | 'ranks' | 'lab' | 'periodization' | 'body', boolean>>;
+  enabledFeatures?: Partial<Record<'marathons' | 'battles' | 'discipline' | 'ranks' | 'lab' | 'periodization' | 'body' | 'knowledge', boolean>>;
 }
 
 /** Какие провайдеры ИИ реально настроены на сервере. */
@@ -703,5 +703,112 @@ export interface CustomMetric {
   description?: string;
   values?: Record<string, CustomMetricValue>; // date -> value
   createdAt: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* БАЗА ЗНАНИЙ: личные шпаргалки, проверка ИИ и напоминания            */
+/* ------------------------------------------------------------------ */
+
+export type KnowledgeCategory =
+  | 'recovery'
+  | 'nutrition'
+  | 'training'
+  | 'supplements'
+  | 'sleep'
+  | 'health'
+  | 'other';
+
+export type KnowledgeEvidenceLevel = 'high' | 'moderate' | 'low' | 'very_low' | 'unverified';
+
+export type KnowledgeClaimVerdict = 'supported' | 'mixed' | 'unsupported' | 'personal' | 'unverified';
+
+export interface KnowledgeSource {
+  id?: string;
+  title: string;
+  url?: string;
+  pmid?: string;
+  doi?: string;
+  year?: string;
+  evidenceLevel?: KnowledgeEvidenceLevel;
+  /** Короткое пояснение, что именно подтверждает источник. */
+  note?: string;
+}
+
+export interface KnowledgeClaimReview {
+  id: string;
+  quote: string;
+  verdict: KnowledgeClaimVerdict;
+  evidenceLevel: KnowledgeEvidenceLevel;
+  explanation: string;
+  suggestedRewrite?: string;
+  sources: KnowledgeSource[];
+}
+
+export interface KnowledgeAiReview {
+  id: string;
+  createdAt: string;
+  /** model — проверка по знаниям модели; retrieval — с подтянутыми статьями. */
+  mode: 'model' | 'retrieval';
+  provider?: string;
+  summary: string;
+  claims: KnowledgeClaimReview[];
+  /** Общее предупреждение: что проверить у специалиста или в первоисточнике. */
+  disclaimer?: string;
+}
+
+export interface KnowledgeRevisionSnapshot {
+  title: string;
+  content: string;
+  category: KnowledgeCategory;
+  tags: string[];
+  sources: KnowledgeSource[];
+}
+
+export interface KnowledgeRevision {
+  id: string;
+  createdAt: string;
+  reason: 'created' | 'edited' | 'ai_applied' | 'restored' | 'imported';
+  snapshot: KnowledgeRevisionSnapshot;
+}
+
+export interface KnowledgeNote {
+  id: string;
+  title: string;
+  content: string;
+  category: KnowledgeCategory;
+  tags: string[];
+  status: 'draft' | 'ai_checked' | 'needs_review';
+  archived: boolean;
+  pinned: boolean;
+  linkedExerciseIds: string[];
+  linkedCycleIds: string[];
+  sources: KnowledgeSource[];
+  aiReview?: KnowledgeAiReview | null;
+  lastVerifiedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  revisions: KnowledgeRevision[];
+}
+
+export type KnowledgeReminderKind = 'daily' | 'weekdays' | 'pre_workout' | 'post_workout' | 'once';
+
+export interface KnowledgeReminder {
+  id: string;
+  noteId: string;
+  kind: KnowledgeReminderKind;
+  enabled: boolean;
+  /** Время в формате HH:MM для daily / weekdays / once. */
+  time?: string;
+  /** Дни недели: 1 — понедельник, 7 — воскресенье. */
+  weekdays?: number[];
+  /** Дата для разового напоминания: YYYY-MM-DD. */
+  date?: string;
+  /** За сколько минут до тренировки (для pre_workout). */
+  leadMinutes?: number;
+  /** Тихие часы: в этом интервале напоминание не показывается. */
+  quietStart?: string;
+  quietEnd?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 

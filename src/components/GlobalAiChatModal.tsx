@@ -18,9 +18,10 @@ import {
   Ruler,
   FlaskConical
 } from 'lucide-react';
-import { UserProfile } from '../types';
+import { KnowledgeNote, UserProfile } from '../types';
 import { AiSettingsModal } from './AiSettingsModal';
 import { apiFetch } from '../lib/api';
+import { emptyKnowledgeNote, makeRevision, noteMatchesQuery } from '../lib/knowledgeBase';
 
 interface ActionExecuted {
   type: string;
@@ -51,6 +52,9 @@ interface GlobalAiChatModalProps {
   onCreateExperiment?: (title: string, hypothesis: string, dependentMetric?: string, independentMetrics?: string[], durationDays?: number) => void;
   /** Отмечает день активного цикла по сообщению в чате. */
   onFixCycleWorkout?: (note: string) => { label: string; details: string } | null;
+  /** Личные заметки: поиск и создание прямо из чата. */
+  knowledgeNotes?: KnowledgeNote[];
+  onCreateKnowledgeNote?: (note: KnowledgeNote) => void;
 }
 
 export const GlobalAiChatModal: React.FC<GlobalAiChatModalProps> = ({
@@ -65,6 +69,8 @@ export const GlobalAiChatModal: React.FC<GlobalAiChatModalProps> = ({
   onLogDailyState,
   onCreateExperiment,
   onFixCycleWorkout,
+  knowledgeNotes = [],
+  onCreateKnowledgeNote,
 }) => {
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -170,6 +176,96 @@ export const GlobalAiChatModal: React.FC<GlobalAiChatModalProps> = ({
 
     setMessages(prev => [...prev, userMsg]);
     if (!textToSend) setInput('');
+
+    // База знаний: поиск и создание заметок без обращения к внешнему ИИ.
+    const mentionsKnowledge = /(заметк|шпаргалк|баз[аеуы]\s+знаний|базы\s+знаний)/i.test(text);
+    const createKnowledge = mentionsKnowledge && /(запиши|сохрани|добавь|зафиксируй|создай)/i.test(text);
+
+    if (createKnowledge && onCreateKnowledgeNote) {
+      const stripped = text
+        .replace(/^(?:запиши|сохрани|добавь|зафиксируй|создай)\s*/i, '')
+        .replace(/^(?:в\s+)?(?:баз[аеуы]\s+знаний|шпаргалк[уе]?|заметк[уи]?)\s*[:,—-]?\s*/i, '')
+        .trim();
+      if (stripped.length < 3) {
+        setMessages(prev => [
+          ...prev,
+          {
+            id: `ai_${Date.now()}`,
+            sender: 'ai',
+            text: 'Что именно записать? Напишите факт или мысль после двоеточия — я создам черновик заметки, а вы сможете проверить её ИИ.',
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+        ]);
+        return;
+      }
+      const firstLine = stripped.split(/[\n.!?]/)[0].trim();
+      const note = emptyKnowledgeNote({
+        title: firstLine.slice(0, 80) || 'Заметка из чата',
+        content: stripped,
+        category: /саун|бан|хамам|восстанов|сон|пульс/i.test(stripped)
+          ? 'recovery'
+          : /углевод|белк|жир|клетчат|вод[аы]|еда|питан/i.test(stripped)
+            ? 'nutrition'
+            : /жим|присед|тяг|подход|техник|трениров/i.test(stripped)
+              ? 'training'
+              : 'other',
+        tags: ['из чата'],
+      });
+      onCreateKnowledgeNote({ ...note, revisions: [makeRevision(note, 'created')] });
+      setMessages(prev => [
+        ...prev,
+        {
+          id: `ai_${Date.now()}`,
+          sender: 'ai',
+          text: `Добавил черновик в базу знаний: «${note.title}».\n\nОткройте раздел «База знаний», чтобы уточнить текст, добавить источники и проверить утверждения ИИ.`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
+      return;
+    }
+
+    if (mentionsKnowledge) {
+      const query = text
+        .replace(/(что|найди|покажи|напомни|прочитай|у меня|записано|записывал|есть|в|во|по|о|об|моей|моих|заметках|заметки|заметка|базе|базы|знаний|шпаргалке|шпаргалка)/gi, ' ')
+        .replace(/[?!.,:;]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const matches = knowledgeNotes
+        .filter(note => !note.archived)
+        .filter(note => noteMatchesQuery(note, query))
+        .slice(0, 5);
+      if (!matches.length) {
+        setMessages(prev => [
+          ...prev,
+          {
+            id: `ai_${Date.now()}`,
+            sender: 'ai',
+            text: query
+              ? `В базе знаний пока нет заметок по запросу «${query}». Можете добавить: «запиши в базу знаний: …».`
+              : 'В базе знаний пока нет заметок. Начните с «запиши в базу знаний: …» или откройте раздел в «Ещё».',
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+        ]);
+        return;
+      }
+      const body = matches
+        .map((note, index) => {
+          const snippet = note.content.replace(/\s+/g, ' ').slice(0, 220);
+          const verification = note.status === 'ai_checked' ? ' · проверено ИИ' : '';
+          return `${index + 1}. «${note.title}»${verification}\n${snippet}${note.content.length > 220 ? '…' : ''}`;
+        })
+        .join('\n\n');
+      setMessages(prev => [
+        ...prev,
+        {
+          id: `ai_${Date.now()}`,
+          sender: 'ai',
+          text: `Нашёл в базе знаний${query ? ` по запросу «${query}»` : ''}:\n\n${body}\n\nПолный текст и напоминания — в разделе «База знаний».`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
+      return;
+    }
 
     // Активный цикл: «сделал тренировку по циклу, зафиксируй» — без похода в ИИ.
     const mentionsCycle = /цикл/i.test(text);

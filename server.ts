@@ -34,7 +34,14 @@ import {
   type BattleRecord,
   type SharedTemplateRecord,
 } from './server/storage.ts';
-import { runNotificationCycle } from './server/notifications.ts';
+import { escapeHtml, runNotificationCycle } from './server/notifications.ts';
+import {
+  KNOWLEDGE_CATEGORY_LABELS,
+  buildKnowledgeDraft,
+  knowledgeScheduleLabel,
+  noteMatchesText,
+  parseKnowledgeDraftCommand,
+} from './server/knowledge.ts';
 import { extractInBodyNumbers } from './server/inbody.ts';
 import {
   clearPendingActions,
@@ -213,6 +220,26 @@ async function callUnifiedAI(options: CallAIOptions): Promise<CallAIResult> {
   return { text: '', provider: 'heuristic' };
 }
 
+/** Модели иногда оборачивают JSON в ```json — вытаскиваем объект максимально мягко. */
+function parseJsonLoose(raw: string): any | null {
+  if (!raw) return null;
+  const text = String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  try {
+    return JSON.parse(text);
+  } catch {
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(text.slice(start, end + 1));
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
 /**
  * Доступна ли база. false — сервер работает, но данные недоступны
  * (например, бесплатный проект Supabase ушёл в паузу).
@@ -275,7 +302,9 @@ function scheduleReminders(): void {
     if (running || !storageReady) return;
     running = true;
     try {
-      const result = await runNotificationCycle((userId, text) => notifyTelegramUser(userId, text), {});
+      const result = await runNotificationCycle((userId, text) => notifyTelegramUser(userId, text), {
+        appUrl: PUBLIC_APP_URL,
+      });
       if (result.sent.length > 0) {
         console.log(`[notify] плановый проход: отправлено ${result.sent.length}`);
       }
@@ -476,7 +505,7 @@ async function handleNotificationRun(req: express.Request, res: express.Response
   try {
     const result = await runNotificationCycle(
       (userId, text) => notifyTelegramUser(userId, text),
-      { dryRun },
+      { dryRun, appUrl: PUBLIC_APP_URL },
     );
     console.log(
       `[notify] проверено ${result.checkedUsers}, к отправке ${result.due.length}, ` +
@@ -2029,6 +2058,165 @@ app.post('/api/ai/experiment-analyze', async (req, res) => {
   }
 });
 
+/**
+ * Проверка заметки базы знаний по утверждениям.
+ *
+ * Принципы:
+ * - ИИ не переписывает заметку, а возвращает разбор и предложенную формулировку;
+ * - никаких выдуманных PMID/DOI: если источника нет, поле остаётся пустым;
+ * - уровни доказательности и вердикты нормализуются на сервере;
+ * - при отсутствии ключа ИИ честно отвечаем 503, а не выдаём «псевдопроверку».
+ */
+app.post('/api/knowledge/verify', async (req, res) => {
+  try {
+    const { title, content, category, tags, userProfile } = req.body || {};
+    const noteTitle = String(title || '').trim();
+    const noteContent = String(content || '').trim();
+    if (!noteTitle && !noteContent) {
+      return res.status(400).json({ error: 'empty_note', message: 'Нужен заголовок или текст заметки.' });
+    }
+    if (noteContent.length > 12000) {
+      return res.status(400).json({ error: 'too_long', message: 'Текст заметки слишком длинный для проверки.' });
+    }
+
+    const systemInstruction = `Ты — научный редактор базы знаний GetFit по тренировкам, питанию и восстановлению.
+Твоя задача — проверить личную заметку пользователя и разобрать её на отдельные утверждения (claims).
+
+ПРАВИЛА:
+1. Разделяй текст на атомарные утверждения. Не объединяй разные факты в один claim.
+2. Для каждого утверждения укажи:
+   - verdict: "supported" (подтверждено), "mixed" (частично/упрощение), "unsupported" (не подтверждено), "personal" (личный опыт, не научный факт), "unverified" (не хватает данных).
+   - evidenceLevel: "high", "moderate", "low", "very_low", "unverified".
+   - explanation: простыми словами, что подтверждается, а что упрощено. Без медицинских диагнозов.
+   - suggestedRewrite: аккуратная формулировка без причинных упрощений и мегадоз. Если утверждение корректно, можно оставить пустым.
+   - sources: только реальные источники, в которых ты уверен. Не выдумывай PMID, DOI и названия статей. Если не уверен — пустой массив.
+3. Не используй «детокс», «шлаки», «разгон метаболизма», «блокировку кортизола», «мегадозы» и псевдодиагнозы.
+4. Отделяй личный опыт от научных данных. Если пользователь пишет «мне помогает» — это personal, а не supported.
+5. Не давай медицинских назначений. Красные флаги (температура, боль в груди, обморок, высокое давление) отмечай как повод обратиться к врачу.
+6. Если текст содержит опасное или противопоказанное утверждение — verdict "unsupported" или "mixed" и объясни риск.
+7. Пиши по-русски, кратко и по делу.
+
+Формат ответа СТРОГО JSON:
+{
+  "summary": "1–2 предложения: общий вывод по заметке",
+  "claims": [
+    {
+      "quote": "точная цитата из заметки",
+      "verdict": "supported|mixed|unsupported|personal|unverified",
+      "evidenceLevel": "high|moderate|low|very_low|unverified",
+      "explanation": "что подтверждается и где упрощение",
+      "suggestedRewrite": "более корректная формулировка или пустая строка",
+      "sources": [{"title": "название", "url": "https://...", "pmid": "", "note": "что подтверждает"}]
+    }
+  ],
+  "disclaimer": "короткое предупреждение, если тема касается здоровья"
+}`;
+
+    const prompt = `Заметка пользователя:
+Заголовок: "${noteTitle}"
+Раздел: ${String(category || 'other')}
+Теги: ${JSON.stringify(Array.isArray(tags) ? tags.slice(0, 20) : [])}
+
+Текст:
+"""
+${noteContent}
+"""
+
+Разбери заметку на утверждения и верни строго JSON по схеме. Цитаты должны быть дословными фрагментами текста.`;
+
+    const aiResult = await callUnifiedAI({
+      systemInstruction,
+      prompt,
+      isJson: true,
+      temperature: 0.2,
+      userProfile,
+      preferGroq: true,
+    });
+
+    if (!aiResult.text) {
+      return res.status(503).json({
+        error: 'ai_unavailable',
+        message: 'Проверка ИИ недоступна: на сервере не настроен ключ Gemini или Groq.',
+      });
+    }
+
+    const parsed = parseJsonLoose(aiResult.text);
+    if (!parsed || !Array.isArray(parsed.claims)) {
+      return res.status(502).json({
+        error: 'bad_ai_response',
+        message: 'ИИ вернул ответ в неожиданном формате. Попробуйте ещё раз.',
+      });
+    }
+
+    const verdicts = new Set(['supported', 'mixed', 'unsupported', 'personal', 'unverified']);
+    const levels = new Set(['high', 'moderate', 'low', 'very_low', 'unverified']);
+    const cleanSources = (rawSources: any): any[] => {
+      if (!Array.isArray(rawSources)) return [];
+      return rawSources
+        .slice(0, 8)
+        .map((source: any) => {
+          if (!source || typeof source !== 'object') return null;
+          const title = String(source.title || '').trim();
+          if (!title) return null;
+          // Не принимаем javascript:/data: и прочие схемы, оставляем только http(s).
+          const rawUrl = String(source.url || '').trim().slice(0, 500);
+          const url = /^https?:\/\/[^\s]+$/i.test(rawUrl) ? rawUrl : undefined;
+          // PMID — только цифры, DOI — только правдоподобный формат.
+          const rawPmid = String(source.pmid || '').trim();
+          const pmid = /^\d{4,9}$/.test(rawPmid) ? rawPmid : undefined;
+          const rawDoi = String(source.doi || '').trim();
+          const doi = /^10\.\d{4,9}\/\S{3,200}$/i.test(rawDoi) ? rawDoi.slice(0, 160) : undefined;
+          return {
+            title: title.slice(0, 300),
+            url,
+            pmid,
+            doi,
+            note: String(source.note || '').trim().slice(0, 400) || undefined,
+            evidenceLevel: levels.has(String(source.evidenceLevel))
+              ? String(source.evidenceLevel)
+              : 'unverified',
+          };
+        })
+        .filter(Boolean);
+    };
+
+    const claims = parsed.claims
+      .slice(0, 20)
+      .map((claim: any) => {
+        if (!claim || typeof claim !== 'object') return null;
+        const quote = String(claim.quote || '').trim().slice(0, 800);
+        if (!quote) return null;
+        return {
+          quote,
+          verdict: verdicts.has(String(claim.verdict)) ? String(claim.verdict) : 'unverified',
+          evidenceLevel: levels.has(String(claim.evidenceLevel)) ? String(claim.evidenceLevel) : 'unverified',
+          explanation: String(claim.explanation || '').trim().slice(0, 2000),
+          suggestedRewrite: String(claim.suggestedRewrite || '').trim().slice(0, 2000),
+          sources: cleanSources(claim.sources),
+        };
+      })
+      .filter(Boolean);
+
+    if (!claims.length) {
+      return res.status(502).json({
+        error: 'no_claims',
+        message: 'ИИ не выделил проверяемые утверждения. Добавьте конкретики в текст заметки.',
+      });
+    }
+
+    res.json({
+      summary: String(parsed.summary || '').trim().slice(0, 2000),
+      claims,
+      disclaimer: String(parsed.disclaimer || '').trim().slice(0, 1000),
+      mode: 'model',
+      aiProvider: aiResult.provider,
+    });
+  } catch (err: any) {
+    console.error('Knowledge verify error:', err?.message || err);
+    res.status(500).json({ error: 'verify_failed', message: 'Не удалось проверить заметку.' });
+  }
+});
+
 // 📊 Periodization Blocks & Cycles API
 app.get('/api/cycles', async (req, res) => {
   try {
@@ -2286,7 +2474,7 @@ async function handleTelegramUpdate(token: string, update: any) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: chatId,
-        text: `📖 **Команды GetFit:**\n\n/start — Открыть главное меню и мини-приложение\n/help — Справка и возможности\n/ranks — Нормативы и спортивные разряды\n/dishes — Мои сохранённые блюда\n/diag — Проверить, почему не открывается приложение\n\nМожно также писать данные обычным текстом. Я покажу, что понял, и запишу после слова «внеси». Например: «жим 100 на 5, 3 подхода, шаги 12000, спал 7 часов, съел овсянку». Потом напиши «внеси».`,
+        text: `📖 **Команды GetFit:**\n\n/start — Открыть главное меню и мини-приложение\n/help — Справка и возможности\n/ranks — Нормативы и спортивные разряды\n/dishes — Мои сохранённые блюда\n/notes — Заметки в базе знаний\n/note <запрос> — Найти заметку\n/remind — Активные напоминания\n/diag — Проверить, почему не открывается приложение\n\nМожно также писать данные обычным текстом. Я покажу, что понял, и запишу после слова «внеси». Например: «жим 100 на 5, 3 подхода, шаги 12000, спал 7 часов, съел овсянку». Потом напиши «внеси».\n\nБаза знаний: «запиши в базу знаний: сауна после лёгкой тренировки помогает расслабиться». Черновик появится в приложении, где его можно проверить ИИ.`,
         parse_mode: 'Markdown',
         reply_markup: {
           inline_keyboard: [
@@ -2338,6 +2526,162 @@ async function handleTelegramUpdate(token: string, update: any) {
       });
     } catch (err: any) {
       console.error('[telegram] dishes list:', err?.message);
+    }
+    return;
+  }
+
+  if (/^\/notes(?:\s|$)/i.test(text)) {
+    try {
+      const stored = await getUserState(`tg:${chatId}`);
+      const state: any = stored?.state || {};
+      const notes = Array.isArray(state.knowledgeNotes)
+        ? state.knowledgeNotes.filter((note: any) => note?.id && !note.archived)
+        : [];
+      const reminders = Array.isArray(state.knowledgeReminders) ? state.knowledgeReminders : [];
+      if (!notes.length) {
+        await telegramApi(token, 'sendMessage', {
+          chat_id: chatId,
+          text:
+            '📚 <b>База знаний пока пуста</b>\n\n' +
+            'Создать заметку можно прямо здесь:\n' +
+            '<code>запиши в базу знаний: сауна после лёгкой тренировки помогает расслабиться, но при плохом самочувствии лучше отложить</code>\n\n' +
+            'Потом открой приложение → «Ещё» → «База знаний», чтобы добавить источники, проверить утверждения ИИ и настроить напоминания.',
+          parse_mode: 'HTML',
+        });
+        return;
+      }
+      const sorted = [...notes].sort((a: any, b: any) => {
+        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+        return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+      });
+      const lines = sorted.slice(0, 15).map((note: any, index: number) => {
+        const category = KNOWLEDGE_CATEGORY_LABELS[String(note.category)] || 'Другое';
+        const count = reminders.filter(
+          (reminder: any) => reminder?.noteId === note.id && reminder.enabled !== false,
+        ).length;
+        const marks = [
+          note.pinned ? '📌' : '',
+          count ? `⏰${count}` : '',
+          note.status === 'ai_checked' ? '✅' : note.status === 'needs_review' ? '⚠️' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        return `${index + 1}. <b>${escapeHtml(note.title || 'Без названия')}</b> — ${category}${marks ? ` ${marks}` : ''}`;
+      });
+      await telegramApi(token, 'sendMessage', {
+        chat_id: chatId,
+        text:
+          `📚 <b>База знаний</b> · ${notes.length} заметок\n\n${lines.join('\n')}` +
+          (notes.length > 15 ? `\n\n…и ещё ${notes.length - 15}` : '') +
+          '\n\nПоиск: <code>/note сауна</code>\nПолный текст: открой GetFit → «База знаний».',
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+      });
+    } catch (err: any) {
+      console.error('[telegram] notes list:', err?.message);
+    }
+    return;
+  }
+
+  if (/^\/note(?:\s|$)/i.test(text)) {
+    try {
+      const stored = await getUserState(`tg:${chatId}`);
+      const state: any = stored?.state || {};
+      const notes = Array.isArray(state.knowledgeNotes)
+        ? state.knowledgeNotes.filter((note: any) => note?.id && !note.archived)
+        : [];
+      const query = text.replace(/^\/note\s*/i, '').trim();
+      if (!notes.length) {
+        await telegramApi(token, 'sendMessage', {
+          chat_id: chatId,
+          text: '📚 В базе знаний пока нет заметок. Напишите: «запиши в базу знаний: …».',
+          parse_mode: 'HTML',
+        });
+        return;
+      }
+      const matches = notes
+        .filter((note: any) => noteMatchesText(note, query))
+        .sort((a: any, b: any) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
+        .slice(0, 3);
+      if (!matches.length) {
+        await telegramApi(token, 'sendMessage', {
+          chat_id: chatId,
+          text: `🔎 По запросу «${escapeHtml(query)}» ничего не нашёл.\n\nПопробуйте другое слово или откройте список: /notes`,
+          parse_mode: 'HTML',
+        });
+        return;
+      }
+      const body = matches
+        .map((note: any, index: number) => {
+          const category = KNOWLEDGE_CATEGORY_LABELS[String(note.category)] || 'Другое';
+          const tags = Array.isArray(note.tags) && note.tags.length
+            ? `\n<i>${note.tags.slice(0, 6).map((tag: string) => `#${escapeHtml(tag)}`).join(' ')}</i>`
+            : '';
+          const content = String(note.content || '').replace(/\s+/g, ' ').trim();
+          const excerpt = content.length > 700 ? `${content.slice(0, 700)}…` : content;
+          const sources = Array.isArray(note.sources) && note.sources.length
+            ? `\n\n<b>Источники:</b> ${note.sources
+                .slice(0, 4)
+                .map((source: any) => escapeHtml(source?.title || ''))
+                .filter(Boolean)
+                .join('; ')}`
+            : '';
+          const checked = note.status === 'ai_checked' ? '\n✅ Проверено ИИ' : note.status === 'needs_review' ? '\n⚠️ Есть вопросы после проверки' : '';
+          return `📄 <b>${escapeHtml(note.title || 'Без названия')}</b> · ${category}${checked}\n${escapeHtml(excerpt)}${tags}${sources}`;
+        })
+        .join('\n\n———\n\n');
+      await telegramApi(token, 'sendMessage', {
+        chat_id: chatId,
+        text: body + (matches.length > 1 ? '\n\nПоказаны первые совпадения.' : ''),
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+      });
+    } catch (err: any) {
+      console.error('[telegram] note search:', err?.message);
+    }
+    return;
+  }
+
+  if (/^\/remind(?:\s|$)/i.test(text)) {
+    try {
+      const stored = await getUserState(`tg:${chatId}`);
+      const state: any = stored?.state || {};
+      const notes = Array.isArray(state.knowledgeNotes)
+        ? state.knowledgeNotes.filter((note: any) => note?.id && !note.archived)
+        : [];
+      const noteById = new Map(notes.map((note: any) => [note.id, note]));
+      const query = text.replace(/^\/remind\s*/i, '').trim();
+      const reminders = (Array.isArray(state.knowledgeReminders) ? state.knowledgeReminders : [])
+        .filter((reminder: any) => reminder?.noteId && reminder.enabled !== false && noteById.has(reminder.noteId))
+        .filter((reminder: any) => !query || noteMatchesText(noteById.get(reminder.noteId), query))
+        .slice(0, 20);
+      if (!reminders.length) {
+        await telegramApi(token, 'sendMessage', {
+          chat_id: chatId,
+          text:
+            '⏰ <b>Активных напоминаний нет</b>\n\n' +
+            'Открой GetFit → «База знаний» → у заметки нажми 🔔. Можно настроить каждый день, по дням недели, перед тренировкой, после тренировки или разово.',
+          parse_mode: 'HTML',
+        });
+        return;
+      }
+      const lines = reminders.map((reminder: any) => {
+        const note: any = noteById.get(reminder.noteId);
+        const quiet = reminder.quietStart && reminder.quietEnd
+          ? ` · тихие часы ${escapeHtml(reminder.quietStart)}–${escapeHtml(reminder.quietEnd)}`
+          : '';
+        return `• <b>${escapeHtml(note?.title || 'Заметка')}</b> — ${escapeHtml(knowledgeScheduleLabel(reminder))}${quiet}`;
+      });
+      await telegramApi(token, 'sendMessage', {
+        chat_id: chatId,
+        text:
+          `⏰ <b>Напоминания из базы знаний</b>\n\n${lines.join('\n')}\n\n` +
+          'В приложении они показываются в выбранное время; здесь бот присылает их в пределах часа после назначенного времени. Изменить расписание — в приложении.',
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+      });
+    } catch (err: any) {
+      console.error('[telegram] reminders list:', err?.message);
     }
     return;
   }
@@ -2415,37 +2759,55 @@ async function handleTelegramUpdate(token: string, update: any) {
       let answeredDirectly = false;
 
       if (!bareIngest && !wantsCancel) {
-        // Сохранение блюда разбираем сами: модель может «поплыть» в цифрах.
-        const dishSave = parseDishSaveCommand(text);
-        if (dishSave) {
-          const result = await ingestBotTurn({
-            userId,
-            userName: msg.from?.first_name,
-            username: msg.from?.username,
-            text,
-            actions: [dishSave],
-            wantsSave: false,
-          });
-          aiReply = result.notices.length
-            ? result.notices.join('\n\n')
-            : 'Не хватило данных для сохранения блюда. Напишите название, граммовку и БЖУ, например: «Запомни блюдо завтрак стандартный: 500 г, 600 ккал, 35 белка, 20 жиров, 60 углеводов».';
+        // «Запиши в базу знаний: …» создаёт черновик без обращения к ИИ.
+        const knowledgeDraftText = parseKnowledgeDraftCommand(text);
+        if (knowledgeDraftText !== null) {
+          if (knowledgeDraftText.length < 3) {
+            aiReply =
+              'Что записать в базу знаний? Напишите факт или мысль после двоеточия, например:\n' +
+              '«запиши в базу знаний: сауна после лёгкой тренировки помогает расслабиться, но при плохом самочувствии лучше отложить»';
+          } else {
+            const draft = buildKnowledgeDraft(knowledgeDraftText);
+            const existingNotes = Array.isArray(state.knowledgeNotes) ? state.knowledgeNotes : [];
+            await saveUserState(userId, { ...state, knowledgeNotes: [draft, ...existingNotes] });
+            aiReply =
+              `📚 Черновик добавлен в базу знаний\n«${draft.title}»\n\n` +
+              'Открой приложение → «Ещё» → «База знаний», чтобы уточнить текст, добавить источники, проверить утверждения ИИ и настроить напоминания.';
+          }
           answeredDirectly = true;
         } else {
-          // Вопросы по своим данным отвечаем сразу и точно, без ИИ.
-          const directAnswer = answerDataQuestion(text, state);
-          if (directAnswer) {
-            aiReply = directAnswer;
+          // Сохранение блюда разбираем сами: модель может «поплыть» в цифрах.
+          const dishSave = parseDishSaveCommand(text);
+          if (dishSave) {
+            const result = await ingestBotTurn({
+              userId,
+              userName: msg.from?.first_name,
+              username: msg.from?.username,
+              text,
+              actions: [dishSave],
+              wantsSave: false,
+            });
+            aiReply = result.notices.length
+              ? result.notices.join('\n\n')
+              : 'Не хватило данных для сохранения блюда. Напишите название, граммовку и БЖУ, например: «Запомни блюдо завтрак стандартный: 500 г, 600 ккал, 35 белка, 20 жиров, 60 углеводов».';
             answeredDirectly = true;
           } else {
-            const nliResult = await processNaturalLanguageInput(
-              text,
-              state.user,
-              undefined,
-              dataContext,
-              savedFoods,
-            );
-            aiReply = nliResult.reply;
-            nliActions = nliResult.actions || [];
+            // Вопросы по своим данным отвечаем сразу и точно, без ИИ.
+            const directAnswer = answerDataQuestion(text, state);
+            if (directAnswer) {
+              aiReply = directAnswer;
+              answeredDirectly = true;
+            } else {
+              const nliResult = await processNaturalLanguageInput(
+                text,
+                state.user,
+                undefined,
+                dataContext,
+                savedFoods,
+              );
+              aiReply = nliResult.reply;
+              nliActions = nliResult.actions || [];
+            }
           }
         }
       }
@@ -2605,6 +2967,9 @@ async function initTelegramBot() {
             commands: [
               { command: 'start', description: 'Запустить GetFit Mini App' },
               { command: 'help', description: 'Справка и команды' },
+              { command: 'notes', description: 'Заметки в базе знаний' },
+              { command: 'note', description: 'Найти заметку: /note запрос' },
+              { command: 'remind', description: 'Активные напоминания' },
               { command: 'ranks', description: 'Таблица нормативов и разрядов' },
               { command: 'diag', description: 'Проверить, почему не открывается приложение' },
             ],

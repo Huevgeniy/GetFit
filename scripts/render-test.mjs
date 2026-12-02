@@ -207,6 +207,11 @@ const baseProps = {
   friends: [],
   bets: [],
   foodsDatabase: [],
+  // База знаний: пустые коллекции вместо заглушки-функции.
+  notes: [],
+  reminders: [],
+  linkedExercises: [],
+  linkedCycles: [],
   // WorkoutsHub ждёт null, а не объект: иначе падает на activeWorkoutPlan.exercises[0]
   activeWorkoutPlan: null,
   // AiWorkoutLive требует план целиком
@@ -247,6 +252,7 @@ const screens = [
   'WorkoutTemplateModal',
   'SavedTemplatesModal',
   'DailyReadinessModal',
+  'KnowledgeBaseView',
 ];
 
 const broken = [];
@@ -314,6 +320,7 @@ const advancedUser = {
     lab: true,
     periodization: true,
     body: true,
+    knowledge: true,
   },
 };
 const advancedProfileHtml = renderToString(
@@ -329,6 +336,7 @@ check(
     'Тело и биомеханика',
     'Лаборатория привычек',
     'Циклы тренировок',
+    'База знаний',
   ].every((label) => advancedProfileHtml.includes(label)),
 );
 check(
@@ -362,6 +370,93 @@ check(
 check(
   'экран «Тело» показывает динамику и историю',
   bodyHtml.includes('Динамика') && bodyHtml.includes('История замеров'),
+);
+
+// --- База знаний: заметки, напоминания и проверка ИИ ---
+const KnowledgeViewMod = require_(path.join(outDir, 'components', 'KnowledgeBaseView.js'));
+const knowledgeNow = new Date().toISOString();
+const knowledgeNote = {
+  id: 'note_render',
+  title: 'Сауна после лёгкой тренировки',
+  content: 'Пей воду и не иди в сауну при плохом самочувствии.',
+  category: 'recovery',
+  tags: ['сауна', 'вода'],
+  status: 'ai_checked',
+  archived: false,
+  pinned: true,
+  linkedExerciseIds: [],
+  linkedCycleIds: [],
+  sources: [{ id: 'src_render', title: 'PubMed', url: 'https://pubmed.ncbi.nlm.nih.gov/' }],
+  aiReview: {
+    id: 'review_render',
+    createdAt: knowledgeNow,
+    mode: 'model',
+    provider: 'test',
+    summary: 'Формулировки корректны.',
+    claims: [
+      {
+        id: 'claim_render',
+        quote: 'Пей воду',
+        verdict: 'supported',
+        evidenceLevel: 'moderate',
+        explanation: 'Потоотделение увеличивает потребность в воде.',
+        sources: [],
+      },
+    ],
+  },
+  lastVerifiedAt: knowledgeNow,
+  createdAt: knowledgeNow,
+  updatedAt: knowledgeNow,
+  revisions: [],
+};
+const knowledgeReminder = {
+  id: 'rem_render',
+  noteId: 'note_render',
+  kind: 'daily',
+  enabled: true,
+  weekdays: [1, 2, 3, 4, 5, 6, 7],
+  quietStart: '23:00',
+  quietEnd: '08:00',
+  createdAt: knowledgeNow,
+  updatedAt: knowledgeNow,
+};
+const knowledgeHtml = renderToString(
+  React.createElement(
+    KnowledgeViewMod.KnowledgeBaseView,
+    propsFor({
+      notes: [knowledgeNote],
+      reminders: [knowledgeReminder],
+      onChangeNotes: noop,
+      onChangeReminders: noop,
+    }),
+  ),
+);
+check(
+  'экран «База знаний» показывает заголовок, поиск и разделы',
+  ['База знаний', 'Поиск по заметкам', 'Восстановление', 'Питание', 'Тренировки'].every((label) =>
+    knowledgeHtml.includes(label),
+  ),
+  knowledgeHtml.slice(0, 220),
+);
+// React SSR вставляет <!-- --> между текстовыми узлами, поэтому для проверок
+// склеиваем соседние куски текста.
+const knowledgePlain = knowledgeHtml.replace(/<!-- -->/g, '');
+check(
+  'заметка отображается с тегами, источником и проверкой',
+  knowledgePlain.includes('Сауна после лёгкой тренировки') &&
+    knowledgePlain.includes('#сауна') &&
+    knowledgePlain.includes('1 ист.') &&
+    knowledgePlain.includes('проверено'),
+  knowledgePlain.slice(0, 260),
+);
+check(
+  'напоминание отображается в карточке',
+  knowledgeHtml.includes('Каждый день') || knowledgeHtml.includes('напоминание'),
+  knowledgeHtml.slice(-260),
+);
+check(
+  'внизу базы знаний есть дисклеймер',
+  knowledgeHtml.includes('образовательный инструмент') && knowledgeHtml.includes('проверяйте важные утверждения'),
 );
 
 const WorkoutsHubMod = require_(path.join(outDir, 'components', 'WorkoutsHub.js'));

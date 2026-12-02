@@ -36,6 +36,9 @@ const PeriodizationView = lazy(() =>
 const BodyBiomechanicsView = lazy(() =>
   import('./components/BodyBiomechanicsView').then(m => ({ default: m.BodyBiomechanicsView })),
 );
+const KnowledgeBaseView = lazy(() =>
+  import('./components/KnowledgeBaseView').then(m => ({ default: m.KnowledgeBaseView })),
+);
 const AiSettingsModal = lazy(() =>
   import('./components/AiSettingsModal').then(m => ({ default: m.AiSettingsModal })),
 );
@@ -53,7 +56,7 @@ const ScreenLoader: React.FC = () => (
 
 const suspense = (node: React.ReactNode) => <Suspense fallback={<ScreenLoader />}>{node}</Suspense>;
 
-import { Bot, Mic } from 'lucide-react';
+import { Bell, Bot, Mic } from 'lucide-react';
 import { applyTelegramUi, copyToClipboard, getStartParam, hapticImpact, hapticNotify, setupBackButton, shareToTelegram } from './lib/telegram';
 import {
   apiFetch,
@@ -81,6 +84,7 @@ import {
 } from './lib/tours';
 import { readLegacyStepLog } from './lib/steps';
 import {
+  CYCLE_TEMPLATES,
   calculateCycleWeight,
   cycleTemplateById,
   loadActiveCycle,
@@ -116,7 +120,9 @@ import {
   AiProvidersInfo,
   DisciplineHabitId,
   DisciplineSettings,
-  DisciplineEvent
+  DisciplineEvent,
+  KnowledgeNote,
+  KnowledgeReminder,
 } from './types';
 import { 
   INITIAL_USER_PROFILE, 
@@ -129,6 +135,15 @@ import {
 } from './data/initialData';
 import { sanitizeCustomFoods } from './lib/customFoods';
 import { BASE_FOODS_DATABASE } from './data/foodsData';
+import { EXERCISE_CATALOG } from './data/exerciseCatalog';
+import {
+  KNOWLEDGE_REMINDERS_STORAGE_KEY,
+  KNOWLEDGE_STORAGE_KEY,
+  getDueKnowledgeReminders,
+  localDayKey,
+  normalizeKnowledgeNote,
+  normalizeKnowledgeReminder,
+} from './lib/knowledgeBase';
 
 export default function App() {
   // Navigation
@@ -279,6 +294,39 @@ export default function App() {
     }
   });
 
+  // База знаний и напоминания. Заметки живут отдельно от профиля, чтобы
+  // облачный слепок не разрастался внутри user и их можно было выгружать.
+  const [knowledgeNotes, setKnowledgeNotes] = useState<KnowledgeNote[]>(() => {
+    try {
+      const saved = localStorage.getItem(KNOWLEDGE_STORAGE_KEY);
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed)
+        ? parsed.map(normalizeKnowledgeNote).filter((note): note is KnowledgeNote => Boolean(note))
+        : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [knowledgeReminders, setKnowledgeReminders] = useState<KnowledgeReminder[]>(() => {
+    try {
+      const saved = localStorage.getItem(KNOWLEDGE_REMINDERS_STORAGE_KEY);
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed)
+        ? parsed
+            .map(normalizeKnowledgeReminder)
+            .filter((reminder): reminder is KnowledgeReminder => Boolean(reminder))
+        : [];
+    } catch {
+      return [];
+    }
+  });
+
+  /** Заметки «после тренировки»: показываем сразу после фиксации тренировки. */
+  const [postWorkoutNotes, setPostWorkoutNotes] = useState<KnowledgeNote[]>([]);
+
   const handleSaveCustomTemplate = (template: WorkoutPlan) => {
     setCustomTemplates(prev => {
       const idx = prev.findIndex(t => t.id === template.id);
@@ -328,6 +376,7 @@ export default function App() {
     if (features.lab) base.push('lab');
     if (features.periodization) base.push('periodization');
     if (features.body) base.push('body');
+    if (features.knowledge) base.push('knowledge');
     if (!base.includes(currentTab)) {
       setCurrentTab('charts');
     }
@@ -385,6 +434,23 @@ export default function App() {
     localStorage.setItem('getfit_goal_marathons', JSON.stringify(marathons));
   }, [marathons]);
 
+  useEffect(() => {
+    localStorage.setItem(KNOWLEDGE_STORAGE_KEY, JSON.stringify(knowledgeNotes));
+  }, [knowledgeNotes]);
+
+  useEffect(() => {
+    localStorage.setItem(KNOWLEDGE_REMINDERS_STORAGE_KEY, JSON.stringify(knowledgeReminders));
+  }, [knowledgeReminders]);
+
+  /** Тик для напоминаний базы знаний: проверяем раз в минуту, без фоновых таймеров. */
+  const [knowledgeClock, setKnowledgeClock] = useState(() => new Date());
+
+  useEffect(() => {
+    if (!features.knowledge) return;
+    const timer = window.setInterval(() => setKnowledgeClock(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, [features.knowledge]);
+
   /* ---------------- Синхронизация с облаком ---------------- */
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'offline' | 'local'>('idle');
   const [storageMode, setStorageMode] = useState<'postgres' | 'file' | 'unavailable' | null>(null);
@@ -416,6 +482,8 @@ export default function App() {
     personalRecords,
     customTemplates,
     marathons,
+    knowledgeNotes,
+    knowledgeReminders,
   });
 
   // Старт: сессия -> данные из облака; если облако пустое — заливаем локальные
@@ -488,6 +556,20 @@ export default function App() {
         if (Array.isArray(data.customTemplates)) setCustomTemplates(data.customTemplates);
         if (Array.isArray(data.marathons)) setMarathons(data.marathons);
         else if (marathons.length > 0) marathonsMigrationRef.current = true;
+        if (Array.isArray(data.knowledgeNotes)) {
+          setKnowledgeNotes(
+            data.knowledgeNotes
+              .map(normalizeKnowledgeNote)
+              .filter((note): note is KnowledgeNote => Boolean(note)),
+          );
+        }
+        if (Array.isArray(data.knowledgeReminders)) {
+          setKnowledgeReminders(
+            data.knowledgeReminders
+              .map(normalizeKnowledgeReminder)
+              .filter((reminder): reminder is KnowledgeReminder => Boolean(reminder)),
+          );
+        }
         setSyncStatus('synced');
       } else {
         const legacySteps = readLegacyStepLog(120);
@@ -554,6 +636,8 @@ export default function App() {
     personalRecords,
     customTemplates,
     marathons,
+    knowledgeNotes,
+    knowledgeReminders,
   ]);
 
   // Deep-link: ?startapp=<код зарубы> либо ?startapp=tpl_<код шаблона>
@@ -773,6 +857,17 @@ export default function App() {
     setPastWorkouts(prev => [record, ...prev]);
     setActiveWorkoutPlan(null);
     setIsLiveWorkoutOpen(false);
+
+    // «После тренировки»: показываем заметки, которые пользователь отметил
+    // как пост-тренировочные. В Telegram они уходят отдельным напоминанием.
+    const postWorkout = knowledgeNotes.filter(
+      note =>
+        !note.archived &&
+        knowledgeReminders.some(
+          reminder => reminder.enabled && reminder.kind === 'post_workout' && reminder.noteId === note.id,
+        ),
+    );
+    setPostWorkoutNotes(postWorkout);
 
     // Завершённая тренировка из цикла закрывает соответствующий день.
     if (wasCycle) {
@@ -1155,6 +1250,8 @@ export default function App() {
     'personalRecords',
     'customTemplates',
     'marathons',
+    'knowledgeNotes',
+    'knowledgeReminders',
   ] as const;
 
   /** Копирует полный слепок данных в буфер обмена (в WebView скачивание файла ненадёжно). */
@@ -1204,6 +1301,20 @@ export default function App() {
       if (Array.isArray(data.personalRecords)) setPersonalRecords(data.personalRecords);
       if (Array.isArray(data.customTemplates)) setCustomTemplates(data.customTemplates);
       if (Array.isArray(data.marathons)) setMarathons(data.marathons);
+      if (Array.isArray(data.knowledgeNotes)) {
+        setKnowledgeNotes(
+          data.knowledgeNotes
+            .map(normalizeKnowledgeNote)
+            .filter((note): note is KnowledgeNote => Boolean(note)),
+        );
+      }
+      if (Array.isArray(data.knowledgeReminders)) {
+        setKnowledgeReminders(
+          data.knowledgeReminders
+            .map(normalizeKnowledgeReminder)
+            .filter((reminder): reminder is KnowledgeReminder => Boolean(reminder)),
+        );
+      }
       hapticNotify('success');
       return { success: true };
     } catch (err: any) {
@@ -1481,6 +1592,8 @@ export default function App() {
     setCustomFoods([]);
     setPersonalRecords(INITIAL_PERSONAL_RECORDS);
     setMarathons([]);
+    setKnowledgeNotes([]);
+    setKnowledgeReminders([]);
   };
 
   const pendingPenaltiesCount = penalties.filter(p => p.status === 'pending').length;
@@ -1493,6 +1606,47 @@ export default function App() {
     [disciplineSettings, workoutPlans],
   );
   const disciplineLevelMeta = disciplineLevel(user.disciplineScore, disciplineActive);
+
+  const knowledgeLinkedExercises = useMemo(
+    () => EXERCISE_CATALOG.map(exercise => ({ id: exercise.id, name: exercise.name })),
+    [],
+  );
+  const knowledgeLinkedCycles = useMemo(() => {
+    const custom = loadCustomCycles();
+    const seen = new Set<string>();
+    return [...CYCLE_TEMPLATES, ...custom]
+      .filter(template => {
+        if (seen.has(template.id)) return false;
+        seen.add(template.id);
+        return true;
+      })
+      .map(template => ({ id: template.id, title: template.name }));
+  }, []);
+
+  const globalKnowledgeDue = useMemo(() => {
+    if (!features.knowledge) return [];
+    let ack: Record<string, string> = {};
+    try {
+      ack = JSON.parse(localStorage.getItem('getfit_knowledge_reminder_ack') || '{}') || {};
+    } catch {
+      ack = {};
+    }
+    const today = localDayKey(knowledgeClock);
+    return getDueKnowledgeReminders(knowledgeNotes, knowledgeReminders, knowledgeClock).filter(
+      item => ack[item.key] !== today,
+    );
+  }, [features.knowledge, knowledgeNotes, knowledgeReminders, knowledgeClock]);
+
+  const dismissGlobalKnowledgeDue = (key: string) => {
+    try {
+      const ack = JSON.parse(localStorage.getItem('getfit_knowledge_reminder_ack') || '{}') || {};
+      ack[key] = localDayKey(knowledgeClock);
+      localStorage.setItem('getfit_knowledge_reminder_ack', JSON.stringify(ack));
+    } catch {
+      /* ignore */
+    }
+    setKnowledgeClock(new Date(knowledgeClock.getTime() + 1));
+  };
 
   const storageWarning =
     storageMode === 'unavailable'
@@ -1563,6 +1717,82 @@ export default function App() {
 
         {/* Main Tab Content */}
         <main className="flex-1 px-3 pt-3 pb-12 overflow-y-auto">
+          {currentTab !== 'knowledge' && globalKnowledgeDue.length > 0 ? (
+            <div className="mb-3 space-y-1.5">
+              {globalKnowledgeDue.slice(0, 2).map(item => (
+                <div
+                  key={item.key}
+                  className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5"
+                >
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-amber-500/15 text-amber-300">
+                    <Bell className="h-3 w-3" />
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentTab('knowledge')}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="text-[9px] font-bold uppercase tracking-wider text-amber-300">
+                      Напоминание из базы знаний
+                    </div>
+                    <div className="truncate text-[11px] font-semibold text-slate-100">{item.note.title}</div>
+                    <div className="line-clamp-1 text-[10px] text-slate-400">{item.note.content}</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => dismissGlobalKnowledgeDue(item.key)}
+                    className="shrink-0 rounded-lg bg-amber-500/15 px-2 py-1 text-[9px] font-bold text-amber-200 hover:bg-amber-500/25"
+                  >
+                    Понял
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          {postWorkoutNotes.length > 0 && !isLiveWorkoutOpen ? (
+            <div className="mb-3 rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-2.5">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <div className="text-[9px] font-bold uppercase tracking-wider text-cyan-300">
+                  После тренировки
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPostWorkoutNotes([])}
+                  className="rounded px-1 text-[9px] font-semibold text-slate-400 hover:text-slate-200"
+                >
+                  Скрыть
+                </button>
+              </div>
+              <div className="space-y-1">
+                {postWorkoutNotes.slice(0, 3).map(note => (
+                  <button
+                    key={note.id}
+                    type="button"
+                    onClick={() => {
+                      setCurrentTab('knowledge');
+                      setPostWorkoutNotes([]);
+                    }}
+                    className="block w-full rounded-lg px-1 py-0.5 text-left hover:bg-cyan-500/10"
+                  >
+                    <span className="block truncate text-[11px] font-semibold text-slate-100">{note.title}</span>
+                    <span className="line-clamp-1 text-[10px] text-slate-400">{note.content}</span>
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentTab('knowledge');
+                  setPostWorkoutNotes([]);
+                }}
+                className="mt-1.5 text-[9px] font-bold text-cyan-300 hover:text-cyan-200"
+              >
+                Открыть базу знаний →
+              </button>
+            </div>
+          ) : null}
+
           {isLiveWorkoutOpen && activeWorkoutPlan ? (
             suspense(
             <AiWorkoutLive
@@ -1595,6 +1825,9 @@ export default function App() {
                   onMarathonOpened={() => setMarathonsOpened(true)}
                   marathons={marathons}
                   onUpdateMarathons={setMarathons}
+                  knowledgeNotes={knowledgeNotes}
+                  knowledgeReminders={knowledgeReminders}
+                  onOpenKnowledge={features.knowledge ? () => setCurrentTab('knowledge') : undefined}
                 />
               )}
 
@@ -1698,6 +1931,21 @@ export default function App() {
                 />
               )}
 
+              {currentTab === 'knowledge' && features.knowledge && (
+                <KnowledgeBaseView
+                  notes={knowledgeNotes}
+                  reminders={knowledgeReminders}
+                  onChangeNotes={setKnowledgeNotes}
+                  onChangeReminders={setKnowledgeReminders}
+                  linkedExercises={knowledgeLinkedExercises}
+                  linkedCycles={knowledgeLinkedCycles}
+                  onAskAi={(prompt) => {
+                    setGlobalAiPrompt(prompt);
+                    setIsGlobalAiChatOpen(true);
+                  }}
+                />
+              )}
+
               {currentTab === 'profile' && (
                 <ProfileView
                   user={user}
@@ -1759,6 +2007,8 @@ export default function App() {
           onLogDailyState={handleLogDailyStateFromAi}
           onCreateExperiment={handleCreateExperimentFromAi}
           onFixCycleWorkout={handleFixCycleWorkoutFromChat}
+          knowledgeNotes={knowledgeNotes}
+          onCreateKnowledgeNote={note => setKnowledgeNotes(prev => [note, ...prev])}
         />
         )}
 

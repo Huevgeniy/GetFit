@@ -254,7 +254,7 @@ if (advancedToggle) {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
   });
-  const featureToggles = ['marathons', 'battles', 'discipline', 'ranks', 'body', 'lab', 'periodization'];
+  const featureToggles = ['marathons', 'battles', 'discipline', 'ranks', 'body', 'lab', 'periodization', 'knowledge'];
   check(
     'расширенный режим показывает все тумблеры разделов',
     featureToggles.every((key) => Boolean(container.querySelector(`#feature-toggle-${key}`))),
@@ -266,7 +266,8 @@ if (advancedToggle) {
       text().includes('Нормативы по пауэрлифтингу') &&
       text().includes('Замеры, пропорции') &&
       text().includes('Личные эксперименты') &&
-      text().includes('Блоки роста мышц'),
+      text().includes('Блоки роста мышц') &&
+      text().includes('Личные шпаргалки'),
     text().slice(-400),
   );
   check(
@@ -322,7 +323,7 @@ if (enableAll) {
   );
   check(
     'дополнительные разделы убраны в «Ещё»',
-    !['Зарубы', 'Дисциплина', 'Разряды', 'Тело', 'Лаборатория', 'Циклы'].some((label) =>
+    !['Зарубы', 'Дисциплина', 'Разряды', 'Тело', 'Лаборатория', 'Циклы', 'База знаний'].some((label) =>
       navLabels().some((item) => item.includes(label)),
     ),
     JSON.stringify(navLabels()),
@@ -337,7 +338,7 @@ if (enableAll) {
     });
     check(
       'меню «Ещё» показывает все включённые разделы',
-      ['Зарубы', 'Дисциплина', 'Разряды', 'Тело', 'Лаборатория', 'Циклы'].every((label) => text().includes(label)),
+      ['Зарубы', 'Дисциплина', 'Разряды', 'Тело', 'Лаборатория', 'Циклы', 'База знаний'].every((label) => text().includes(label)),
       text().slice(-260),
     );
     const closeMore = container.querySelector('[role="dialog"] [aria-label="Закрыть"]');
@@ -557,6 +558,71 @@ if (moreForBody) {
               text().includes('Держите кор') || text().includes('поясницу'),
               text().slice(-320),
             );
+          }
+        }
+      }
+    }
+
+    // 4a-4. База знаний: открывается из «Ещё», поиск, редактор и примеры
+    const moreForKnowledge = navButton('Ещё');
+    if (moreForKnowledge) {
+      await act(async () => {
+        moreForKnowledge.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+      });
+      const knowledgeEntry = [...container.querySelectorAll('[role="dialog"] button')].find((el) =>
+        (el.textContent || '').trim().startsWith('База знаний'),
+      );
+      check('в меню «Ещё» есть раздел «База знаний»', Boolean(knowledgeEntry), text().slice(-220));
+      if (knowledgeEntry) {
+        await act(async () => {
+          knowledgeEntry.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        });
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 240));
+        });
+        check(
+          'раздел «База знаний» открывается',
+          !renderError && text().includes('Личная шпаргалка по тренировкам'),
+          text().slice(0, 180),
+        );
+        check(
+          'пустая база предлагает стартовые примеры',
+          text().includes('Пока нет заметок') && text().includes('Начать с примера'),
+          text().slice(-260),
+        );
+        check(
+          'в базе есть поиск по заметкам',
+          Boolean(container.querySelector('input[placeholder*="Поиск по заметкам"]')),
+        );
+        const newNoteButton = buttons().find((el) => (el.textContent || '').trim() === 'Заметка');
+        check('в базе можно создать заметку', Boolean(newNoteButton));
+        if (newNoteButton) {
+          await act(async () => {
+            newNoteButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+          });
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 120));
+          });
+          check(
+            'редактор заметки открывается',
+            text().includes('Новая заметка') && text().includes('Текст заметки'),
+            text().slice(-240),
+          );
+          check(
+            'в редакторе есть вкладка проверки ИИ и источники',
+            text().includes('Проверка ИИ') && text().includes('Источники'),
+          );
+          const cancelNote = buttons().find((el) => (el.textContent || '').trim() === 'Отмена');
+          if (cancelNote) {
+            await act(async () => {
+              cancelNote.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+            });
+            await act(async () => {
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            });
           }
         }
       }
