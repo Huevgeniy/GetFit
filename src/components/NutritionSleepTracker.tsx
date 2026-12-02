@@ -23,7 +23,8 @@ import {
   Edit2,
   Info,
   Droplets,
-  Minus
+  Minus,
+  Pill
 } from 'lucide-react';
 import { 
   UserProfile, 
@@ -37,6 +38,7 @@ import {
 import { BASE_FOODS_DATABASE } from '../data/foodsData';
 import { apiFetch } from '../lib/api';
 import { ACTIVITY_LEVELS, calculateNutritionTargets } from '../lib/nutritionTargets';
+import { MicronutrientsView } from './MicronutrientsView';
 
 const MEAL_TYPE_LABELS: Record<LoggedMealItem['mealType'], string> = {
   breakfast: 'Завтрак',
@@ -48,6 +50,7 @@ const MEAL_TYPE_LABELS: Record<LoggedMealItem['mealType'], string> = {
 const FOOD_CATEGORY_TABS = [
   { id: 'all', label: 'Все' },
   { id: 'meat', label: 'Мясо/Птица/Яйца' },
+  { id: 'fish', label: 'Рыба' },
   { id: 'dairy', label: 'Молочка/Творог' },
   { id: 'grains', label: 'Крупы/Хлеб' },
   { id: 'fruits', label: 'Фрукты/Ягоды' },
@@ -106,7 +109,7 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
   customFoods,
   onSaveCustomFood,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'calories' | 'meals' | 'sleep' | 'analysis'>('calories');
+  const [activeSubTab, setActiveSubTab] = useState<'calories' | 'meals' | 'micros' | 'sleep' | 'analysis'>('calories');
   const [showTargetsModal, setShowTargetsModal] = useState(false);
   // Today's date string YYYY-MM-DD
   const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
@@ -694,6 +697,18 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
         </button>
 
         <button
+          onClick={() => setActiveSubTab('micros')}
+          className={`flex-1 py-2 rounded-lg font-semibold transition-all flex items-center justify-center gap-1.5 ${
+            activeSubTab === 'micros'
+              ? 'bg-emerald-500 text-slate-950 shadow-sm'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Pill className="w-3.5 h-3.5" />
+          <span>Нутриенты</span>
+        </button>
+
+        <button
           onClick={() => setActiveSubTab('sleep')}
           className={`flex-1 py-2 rounded-lg font-semibold transition-all flex items-center justify-center gap-1.5 ${
             activeSubTab === 'sleep'
@@ -1149,7 +1164,17 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
         </div>
       )}
 
-      {/* SUB-TAB 3: Sleep & Recovery Tracker */}
+      {/* SUB-TAB 3: Micronutrients */}
+      {activeSubTab === 'micros' && (
+        <MicronutrientsView
+          user={user}
+          dailyRecords={dailyRecords}
+          customFoods={customFoods}
+          onUpdateUser={onUpdateUser}
+        />
+      )}
+
+      {/* SUB-TAB 4: Sleep & Recovery Tracker */}
       {activeSubTab === 'sleep' && (
         <div className="space-y-4">
           <div className="bg-[#12181f] border border-[#1e293b] rounded-2xl p-4 space-y-4">
@@ -1284,7 +1309,7 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
         </div>
       )}
 
-      {/* SUB-TAB 4: AI Cross-Module Synergy & Analytics */}
+      {/* SUB-TAB 5: AI Cross-Module Synergy & Analytics */}
       {activeSubTab === 'analysis' && (
         <div className="space-y-4">
           <div className="bg-gradient-to-br from-[#121c27] via-[#0d141d] to-[#12181f] border border-emerald-500/40 rounded-2xl p-4 space-y-3">

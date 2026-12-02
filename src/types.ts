@@ -216,6 +216,8 @@ export interface UserProfile {
   customCarbsTarget?: number;
   customFiberTarget?: number;
   customWaterTarget?: number;
+  /** Структурированные добавки для расчёта микронутриентов и проверки UL. */
+  micronutrientSupplements?: SupplementNutrientEntry[];
   stepBank?: number;
   ratingScore?: number;
   respectPoints?: number;
@@ -490,7 +492,7 @@ export interface Achievement {
 export interface FoodItem {
   id: string;
   name: string;
-  category: 'meat' | 'dairy' | 'grains' | 'fruits' | 'vegetables' | 'oils_nuts' | 'custom';
+  category: 'meat' | 'fish' | 'dairy' | 'grains' | 'fruits' | 'vegetables' | 'oils_nuts' | 'custom';
   caloriesPer100g: number;
   proteinPer100g: number;
   fatPer100g: number;
@@ -500,6 +502,46 @@ export interface FoodItem {
   timesLogged?: number;
   /** Привычная порция сохранённого блюда — подставляется в дневник и в чат. */
   defaultGrams?: number;
+}
+
+/** Ключи микронутриентов, которые считает детерминированный движок. */
+export type MicronutrientKey =
+  | 'vitaminA'
+  | 'vitaminC'
+  | 'vitaminD'
+  | 'vitaminE'
+  | 'vitaminK'
+  | 'thiamin'
+  | 'riboflavin'
+  | 'niacin'
+  | 'vitaminB6'
+  | 'folate'
+  | 'vitaminB12'
+  | 'calcium'
+  | 'iron'
+  | 'magnesium'
+  | 'zinc'
+  | 'potassium'
+  | 'sodium'
+  | 'copper'
+  | 'manganese'
+  | 'selenium'
+  | 'omega3'
+  | 'omega3EpaDha';
+
+/**
+ * Добавка в структурированном виде: один нутриент и суточная доза.
+ * Так её можно сложить с едой и проверить верхний предел (UL),
+ * не пытаясь угадать состав по свободному тексту.
+ */
+export interface SupplementNutrientEntry {
+  id: string;
+  nutrient: MicronutrientKey;
+  /** Доза за день приёма в единицах нутриента из справочника (мг, мкг). */
+  amount: number;
+  label?: string;
+  /** Сколько дней в неделю принимается добавка. По умолчанию 7. */
+  daysPerWeek?: number;
 }
 
 /** Один ингредиент составного приёма пищи. */

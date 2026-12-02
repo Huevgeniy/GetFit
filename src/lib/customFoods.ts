@@ -2,6 +2,7 @@ import type { FoodItem } from '../types';
 
 const FOOD_CATEGORIES = new Set<FoodItem['category']>([
   'meat',
+  'fish',
   'dairy',
   'grains',
   'fruits',

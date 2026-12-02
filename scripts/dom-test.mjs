@@ -51,6 +51,75 @@ window.localStorage.setItem('getfit_tour_completed', 'true');
 window.localStorage.setItem('getfit_tour_done:tg:555:body', 'true');
 window.localStorage.setItem('getfit_tour_done:local:body', 'true');
 
+// Дневник для проверки микронутриентов: 7 дней с рыбой, овсянкой и брокколи.
+const domNow = new Date();
+const domDateKey = (offset) => {
+  const date = new Date(domNow.getFullYear(), domNow.getMonth(), domNow.getDate() - offset);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate(),
+  ).padStart(2, '0')}`;
+};
+window.localStorage.setItem(
+  'getfit_nutrition',
+  JSON.stringify(
+    Array.from({ length: 7 }, (_, index) => ({
+      date: domDateKey(index),
+      meals: [
+        {
+          id: `dom_oats_${index}`,
+          foodId: 'food_oats',
+          name: 'Овсяная каша / хлопья Геркулес (сухие)',
+          grams: 80,
+          calories: 282,
+          protein: 10,
+          fat: 5,
+          carbs: 49,
+          fiber: 8.5,
+          mealType: 'breakfast',
+          timestamp: domNow.toISOString(),
+        },
+        {
+          id: `dom_salmon_${index}`,
+          foodId: 'food_salmon',
+          name: 'Лосось запечённый',
+          grams: 150,
+          calories: 312,
+          protein: 30,
+          fat: 20,
+          carbs: 0,
+          fiber: 0,
+          mealType: 'dinner',
+          timestamp: domNow.toISOString(),
+        },
+        {
+          id: `dom_broccoli_${index}`,
+          foodId: 'food_broccoli',
+          name: 'Брокколи свежая / паровая',
+          grams: 200,
+          calories: 68,
+          protein: 5.6,
+          fat: 0.8,
+          carbs: 13.2,
+          fiber: 5.2,
+          mealType: 'lunch',
+          timestamp: domNow.toISOString(),
+        },
+      ],
+      totalCalories: 662,
+      totalProtein: 45.6,
+      totalFat: 25.8,
+      totalCarbs: 62.2,
+      totalFiber: 13.7,
+      targetCalories: 2500,
+      targetProtein: 150,
+      targetFat: 80,
+      targetCarbs: 300,
+      targetFiber: 30,
+      status: 'closed',
+    })),
+  ),
+);
+
 const noop = () => undefined;
 // В Node 24 часть глобалов (navigator, localStorage) объявлена только для чтения
 const define = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
@@ -114,6 +183,9 @@ globalThis.fetch = async (url, init = {}) => {
     });
   }
   if (target === '/api/notifications/test') return json({ delivered: true });
+  if (target === '/api/nutrition/micronutrients/explain') {
+    return json({ explanation: 'Тестовое объяснение готовых цифр без пересчёта.', aiProvider: 'test' });
+  }
   return json({});
 };
 window.fetch = globalThis.fetch;
@@ -243,7 +315,84 @@ const profileSwitched = await clickNav('Профиль');
 check('переключение на «Профиль» не падает', profileSwitched && !renderError);
 check('в профиле видны данные из облака', text().includes(CLOUD_USER));
 
-// 4a. Режим приложения: базовый -> расширенный и включение раздела
+// 3a. Микронутриенты: экран, период, объяснение ИИ и проверка UL добавки
+const nutritionSwitched = await clickNav('Питание');
+check('переключение на «Питание» не падает', nutritionSwitched && !renderError);
+if (nutritionSwitched) {
+  const microsTab = await clickByText('Нутриенты');
+  check('в питании есть вкладка «Нутриенты»', microsTab);
+  if (microsTab) {
+    check(
+      'экран микронутриентов показывает покрытие и клетчатку',
+      text().includes('Витамины, минералы и клетчатка') &&
+        text().includes('Покрытие по массе') &&
+        text().includes('Клетчатка') &&
+        text().includes('Добавки'),
+      text().slice(0, 200),
+    );
+    await clickByText('28 дн');
+    check('период 28 дней переключается', text().includes('последние 28 дней'), text().slice(0, 200));
+
+    const explainButton = buttons().find((el) => (el.textContent || '').includes('Объяснить цифры'));
+    if (explainButton) {
+      await act(async () => {
+        explainButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+      });
+      check(
+        'ИИ объясняет готовые цифры',
+        text().includes('Тестовое объяснение готовых цифр'),
+        text().slice(-260),
+      );
+    } else {
+      check('есть кнопка объяснения ИИ', false);
+    }
+
+    const doseInput = container.querySelector('input[placeholder^="Доза"]');
+    check('в добавках есть поле дозы', Boolean(doseInput));
+    if (doseInput) {
+      const setInput = (input, value) => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        setter.call(input, value);
+        input.dispatchEvent(new window.Event('input', { bubbles: true }));
+      };
+      await act(async () => {
+        setInput(doseInput, '200');
+      });
+      const addSupplement = buttons().find((el) => (el.textContent || '').includes('Добавить добавку'));
+      if (addSupplement) {
+        await act(async () => {
+          addSupplement.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        });
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        });
+        check(
+          'добавка выше UL показывает предупреждение',
+          text().includes('выше верхнего предела') && text().includes('Витамин D'),
+          text().slice(-320),
+        );
+        const removeSupplement = container.querySelector('[aria-label="Удалить добавку"]');
+        check('добавку можно удалить', Boolean(removeSupplement));
+        if (removeSupplement) {
+          await act(async () => {
+            removeSupplement.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+          });
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 160));
+          });
+          check('после удаления предупреждение исчезает', !text().includes('выше верхнего предела'));
+        }
+      } else {
+        check('есть кнопка добавления добавки', false);
+      }
+    }
+  }
+}
+
+await clickNav('Профиль');
 const advancedToggle = container.querySelector('#advanced-mode-toggle');
 check('в профиле есть переключатель расширенного режима', Boolean(advancedToggle));
 check('в базовом режиме описано, что остаётся', text().includes('Что остаётся в базовом режиме'));

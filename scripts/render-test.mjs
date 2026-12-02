@@ -459,6 +459,104 @@ check(
   knowledgeHtml.includes('образовательный инструмент') && knowledgeHtml.includes('проверяйте важные утверждения'),
 );
 
+// --- Микронутриенты: покрытие, группы, клетчатка и добавки ---
+const MicrosMod = require_(path.join(outDir, 'components', 'MicronutrientsView.js'));
+const microsNow = new Date();
+const microsDate = (offset) => {
+  const date = new Date(microsNow.getFullYear(), microsNow.getMonth(), microsNow.getDate() - offset);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate(),
+  ).padStart(2, '0')}`;
+};
+const microsRecords = Array.from({ length: 7 }, (_, index) => ({
+  date: microsDate(index),
+  meals: [
+    {
+      id: `micros_meal_${index}`,
+      foodId: 'food_oats',
+      name: 'Овсяная каша / хлопья Геркулес (сухие)',
+      grams: 80,
+      calories: 282,
+      protein: 10,
+      fat: 5,
+      carbs: 49,
+      fiber: 8.5,
+      mealType: 'breakfast',
+      timestamp: microsNow.toISOString(),
+    },
+    {
+      id: `micros_meal_salmon_${index}`,
+      foodId: 'food_salmon',
+      name: 'Лосось запечённый',
+      grams: 150,
+      calories: 312,
+      protein: 30,
+      fat: 20,
+      carbs: 0,
+      fiber: 0,
+      mealType: 'dinner',
+      timestamp: microsNow.toISOString(),
+    },
+    {
+      id: `micros_meal_broccoli_${index}`,
+      foodId: 'food_broccoli',
+      name: 'Брокколи свежая / паровая',
+      grams: 200,
+      calories: 68,
+      protein: 5.6,
+      fat: 0.8,
+      carbs: 13.2,
+      fiber: 5.2,
+      mealType: 'lunch',
+      timestamp: microsNow.toISOString(),
+    },
+  ],
+  totalCalories: 662,
+  totalProtein: 45.6,
+  totalFat: 25.8,
+  totalCarbs: 62.2,
+  totalFiber: 13.7,
+  targetCalories: 2500,
+  targetProtein: 150,
+  targetFat: 80,
+  targetCarbs: 300,
+  targetFiber: 30,
+  status: 'closed',
+}));
+const microsUser = {
+  ...userStub,
+  age: 30,
+  gender: 'male',
+  heightCm: 180,
+  micronutrientSupplements: [
+    { id: 'supp_render_d', nutrient: 'vitaminD', amount: 25, daysPerWeek: 7, label: 'Витамин D' },
+  ],
+};
+const microsHtml = renderToString(
+  React.createElement(MicrosMod.MicronutrientsView, {
+    user: microsUser,
+    dailyRecords: microsRecords,
+    customFoods: [],
+    onUpdateUser: noop,
+  }),
+);
+const microsPlain = microsHtml.replace(/<!-- -->/g, '');
+check(
+  'экран «Нутриенты» показывает заголовок, покрытие и группы',
+  ['Витамины, минералы и клетчатка', 'Покрытие по массе', 'Клетчатка', 'Добавки', 'Методика и ограничения'].every(
+    (label) => microsPlain.includes(label),
+  ),
+  microsPlain.slice(0, 240),
+);
+check(
+  'экран «Нутриенты» показывает омега-3 и источники',
+  microsPlain.includes('EPA + DHA') && microsPlain.includes('Лосось запечённый'),
+);
+check(
+  'экран «Нутриенты» объясняет роль ИИ',
+  microsPlain.includes('Объяснить цифры') && microsPlain.includes('ИИ не пересчитывает нутриенты'),
+);
+
 const WorkoutsHubMod = require_(path.join(outDir, 'components', 'WorkoutsHub.js'));
 const basicWorkoutsHtml = renderToString(
   React.createElement(WorkoutsHubMod.WorkoutsHub, propsFor()),
