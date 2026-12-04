@@ -29,6 +29,8 @@ execFileSync(
     '--target', 'es2022',
     '--jsx', 'react-jsx',
     '--moduleResolution', 'node',
+    '--allowImportingTsExtensions',
+    '--rewriteRelativeImportExtensions',
     '--esModuleInterop',
     '--skipLibCheck',
     '--lib', 'es2022,dom',

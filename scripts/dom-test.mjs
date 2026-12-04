@@ -28,6 +28,8 @@ execFileSync(
     '--target', 'es2022',
     '--jsx', 'react-jsx',
     '--moduleResolution', 'node',
+    '--allowImportingTsExtensions',
+    '--rewriteRelativeImportExtensions',
     '--esModuleInterop',
     '--skipLibCheck',
     '--lib', 'es2022,dom',
@@ -238,6 +240,50 @@ const clickNav = async (label) => {
   return true;
 };
 
+/** Открывает нижнее меню «Ещё»: профиль и дополнительные разделы живут там. */
+const openMore = async () => {
+  const button = navButton('Ещё');
+  if (!button) return false;
+  await act(async () => {
+    button.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  });
+  return true;
+};
+
+const moreEntry = (label) =>
+  [...container.querySelectorAll('[role="dialog"] button')].find((el) =>
+    (el.textContent || '').trim().startsWith(label),
+  );
+
+const clickMoreEntry = async (label) => {
+  if (!(await openMore())) return false;
+  const entry = moreEntry(label);
+  if (!entry) return false;
+  await act(async () => {
+    entry.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 180));
+  });
+  return true;
+};
+
+/** В профиле данные и настройки разделены: переключатели живут на вкладке «Настройки». */
+const openProfileSettings = async () => {
+  const tab = container.querySelector('#profile-tab-settings');
+  if (!tab) return false;
+  await act(async () => {
+    tab.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+  return true;
+};
+
 // 1. Сессия и цепочка запросов
 check('выполнен вход по initData', requests.some((r) => r.url === '/api/auth/telegram'));
 check('запрошен режим хранилища', requests.some((r) => r.url === '/api/me'));
@@ -270,10 +316,10 @@ if (process.env.DOM_DEBUG === '1') {
   console.log('  nav есть:', Boolean(container.querySelector('nav')));
 }
 
-const BASIC_TABS = ['Тренировки', 'Питание', 'Прогресс', 'Профиль'];
+const BASIC_TABS = ['Сегодня', 'Тренировки', 'Питание', 'Прогресс', 'Ещё'];
 const ADVANCED_TABS = ['Лаборатория', 'Циклы', 'Разряды', 'Дисциплина', 'Тело', 'Зарубы'];
 check(
-  'базовый режим: внизу ровно четыре вкладки',
+  'базовый режим: внизу четыре ежедневных вкладки и «Ещё»',
   BASIC_TABS.every((label) => navLabels().some((l) => l.includes(label))) &&
     navLabels().length === BASIC_TABS.length,
   JSON.stringify(navLabels()),
@@ -311,8 +357,8 @@ if (openStats) {
   }
 }
 
-const profileSwitched = await clickNav('Профиль');
-check('переключение на «Профиль» не падает', profileSwitched && !renderError);
+const profileSwitched = await clickMoreEntry('Профиль');
+check('профиль открывается из «Ещё» без падения', profileSwitched && !renderError);
 check('в профиле видны данные из облака', text().includes(CLOUD_USER));
 
 // 3a. Микронутриенты: экран, период, объяснение ИИ и проверка UL добавки
@@ -392,7 +438,8 @@ if (nutritionSwitched) {
   }
 }
 
-await clickNav('Профиль');
+await clickMoreEntry('Профиль');
+await openProfileSettings();
 const advancedToggle = container.querySelector('#advanced-mode-toggle');
 check('в профиле есть переключатель расширенного режима', Boolean(advancedToggle));
 check('в базовом режиме описано, что остаётся', text().includes('Что остаётся в базовом режиме'));
@@ -433,16 +480,15 @@ if (advancedToggle) {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 120));
     });
-    check('включение заруб добавляет вкладку', navLabels().some((l) => l.includes('Зарубы')), JSON.stringify(navLabels()));
-    const battlesNav = navButton('Зарубы');
-    if (battlesNav) {
-      await act(async () => {
-        battlesNav.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-      });
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 120));
-      });
-      check('вкладка «Зарубы» открывается', !renderError && text().length > 0);
+    await openMore();
+    check(
+      'включение заруб добавляет раздел в «Ещё»',
+      Boolean(moreEntry('Зарубы')),
+      text().slice(-200),
+    );
+    const battlesOpened = await clickMoreEntry('Зарубы');
+    if (battlesOpened) {
+      check('раздел «Зарубы» открывается', !renderError && text().length > 0);
       check(
         'на вкладке видны зарубы с сервера',
         text().includes('Заруба из облака') || text().includes('Боб'),
@@ -453,7 +499,8 @@ if (advancedToggle) {
 }
 
 // Возвращаемся в профиль: настройки напоминаний и резервная копия
-await clickNav('Профиль');
+await clickMoreEntry('Профиль');
+await openProfileSettings();
 
 // 4a-2. Много дополнительных разделов: нижняя панель не разрастается
 const enableAll = buttons().find((el) => (el.textContent || '').trim() === 'Включить всё');
@@ -778,30 +825,16 @@ if (moreForBody) {
     }
 
     // Возвращаемся в профиль для проверок напоминаний и резервной копии.
-    const moreForProfile = navButton('Ещё');
-    if (moreForProfile) {
-      await act(async () => {
-        moreForProfile.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-      });
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 80));
-      });
-      const profileShortcut = buttons().find((el) =>
-        (el.textContent || '').includes('Настроить разделы в профиле'),
-      );
-      if (profileShortcut) {
-        await act(async () => {
-          profileShortcut.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-        });
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 100));
-        });
-      }
-    }
+    await clickMoreEntry('Профиль');
+    await openProfileSettings();
   }
 }
 
 // 4b. Напоминания: переключатель и проверка доставки
+if (!container.querySelector('#notifications-toggle')) {
+  await clickMoreEntry('Профиль');
+  await openProfileSettings();
+}
 const toggle = container.querySelector('#notifications-toggle');
 check('в профиле есть переключатель напоминаний', Boolean(toggle));
 if (toggle) {
@@ -997,6 +1030,7 @@ check('сценарий приглашения: приложение монти�
 check('приглашение принято автоматически (POST /api/battles/join)', Boolean(joinCall), JSON.stringify(requests.map((r) => r.url)));
 check('в запрос ушёл код из ссылки', String(joinCall?.body || '').includes(INVITE_CODE), String(joinCall?.body));
 check('показано уведомление о принятой зарубе', text().includes('принял зарубу'), text().slice(0, 120));
+await clickMoreEntry('Зарубы');
 check('принятая заруба видна в списке (её не перетёр устаревший список)', text().includes('Аня') && text().includes('Заруба по приглашению'), text().slice(0, 160));
 check('повторный запрос приглашения не уходит', requests.filter((r) => r.url === '/api/battles/join').length === 1);
 

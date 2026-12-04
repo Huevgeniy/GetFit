@@ -86,6 +86,7 @@ export const AiWorkoutLive: React.FC<AiWorkoutLiveProps> = ({
   const [showComparisonModal, setShowComparisonModal] = useState(false);
   const [computedComparisons, setComputedComparisons] = useState<ExerciseComparison[]>([]);
   const [pendingRecordToSave, setPendingRecordToSave] = useState<WorkoutRecord | null>(null);
+  const [finishError, setFinishError] = useState<string | null>(null);
 
   // Rest Timer State - can be set to ANY value from 0 seconds upwards
   const initialRest = (currentPlanExercise?.restMinutes !== undefined ? currentPlanExercise.restMinutes * 60 : 180);
@@ -566,6 +567,12 @@ export const AiWorkoutLive: React.FC<AiWorkoutLiveProps> = ({
     // Filter exercises that actually had sets logged
     const activeLogged = loggedExercises.filter(ex => ex.sets && ex.sets.length > 0);
 
+    if (activeLogged.length === 0) {
+      setFinishError('Не записано ни одного подхода. Добавьте подход или закройте тренировку без сохранения.');
+      return;
+    }
+    setFinishError(null);
+
     activeLogged.forEach(currentEx => {
       currentEx.sets.forEach(s => {
         totalTonnage += s.weight * s.reps;
@@ -718,6 +725,21 @@ export const AiWorkoutLive: React.FC<AiWorkoutLiveProps> = ({
           </button>
         </div>
       </div>
+
+      {finishError && (
+        <div className="mx-3 mt-2 flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-[11px] text-amber-200">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          <span className="flex-1">{finishError}</span>
+          <button
+            type="button"
+            onClick={() => setFinishError(null)}
+            className="text-amber-400 hover:text-amber-200"
+            aria-label="Скрыть предупреждение"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Exercise Selector Tabs + Add Exercise button */}
       <div className="bg-[#0e141a] px-3 py-2 border-b border-[#1a232f] flex items-center gap-2 overflow-x-auto no-scrollbar">

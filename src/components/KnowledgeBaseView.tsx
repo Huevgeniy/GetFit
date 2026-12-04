@@ -86,6 +86,8 @@ interface KnowledgeBaseViewProps {
   linkedExercises?: LinkedExercise[];
   linkedCycles?: LinkedCycle[];
   onAskAi?: (prompt: string) => void;
+  /** На сервере настроен ключ ИИ. */
+  aiAvailable?: boolean;
 }
 
 type EditorTab = 'content' | 'links' | 'sources' | 'check';
@@ -356,7 +358,8 @@ const AiReviewPanel: React.FC<{
   appliedIds: Set<string>;
   onAskAi?: (prompt: string) => void;
   noteTitle: string;
-}> = ({ review, verifying, error, onVerify, onApplyClaim, appliedIds, onAskAi, noteTitle }) => {
+  aiAvailable?: boolean;
+}> = ({ review, verifying, error, onVerify, onApplyClaim, appliedIds, onAskAi, noteTitle, aiAvailable = true }) => {
   const concerns = reviewHasConcerns(review);
   return (
     <div className="space-y-2">
@@ -373,11 +376,11 @@ const AiReviewPanel: React.FC<{
         <button
           type="button"
           onClick={onVerify}
-          disabled={verifying}
+          disabled={verifying || !aiAvailable}
           className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-[10px] font-bold text-slate-950 disabled:opacity-50"
         >
           {verifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
-          {verifying ? 'Проверяю…' : review ? 'Проверить снова' : 'Проверить с ИИ'}
+          {verifying ? 'Проверяю…' : !aiAvailable ? 'ИИ не настроен' : review ? 'Проверить снова' : 'Проверить с ИИ'}
         </button>
       </div>
 
@@ -503,7 +506,8 @@ const NoteEditor: React.FC<{
   onClose: () => void;
   onOpenHistory: () => void;
   onAskAi?: (prompt: string) => void;
-}> = ({ note, original, linkedExercises, linkedCycles, onSave, onClose, onOpenHistory, onAskAi }) => {
+  aiAvailable?: boolean;
+}> = ({ note, original, linkedExercises, linkedCycles, onSave, onClose, onOpenHistory, onAskAi, aiAvailable = true }) => {
   const [draft, setDraft] = useState<KnowledgeNote>(() => ({
     ...note,
     tags: [...note.tags],
@@ -840,6 +844,7 @@ const NoteEditor: React.FC<{
           appliedIds={appliedIds}
           onAskAi={onAskAi}
           noteTitle={draft.title || 'без названия'}
+          aiAvailable={aiAvailable}
         />
       ) : null}
     </ModalShell>
@@ -1113,6 +1118,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
   linkedExercises = [],
   linkedCycles = [],
   onAskAi,
+  aiAvailable = true,
 }) => {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<KnowledgeCategory | 'all'>('all');
@@ -1542,6 +1548,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
             if (editingOriginal) setHistoryNoteId(editingOriginal.id);
           }}
           onAskAi={onAskAi}
+          aiAvailable={aiAvailable}
         />
       ) : null}
 

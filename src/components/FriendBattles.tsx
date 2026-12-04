@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { localDayKey, localDayKeyOffset } from '../lib/date';
 import { 
   Swords, 
   Plus, 
@@ -173,8 +174,8 @@ export const FriendBattles: React.FC<FriendBattlesProps> = ({
       challengeType,
       title,
       duration,
-      startDate: new Date().toISOString().split('T')[0],
-      endDate: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString().split('T')[0],
+      startDate: localDayKey(),
+      endDate: localDayKeyOffset(7),
       userProgress: 0,
       friendProgress: 0,
       targetGoal,

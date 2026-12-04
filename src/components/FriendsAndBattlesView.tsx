@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { localDayKey, localDayKeyOffset } from '../lib/date';
 import { copyToClipboard, hapticImpact, shareToTelegram } from '../lib/telegram';
 import { 
   Swords, 
@@ -237,8 +238,8 @@ export const FriendsAndBattlesView: React.FC<FriendsAndBattlesViewProps> = ({
       challengeType: battleType,
       title: challengeTitle,
       duration: battleDuration,
-      startDate: new Date().toISOString().split('T')[0],
-      endDate: new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
+      startDate: localDayKey(),
+      endDate: localDayKeyOffset(7),
       userProgress: 0,
       friendProgress: 0,
       targetGoal: Number(battleGoal) || 50000,
@@ -279,14 +280,14 @@ export const FriendsAndBattlesView: React.FC<FriendsAndBattlesViewProps> = ({
         ? `Я обязуюсь выполнить: ${betTitle.trim()}. Свидетель: ${friend.name}. Если не выполню — штраф: ${betPenaltyText}.`
         : `Вызов для ${friend.name}: ${betTitle.trim()}. Если не выполнит — с него: ${betPenaltyText}.`,
       durationDays: betDays,
-      startDate: new Date().toISOString().split('T')[0],
-      endDate: new Date(Date.now() + betDays * 86400000).toISOString().split('T')[0],
+      startDate: localDayKey(),
+      endDate: localDayKeyOffset(betDays),
       penaltyType: betPenaltyType,
       penaltyText: betPenaltyText,
       rewardRespectPoints: betRespect,
       status: 'active',
       progressPercent: 0,
-      createdAt: new Date().toISOString().split('T')[0],
+      createdAt: localDayKey(),
     };
 
     setBets(prev => [newBet, ...prev]);

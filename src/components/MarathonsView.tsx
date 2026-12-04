@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { GoalMarathon, MarathonDayLog, UserProfile } from '../types';
+import { localDayKey, localDayKeyOffset } from '../lib/date';
 
 interface MarathonsViewProps {
   user: UserProfile;
@@ -92,8 +93,8 @@ export const MarathonsView: React.FC<MarathonsViewProps> = ({
     e.preventDefault();
     if (!title.trim()) return;
 
-    const startDate = new Date().toISOString().split('T')[0];
-    const endDate = new Date(Date.now() + durationDays * 86400000).toISOString().split('T')[0];
+    const startDate = localDayKey();
+    const endDate = localDayKeyOffset(durationDays);
 
     const newMarathon: GoalMarathon = {
       id: `marathon_${Date.now()}`,
@@ -157,7 +158,7 @@ export const MarathonsView: React.FC<MarathonsViewProps> = ({
 
       const newLogItem: MarathonDayLog = {
         dayNumber: m.currentDay,
-        date: new Date().toISOString().split('T')[0],
+        date: localDayKey(),
         value: val,
         target: m.targetGoalValue,
         isHit,
@@ -225,7 +226,7 @@ export const MarathonsView: React.FC<MarathonsViewProps> = ({
 
       const updatedLog: MarathonDayLog = {
         dayNumber: mar.currentDay,
-        date: new Date().toISOString().split('T')[0],
+        date: localDayKey(),
         value: newVal,
         target: mar.targetGoalValue,
         isHit: newVal >= mar.targetGoalValue,

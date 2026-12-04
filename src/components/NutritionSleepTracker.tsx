@@ -19,12 +19,14 @@ import {
   Layers,
   HeartPulse,
   Brain,
+  RefreshCw,
   Trash2,
   Edit2,
   Info,
   Droplets,
   Minus,
-  Pill
+  Pill,
+  Copy
 } from 'lucide-react';
 import { 
   UserProfile, 
@@ -37,6 +39,7 @@ import {
 } from '../types';
 import { BASE_FOODS_DATABASE } from '../data/foodsData';
 import { apiFetch } from '../lib/api';
+import { localDayKey, parseLocalDayKey } from '../lib/date';
 import { ACTIVITY_LEVELS, calculateNutritionTargets } from '../lib/nutritionTargets';
 import { MicronutrientsView } from './MicronutrientsView';
 
@@ -96,6 +99,8 @@ interface NutritionSleepTrackerProps {
   onUpdateUser: (updated: Partial<UserProfile>) => void;
   customFoods: FoodItem[];
   onSaveCustomFood: (food: FoodItem) => void;
+  /** ИИ-провайдер настроен на сервере. */
+  aiAvailable?: boolean;
 }
 
 export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
@@ -108,11 +113,12 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
   onUpdateUser,
   customFoods,
   onSaveCustomFood,
+  aiAvailable = true,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'calories' | 'meals' | 'micros' | 'sleep' | 'analysis'>('calories');
+  const [activeSubTab, setActiveSubTab] = useState<'calories' | 'meals' | 'micros' | 'sleep'>('calories');
   const [showTargetsModal, setShowTargetsModal] = useState(false);
-  // Today's date string YYYY-MM-DD
-  const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+  // Today's date string YYYY-MM-DD (локальный день, не UTC)
+  const todayStr = useMemo(() => localDayKey(), []);
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
 
   // Search & add food state
@@ -186,12 +192,12 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
         totalCarbs: 0,
         totalFiber: 0,
         waterMl: 0,
-        targetCalories: 2400,
-        targetProtein: 160,
-        targetFat: 75,
-        targetCarbs: 260,
-        targetFiber: 30,
-        targetWaterMl: 2000,
+        targetCalories: 0,
+        targetProtein: 0,
+        targetFat: 0,
+        targetCarbs: 0,
+        targetFiber: 0,
+        targetWaterMl: 0,
         status: 'open' as const,
       }
     );
@@ -209,6 +215,46 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
       return matchSearch && matchCategory;
     });
   }, [allFoods, searchQuery, selectedCategory]);
+
+  // Недавние и частые продукты: быстрый выбор без поиска по всей базе.
+  const recentFoods = useMemo(() => {
+    const byId = new Map(allFoods.map(food => [food.id, food]));
+    const byName = new Map(allFoods.map(food => [food.name.toLowerCase(), food]));
+    const stats = new Map<string, { food: FoodItem; count: number; last: number }>();
+
+    for (const record of dailyRecords) {
+      for (const meal of record.meals || []) {
+        const food =
+          (meal.foodId ? byId.get(meal.foodId) : undefined) ||
+          byName.get(String(meal.name || '').toLowerCase());
+        if (!food) continue;
+        const time = Date.parse(meal.timestamp || record.date) || 0;
+        const existing = stats.get(food.id);
+        if (existing) {
+          existing.count += 1;
+          existing.last = Math.max(existing.last, time);
+        } else {
+          stats.set(food.id, { food, count: 1, last: time });
+        }
+      }
+    }
+
+    return [...stats.values()]
+      .sort((a, b) => b.count - a.count || b.last - a.last)
+      .slice(0, 8);
+  }, [dailyRecords, allFoods]);
+
+  /** Ключ предыдущего локального дня для выбранной даты. */
+  const previousDayKey = useMemo(() => {
+    const parsed = parseLocalDayKey(selectedDate);
+    if (!parsed) return '';
+    return localDayKey(new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate() - 1));
+  }, [selectedDate]);
+
+  const yesterdayMeals = useMemo(
+    () => dailyRecords.find(record => record.date === previousDayKey)?.meals || [],
+    [dailyRecords, previousDayKey],
+  );
 
   // Итоги составного приёма пищи: считаем по каждому ингредиенту.
   const compositeTotals = useMemo(() => {
@@ -359,6 +405,19 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
   const handleRemoveMealItem = (mealId: string) => {
     const updatedMeals = currentDayRecord.meals.filter(m => m.id !== mealId);
     updateDayRecord(updatedMeals);
+  };
+
+  /** Повторяет все приёмы предыдущего дня на выбранную дату. */
+  const handleRepeatYesterday = () => {
+    if (yesterdayMeals.length === 0) return;
+    const stamp = Date.now();
+    const copies = yesterdayMeals.map((meal, index) => ({
+      ...meal,
+      id: `meal_${stamp}_${index}`,
+      timestamp: new Date().toISOString(),
+      components: meal.components?.map((component) => ({ ...component })),
+    }));
+    updateDayRecord([...currentDayRecord.meals, ...copies]);
   };
 
   // Helper to update day record
@@ -719,18 +778,6 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
           <Moon className="w-3.5 h-3.5" />
           <span>Сон и отдых</span>
         </button>
-
-        <button
-          onClick={() => setActiveSubTab('analysis')}
-          className={`flex-1 py-2 rounded-lg font-semibold transition-all flex items-center justify-center gap-1.5 ${
-            activeSubTab === 'analysis'
-              ? 'bg-emerald-500 text-slate-950 shadow-sm'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <Brain className="w-3.5 h-3.5" />
-          <span>ИИ-Синергия</span>
-        </button>
       </div>
 
       {/* Date Switcher & Morning Weigh-in Bar */}
@@ -786,6 +833,18 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
       {/* SUB-TAB 1: Calories & Macros Dashboard */}
       {activeSubTab === 'calories' && (
         <div className="space-y-4">
+          {!calculatedTargets.isPersonalized && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 text-[11px] text-amber-200 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div>
+                <strong>Это черновой ориентир, а не персональная норма.</strong>{' '}
+                {calculatedTargets.missingProfileFields.includes('weight') && 'Укажите вес. '}
+                {calculatedTargets.missingProfileFields.includes('height') && 'Укажите рост. '}
+                {calculatedTargets.missingProfileFields.includes('age') && 'Укажите возраст. '}
+                Расчёт по средним данным нужен только чтобы заполнить экран; после заполнения профиля цифры станут вашими.
+              </div>
+            </div>
+          )}
           {/* Main Target & Balance Card */}
           <div className="bg-gradient-to-br from-[#121c27] via-[#0d141d] to-[#12181f] border border-[#233345] rounded-2xl p-4 space-y-4">
             <div className="flex items-center justify-between">
@@ -1021,6 +1080,42 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
             </button>
           </div>
 
+          {/* ИИ-разбор дня: компактно, без отдельной вкладки */}
+          <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-[#101b24] via-[#0d151c] to-[#12181f] p-3.5 space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10">
+                  <Brain className="h-4 w-4 text-emerald-300" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-slate-100">ИИ-разбор дня</div>
+                  <div className="text-[10px] text-slate-400">Тренировки + питание + сон + состав тела</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleRunAiCrossAnalysis}
+                disabled={aiAnalysisLoading}
+                className="flex shrink-0 items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-[10px] font-bold text-emerald-200 transition-colors hover:bg-emerald-500/25 disabled:opacity-50"
+              >
+                {aiAnalysisLoading ? (
+                  <RefreshCw className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3 w-3" />
+                )}
+                {aiAnalysisLoading ? 'Считаю…' : aiAnalysisResult ? 'Обновить' : 'Разобрать'}
+              </button>
+            </div>
+            <p className="text-[10px] leading-snug text-slate-500">
+              ИИ объясняет уже посчитанные цифры и ищет связи. Он не меняет дневник и не считает нутриенты.
+            </p>
+            {aiAnalysisResult && (
+              <div className="rounded-xl border border-[#1b2533] bg-[#0b1016] p-2.5 text-[11px] leading-relaxed text-slate-300 whitespace-pre-line">
+                {aiAnalysisResult}
+              </div>
+            )}
+          </div>
+
           {/* Quick Button to Add Meals */}
           <button
             onClick={() => openAddFoodModal('single')}
@@ -1062,6 +1157,19 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
                 <span>Добавить блюдо</span>
               </button>
             </div>
+            {yesterdayMeals.length > 0 && (
+              <button
+                type="button"
+                onClick={handleRepeatYesterday}
+                className="w-full px-3 py-2 bg-[#18232f] hover:bg-[#223142] text-slate-300 border border-[#2b3a4e] font-semibold text-[11px] rounded-xl flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <Copy className="w-3.5 h-3.5 text-emerald-400" />
+                <span>
+                  Повторить вчерашний день · {yesterdayMeals.length}{' '}
+                  {yesterdayMeals.length === 1 ? 'приём' : 'приёмов'}
+                </span>
+              </button>
+            )}
           </div>
 
           {currentDayRecord.meals.length === 0 ? (
@@ -1171,6 +1279,7 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
           dailyRecords={dailyRecords}
           customFoods={customFoods}
           onUpdateUser={onUpdateUser}
+          aiAvailable={aiAvailable}
         />
       )}
 
@@ -1306,46 +1415,6 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
               ))
             )}
           </div>
-        </div>
-      )}
-
-      {/* SUB-TAB 5: AI Cross-Module Synergy & Analytics */}
-      {activeSubTab === 'analysis' && (
-        <div className="space-y-4">
-          <div className="bg-gradient-to-br from-[#121c27] via-[#0d141d] to-[#12181f] border border-emerald-500/40 rounded-2xl p-4 space-y-3">
-            <div className="flex items-center gap-2">
-              <Brain className="w-5 h-5 text-emerald-400" />
-              <div>
-                <h3 className="text-xs font-bold text-slate-100">Единая нейро-аналитика GetFit</h3>
-                <p className="text-[10px] text-slate-400">Связка: Тренировки + Калории/БЖУ + Сон + InBody</p>
-              </div>
-            </div>
-
-            <p className="text-[11px] text-slate-300 leading-relaxed">
-              ИИ проводит сопоставление всех сфер: если на тренировке зафиксирован спад первого подхода в жиме, система проверяет количество сна за прошлую ночь и норму углеводов. При плато в весе сопоставляет калорийность с динамикой мышечной массы InBody.
-            </p>
-
-            <button
-              onClick={handleRunAiCrossAnalysis}
-              disabled={aiAnalysisLoading}
-              className="w-full py-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-2 disabled:opacity-50"
-            >
-              <Sparkles className="w-4 h-4" />
-              <span>{aiAnalysisLoading ? 'Анализирую данные атлета...' : 'Запустить глубокий кросс-анализ'}</span>
-            </button>
-          </div>
-
-          {aiAnalysisResult && (
-            <div className="bg-[#12181f] border border-[#1e293b] rounded-2xl p-4 space-y-3 text-xs">
-              <div className="flex items-center gap-2 text-emerald-400 font-bold">
-                <HeartPulse className="w-4 h-4" />
-                <span>Отчет спортивного ИИ-консилиума:</span>
-              </div>
-              <div className="text-slate-300 whitespace-pre-line leading-relaxed text-[11px] bg-[#0b1016] p-3 rounded-xl border border-[#1b2533]">
-                {aiAnalysisResult}
-              </div>
-            </div>
-          )}
         </div>
       )}
 
@@ -1676,6 +1745,35 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
                     className="w-full bg-[#18232f] border border-[#263546] rounded-xl pl-9 pr-3 py-2 text-slate-100 text-xs focus:outline-none focus:border-emerald-500"
                   />
                 </div>
+
+                {searchQuery.trim() === '' && recentFoods.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                      <Clock className="w-3 h-3" />
+                      Недавние и частые
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {recentFoods.map(({ food, count }) => (
+                        <button
+                          key={food.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedFood(food);
+                            setInputGrams(food.defaultGrams || 100);
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] transition-colors ${
+                            selectedFood?.id === food.id
+                              ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-300'
+                              : 'border-[#263546] bg-[#111a23] text-slate-300 hover:border-emerald-500/40'
+                          }`}
+                        >
+                          <span className="max-w-[150px] truncate">{food.name}</span>
+                          <span className="text-[9px] text-slate-500">×{count}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {renderCategoryPills()}
 

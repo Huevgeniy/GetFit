@@ -25,11 +25,9 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
 }) => {
   const [federationFilter, setFederationFilter] = useState<string>('all');
   const [selectedMovementId, setSelectedMovementId] = useState<string>('wrpf_bench_press');
-  const [inputWeight, setInputWeight] = useState<number>(user?.currentWeight || 84.5);
-  const [inputResult, setInputResult] = useState<number>(115);
-  const [comparison, setComparison] = useState<RankComparisonResult | null>(() => {
-    return compareResultWithRanks('wrpf_bench_press', user?.currentWeight || 84.5, 115);
-  });
+  const [inputWeight, setInputWeight] = useState<number>(user?.currentWeight || 0);
+  const [inputResult, setInputResult] = useState<number>(0);
+  const [comparison, setComparison] = useState<RankComparisonResult | null>(null);
 
   const selectedMovement = SPORT_MOVEMENTS.find(m => m.id === selectedMovementId) || SPORT_MOVEMENTS[0];
 
@@ -39,28 +37,19 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
   }, [federationFilter]);
 
   const handleCompare = () => {
+    if (inputResult <= 0) {
+      setComparison(null);
+      return;
+    }
     const res = compareResultWithRanks(selectedMovementId, inputWeight, inputResult);
     setComparison(res);
   };
 
   const handleSelectMovement = (id: string) => {
     setSelectedMovementId(id);
-    let defaultVal = 100;
-    if (id.includes('bench_press')) defaultVal = 115;
-    if (id.includes('squat')) defaultVal = 160;
-    if (id.includes('deadlift')) defaultVal = 190;
-    if (id === 'wsf_pullups') defaultVal = 35;
-    if (id === 'wsf_dips') defaultVal = 55;
-    if (id === 'bodyweight_pullups') defaultVal = 20;
-    if (id === 'bodyweight_dips') defaultVal = 35;
-    if (id === 'run_1000m') defaultVal = 200;
-    if (id === 'run_100m') defaultVal = 13.0;
-    if (id === 'swim_50m') defaultVal = 30.0;
-    if (id === 'daily_steps') defaultVal = 12500;
-
-    setInputResult(defaultVal);
-    const res = compareResultWithRanks(id, inputWeight, defaultVal);
-    setComparison(res);
+    // Не подставляем вымышленный результат: пусть пользователь введёт свой.
+    setInputResult(0);
+    setComparison(null);
   };
 
   const getCategoryIcon = (category: string) => {
@@ -173,7 +162,7 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
               <input
                 type="number"
                 value={inputWeight}
-                onChange={e => setInputWeight(parseFloat(e.target.value) || 70)}
+                onChange={e => setInputWeight(parseFloat(e.target.value) || 0)}
                 className="w-full bg-[#18232f] border border-[#253342] rounded-xl px-3 py-2 text-sm font-mono font-bold text-slate-100 focus:outline-none focus:border-emerald-500"
               />
             </div>
@@ -194,14 +183,29 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
 
         <button
           onClick={handleCompare}
-          className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-xl shadow-md shadow-emerald-500/20 transition-all flex items-center justify-center gap-2"
+          disabled={inputResult <= 0}
+          className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-xl shadow-md shadow-emerald-500/20 transition-all flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <Sparkles className="w-4 h-4" />
           <span>Сравнить мой результат с разрядами</span>
         </button>
+        {inputResult <= 0 && (
+          <p className="text-[10px] text-slate-500 mt-2 text-center">
+            Введите реальный результат — без него сравнение будет выдумкой.
+          </p>
+        )}
       </div>
 
       {/* Comparison Results */}
+      {!comparison && (
+        <div className="rounded-2xl border border-dashed border-[#253342] bg-[#101820] p-5 text-center">
+          <Award className="w-7 h-7 text-slate-600 mx-auto mb-2" />
+          <p className="text-xs font-semibold text-slate-300">Сравнение ещё не рассчитано</p>
+          <p className="text-[10px] text-slate-500 mt-1">
+            Выберите движение, укажите свой результат и нажмите кнопку выше.
+          </p>
+        </div>
+      )}
       {comparison && (
         <div id="tour-ranks-ladder" className="space-y-4">
           {/* Current Rank Banner */}

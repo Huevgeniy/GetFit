@@ -12,6 +12,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { DailyReadiness, UserProfile } from '../types';
+import { localDayKey } from '../lib/date';
 
 interface DailyReadinessModalProps {
   isOpen: boolean;
@@ -37,7 +38,7 @@ export const DailyReadinessModal: React.FC<DailyReadinessModalProps> = ({
   onSaveReadiness,
   user,
 }) => {
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = localDayKey();
 
   const [sleepHours, setSleepHours] = useState<number>(currentReadiness?.sleepHours || 7.5);
   const [sleepQuality, setSleepQuality] = useState<number>(currentReadiness?.sleepQuality || 8);

@@ -306,7 +306,9 @@ export const StatsView: React.FC<StatsViewProps> = ({
               current.avgRpe ? current.avgRpe.toFixed(1) : '—',
               <TrendingUp className="w-3 h-3 text-rose-400" />,
               previous && previous.avgRpe > 0 ? formatDelta(current.avgRpe, previous.avgRpe) : null,
-              'Средняя субъективная тяжесть подходов',
+              current.avgRpe
+                ? `Средняя тяжесть по ${current.setsCount} подходам с оценкой RPE`
+                : 'Нет подходов с оценкой тяжести за период',
             )}
             {metric(
               'Время в зале',
@@ -319,14 +321,18 @@ export const StatsView: React.FC<StatsViewProps> = ({
               current.avgSleep ? `${current.avgSleep.toFixed(1)} ч` : '—',
               <Moon className="w-3 h-3 text-indigo-400" />,
               previous && previous.avgSleep > 0 ? formatDelta(current.avgSleep, previous.avgSleep) : null,
-              current.avgSleepQuality ? `Средняя оценка качества: ${current.avgSleepQuality.toFixed(1)}/10` : undefined,
+              current.avgSleep
+                ? `Среднее по ${current.sleep.length} записям сна${current.avgSleepQuality ? `; качество ${current.avgSleepQuality.toFixed(1)}/10` : ''}`
+                : 'Записей сна за период нет',
             )}
             {metric(
               'Калории/день',
               current.avgCalories ? String(Math.round(current.avgCalories)) : '—',
               <Utensils className="w-3 h-3 text-lime-400" />,
               previous && previous.avgCalories > 0 ? formatDelta(current.avgCalories, previous.avgCalories) : null,
-              current.avgProtein ? `Белок в среднем: ${Math.round(current.avgProtein)} г/день` : undefined,
+              current.avgCalories
+                ? `Среднее по ${current.food.length} дням дневника питания${current.avgProtein ? `; белок ${Math.round(current.avgProtein)} г/день` : ''}`
+                : 'Дневник питания за период пуст',
             )}
             {metric(
               'Шаги',
@@ -344,7 +350,11 @@ export const StatsView: React.FC<StatsViewProps> = ({
               stats.weightDelta !== null
                 ? { text: `${stats.weightDelta > 0 ? '+' : ''}${stats.weightDelta} кг`, positive: stats.weightDelta < 0 }
                 : null,
-              stats.fatDelta !== null ? `Процент жира изменился на ${stats.fatDelta > 0 ? '+' : ''}${stats.fatDelta}%` : 'Вес берётся из замеров InBody и утренних записей',
+              stats.fatDelta !== null
+                ? `Процент жира изменился на ${stats.fatDelta > 0 ? '+' : ''}${stats.fatDelta}%`
+                : current.weights.length
+                  ? `Последний вес из ${current.weights.length} замеров за период`
+                  : 'Вес берётся из замеров InBody и утренних записей',
             )}
             {showBattles &&
               metric(
@@ -394,7 +404,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
       )}
 
       <p className="text-[10px] text-slate-500 px-1">
-        Серия: {user.streakDays || 0} дн. · рекорд: {user.longestStreak || 0} дн. · дисциплина: {user.disciplineScore ?? 100}%.
+        Серия: {user.streakDays || 0} дн. · рекорд: {user.longestStreak || 0} дн. · дисциплина: {user.disciplineScore ?? 0}%.
         Данные считаются по вашему дневнику, синхронизированному с облаком.
       </p>
     </div>

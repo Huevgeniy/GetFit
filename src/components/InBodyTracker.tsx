@@ -20,6 +20,7 @@ import {
 import confetti from 'canvas-confetti';
 import { InBodyRecord, UserProfile } from '../types';
 import { apiFetch } from '../lib/api';
+import { localDayKey } from '../lib/date';
 
 interface InBodyTrackerProps {
   records: InBodyRecord[];
@@ -37,15 +38,16 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
   const [isScanning, setIsScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
 
-  // Manual Form State
-  const [weightKg, setWeightKg] = useState<number>(user?.currentWeight || 84.5);
-  const [smmKg, setSmmKg] = useState<number>(41.2);
-  const [bodyFatPercent, setBodyFatPercent] = useState<number>(14.8);
-  const [totalWaterL, setTotalWaterL] = useState<number>(53.1);
-  const [proteinKg, setProteinKg] = useState<number>(12.0);
-  const [mineralsKg, setMineralsKg] = useState<number>(4.2);
-  const [visceralFat, setVisceralFat] = useState<number>(5);
-  const [bmrKcal, setBmrKcal] = useState<number>(1935);
+  // Manual Form State — пустые значения, без демо-подстановок.
+  const [weightKg, setWeightKg] = useState<number>(user?.currentWeight || 0);
+  const [smmKg, setSmmKg] = useState<number>(0);
+  const [bodyFatPercent, setBodyFatPercent] = useState<number>(0);
+  const [totalWaterL, setTotalWaterL] = useState<number>(0);
+  const [proteinKg, setProteinKg] = useState<number>(0);
+  const [mineralsKg, setMineralsKg] = useState<number>(0);
+  const [visceralFat, setVisceralFat] = useState<number>(0);
+  const [bmrKcal, setBmrKcal] = useState<number>(0);
+  const [formError, setFormError] = useState<string | null>(null);
 
   // AI Scan State
   const [scanImageBase64, setScanImageBase64] = useState<string | null>(null);
@@ -69,10 +71,15 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (weightKg <= 0 || smmKg <= 0 || bodyFatPercent <= 0) {
+      setFormError('Заполните вес, мышечную массу и процент жира — без них замер бессмысленен.');
+      return;
+    }
+    setFormError(null);
     const fatMass = Math.round((weightKg * (bodyFatPercent / 100)) * 10) / 10;
     const newRecord: InBodyRecord = {
       id: `inbody_${Date.now()}`,
-      date: new Date().toISOString().split('T')[0],
+      date: localDayKey(),
       weightKg,
       skeletalMuscleMassKg: smmKg,
       bodyFatMassKg: fatMass,
@@ -374,6 +381,11 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
             </div>
 
             <form onSubmit={handleManualSubmit} className="space-y-2.5 text-xs font-mono">
+              {formError && (
+                <div className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-2 text-[10px] text-rose-300">
+                  {formError}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="text-[10px] text-slate-400 uppercase font-bold block mb-1">Вес (кг):</label>
@@ -452,7 +464,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
                   <input
                     type="number"
                     value={visceralFat}
-                    onChange={e => setVisceralFat(parseInt(e.target.value, 10) || 5)}
+                    onChange={e => setVisceralFat(parseInt(e.target.value, 10) || 0)}
                     className="w-full bg-[#18232f] border border-[#263546] rounded-xl px-2.5 py-1.5 text-slate-100 focus:outline-none focus:border-emerald-500"
                   />
                 </div>

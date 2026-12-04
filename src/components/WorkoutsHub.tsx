@@ -24,6 +24,7 @@ import {
 import { WorkoutPlan, WorkoutRecord, UserProfile, DailyReadiness, GoalMarathon, KnowledgeNote, KnowledgeReminder } from '../types';
 import { FeatureFlags } from '../lib/features';
 import { workoutChecklist } from '../lib/knowledgeBase';
+import { scheduledDayMatches } from '../lib/date';
 
 /**
  * Тяжёлые модалки и марафоны грузим только при открытии: в первый экран
@@ -125,34 +126,8 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch {}
-    return [
-      {
-        id: 'tmpl_base_power',
-        title: 'Тройка лифтера (Жим, Присед, Тяга)',
-        scheduledDay: 'Понедельник',
-        estimatedDurationMinutes: 75,
-        isCustomTemplate: true,
-        createdAt: new Date().toISOString(),
-        exercises: [
-          { id: 't1_1', name: 'Жим штанги лежа', targetWeight: 100, targetSets: 4, targetReps: 8, restMinutes: 3, restBetweenExercisesMinutes: 4, muscleGroup: 'chest' },
-          { id: 't1_2', name: 'Приседания со штангой', targetWeight: 120, targetSets: 4, targetReps: 6, restMinutes: 3.5, restBetweenExercisesMinutes: 4, muscleGroup: 'legs' },
-          { id: 't1_3', name: 'Становая тяга (классика)', targetWeight: 140, targetSets: 3, targetReps: 5, restMinutes: 4, restBetweenExercisesMinutes: 3, muscleGroup: 'back' },
-        ],
-      },
-      {
-        id: 'tmpl_volume_upper',
-        title: 'Верх тела: спина и брусья',
-        scheduledDay: 'Среда',
-        estimatedDurationMinutes: 60,
-        isCustomTemplate: true,
-        createdAt: new Date().toISOString(),
-        exercises: [
-          { id: 't2_1', name: 'Подтягивания с весом', targetWeight: 16, targetSets: 4, targetReps: 8, restMinutes: 2.5, restBetweenExercisesMinutes: 3, muscleGroup: 'back' },
-          { id: 't2_2', name: 'Отжимания на брусьях с весом', targetWeight: 24, targetSets: 4, targetReps: 10, restMinutes: 2.5, restBetweenExercisesMinutes: 3, muscleGroup: 'chest' },
-          { id: 't2_3', name: 'Армейский жим стоя', targetWeight: 55, targetSets: 4, targetReps: 8, restMinutes: 2.5, restBetweenExercisesMinutes: 2, muscleGroup: 'shoulders' },
-        ],
-      },
-    ];
+    // Без вымышленных шаблонов: пользователь начинает с чистого листа.
+    return [];
   });
 
   // Sync external customTemplates if updated
@@ -254,7 +229,13 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
     },
   ]);
 
-  const todayPlan = plans[0] || null;
+  const todayPlan =
+    plans.find(
+      plan =>
+        plan.status !== 'completed' &&
+        plan.scheduledDay !== 'Пропуск' &&
+        scheduledDayMatches(plan.scheduledDay),
+    ) || null;
 
   const handleAddExerciseToPlan = () => {
     setNewExercises(prev => [

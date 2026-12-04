@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Fish,
   Info,
   Loader2,
@@ -37,6 +39,8 @@ interface MicronutrientsViewProps {
   dailyRecords: DailyNutritionRecord[];
   customFoods?: FoodItem[];
   onUpdateUser?: (updated: Partial<UserProfile>) => void;
+  /** На сервере настроен хотя бы один провайдер ИИ. */
+  aiAvailable?: boolean;
 }
 
 const PERIODS: Array<7 | 14 | 28> = [7, 14, 28];
@@ -149,6 +153,9 @@ const StatusBadge: React.FC<{ row: MicronutrientRow }> = ({ row }) => (
   </span>
 );
 
+const rowHasIssue = (row: MicronutrientRow): boolean =>
+  row.status === 'risk_low' || row.status === 'below_target' || row.status === 'high';
+
 const NutrientRow: React.FC<{ row: MicronutrientRow }> = ({ row }) => {
   const isLimit = row.kind === 'limit';
   const isInfo = row.kind === 'info';
@@ -157,45 +164,10 @@ const NutrientRow: React.FC<{ row: MicronutrientRow }> = ({ row }) => {
     row.average !== null && denominator ? (row.average / denominator) * 100 : row.percentOfTarget;
   const showSources = row.kind === 'target' && (row.status === 'risk_low' || row.status === 'below_target');
   const showNote = Boolean(row.note) && (row.status !== 'ok' || row.upperLimitScope === 'supplement');
+  const hasIssue = rowHasIssue(row);
 
-  return (
-    <div className="rounded-xl border border-[#1e293b] bg-[#0f161e] p-2.5">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-bold text-slate-100">{row.label}</span>
-            <StatusBadge row={row} />
-          </div>
-          <div className="mt-0.5 text-[9px] text-slate-500">
-            {isInfo
-              ? 'Суммарная омега-3 без отдельного ориентира'
-              : isLimit
-                ? `Ориентир ${formatMicronutrientAmount(row.target ?? null, row.unit)}, предел ${formatMicronutrientAmount(
-                    row.upperLimit ?? null,
-                    row.unit,
-                  )}`
-                : `Ориентир ${formatMicronutrientAmount(row.target ?? null, row.unit)}`}
-          </div>
-        </div>
-        <div className="shrink-0 text-right">
-          <div className="font-mono text-sm font-bold text-slate-100">
-            {formatMicronutrientAmount(row.average, row.unit)}
-          </div>
-          <div className="text-[9px] text-slate-500">
-            {isInfo ? 'справочно' : `${percentText(percent)} от ориентира`}
-          </div>
-        </div>
-      </div>
-
-      {!isInfo ? (
-        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#1b2634]">
-          <div
-            className={`h-full rounded-full transition-all ${barTone(row.status)}`}
-            style={{ width: progressWidth(percent) }}
-          />
-        </div>
-      ) : null}
-
+  const details = (
+    <>
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[9px] text-slate-500">
         <span>Данные: {Math.round(row.coverage * 100)}% массы продуктов</span>
         {row.supplementDaily > 0 ? (
@@ -239,6 +211,57 @@ const NutrientRow: React.FC<{ row: MicronutrientRow }> = ({ row }) => {
           </div>
         </div>
       ) : null}
+    </>
+  );
+
+  return (
+    <div className="rounded-xl border border-[#1e293b] bg-[#0f161e] p-2.5">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-slate-100">{row.label}</span>
+            <StatusBadge row={row} />
+          </div>
+          <div className="mt-0.5 text-[9px] text-slate-500">
+            {isInfo
+              ? 'Суммарная омега-3 без отдельного ориентира'
+              : isLimit
+                ? `Ориентир ${formatMicronutrientAmount(row.target ?? null, row.unit)}, предел ${formatMicronutrientAmount(
+                    row.upperLimit ?? null,
+                    row.unit,
+                  )}`
+                : `Ориентир ${formatMicronutrientAmount(row.target ?? null, row.unit)}`}
+          </div>
+        </div>
+        <div className="shrink-0 text-right">
+          <div className="font-mono text-sm font-bold text-slate-100">
+            {formatMicronutrientAmount(row.average, row.unit)}
+          </div>
+          <div className="text-[9px] text-slate-500">
+            {isInfo ? 'справочно' : `${percentText(percent)} от ориентира`}
+          </div>
+        </div>
+      </div>
+
+      {!isInfo ? (
+        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#1b2634]">
+          <div
+            className={`h-full rounded-full transition-all ${barTone(row.status)}`}
+            style={{ width: progressWidth(percent) }}
+          />
+        </div>
+      ) : null}
+
+      {hasIssue ? (
+        details
+      ) : (
+        <details className="mt-1.5">
+          <summary className="cursor-pointer text-[9px] text-slate-500 transition-colors hover:text-slate-300">
+            Подробнее
+          </summary>
+          {details}
+        </details>
+      )}
     </div>
   );
 };
@@ -248,6 +271,7 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
   dailyRecords,
   customFoods = [],
   onUpdateUser,
+  aiAvailable = true,
 }) => {
   const [period, setPeriod] = useState<7 | 14 | 28>(7);
   const [supplementNutrient, setSupplementNutrient] = useState<MicronutrientKey>('vitaminD');
@@ -255,6 +279,8 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
   const [supplementDays, setSupplementDays] = useState('7');
   const [supplementLabel, setSupplementLabel] = useState('');
   const [supplementError, setSupplementError] = useState<string | null>(null);
+  /** Ручные переопределения: undefined — группа открыта только при отклонении. */
+  const [groupOverrides, setGroupOverrides] = useState<Record<string, boolean>>({});
 
   const [aiText, setAiText] = useState('');
   const [aiError, setAiError] = useState<string | null>(null);
@@ -292,6 +318,12 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
       })).filter((entry) => entry.rows.length > 0),
     [analysis.rows],
   );
+
+  // При смене периода возвращаем авто-режим: отклонения снова раскрыты,
+  // остальные группы свёрнуты.
+  useEffect(() => {
+    setGroupOverrides({});
+  }, [period]);
 
   const methodologyNotes = useMemo(() => {
     const notes = new Set<string>();
@@ -338,6 +370,10 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
   };
 
   const handleExplain = async () => {
+    if (!aiAvailable) {
+      setAiError('ИИ не настроен на сервере. Цифры рассчитаны без него — это не влияет на анализ.');
+      return;
+    }
     setAiLoading(true);
     setAiError(null);
     try {
@@ -459,14 +495,15 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
           <button
             type="button"
             onClick={handleExplain}
-            disabled={aiLoading}
+            disabled={aiLoading || !aiAvailable}
             className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[10px] font-bold text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:opacity-60"
           >
             {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-            {aiLoading ? 'ИИ объясняет…' : 'Объяснить цифры'}
+            {aiLoading ? 'ИИ объясняет…' : aiAvailable ? 'Объяснить цифры' : 'ИИ не настроен'}
           </button>
           <span className="text-[9px] text-slate-500">
             ИИ не пересчитывает нутриенты, а объясняет готовый расчёт.
+            {!aiAvailable && ' Ключ ИИ на сервере не задан — объяснение недоступно, но анализ работает.'}
           </span>
         </div>
 
@@ -571,25 +608,81 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
         </div>
       </div>
 
-      {/* Группы нутриентов */}
-      {groupedRows.map(({ group, rows }) => (
-        <div key={group} className="rounded-2xl border border-[#1f2c3a] bg-[#0b1118] p-3">
-          <div className="mb-2 flex items-start justify-between gap-2">
-            <div>
-              <div className="text-[11px] font-bold text-slate-100">{MICRONUTRIENT_GROUP_LABELS[group]}</div>
-              <div className="text-[9px] text-slate-500">{GROUP_HINTS[group]}</div>
-            </div>
-            <span className="rounded-full border border-[#22303f] bg-[#101820] px-1.5 py-0.5 text-[8px] font-mono text-slate-500">
-              {rows.length}
-            </span>
-          </div>
-          <div className="space-y-2">
-            {rows.map((row) => (
-              <NutrientRow key={row.key} row={row} />
-            ))}
-          </div>
+      {/* Группы нутриентов: по умолчанию раскрыты только отклонения */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#22303f] bg-[#101820] px-2.5 py-2">
+        <span className="text-[10px] leading-snug text-slate-400">
+          Группы с отклонениями раскрыты. Остальные — по нажатию.
+        </span>
+        <div className="flex items-center gap-2 text-[10px] font-semibold">
+          <button
+            type="button"
+            onClick={() =>
+              setGroupOverrides(Object.fromEntries(groupedRows.map(({ group }) => [group, true])))
+            }
+            className="text-emerald-300 transition-colors hover:text-emerald-200"
+          >
+            Развернуть все
+          </button>
+          <span className="text-slate-600">·</span>
+          <button
+            type="button"
+            onClick={() =>
+              setGroupOverrides(Object.fromEntries(groupedRows.map(({ group }) => [group, false])))
+            }
+            className="text-slate-400 transition-colors hover:text-slate-200"
+          >
+            Свернуть все
+          </button>
         </div>
-      ))}
+      </div>
+
+      {groupedRows.map(({ group, rows }) => {
+        const issues = rows.filter(rowHasIssue).length;
+        const open = groupOverrides[group] ?? issues > 0;
+        return (
+          <div key={group} className="rounded-2xl border border-[#1f2c3a] bg-[#0b1118] p-3">
+            <button
+              type="button"
+              onClick={() =>
+                setGroupOverrides((prev) => ({ ...prev, [group]: !open }))
+              }
+              aria-expanded={open}
+              className="flex w-full items-start justify-between gap-2 text-left"
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-slate-100">
+                    {MICRONUTRIENT_GROUP_LABELS[group]}
+                  </span>
+                  {issues > 0 && (
+                    <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[8px] font-bold text-amber-300">
+                      {issues} откл.
+                    </span>
+                  )}
+                </div>
+                <div className="text-[9px] text-slate-500">{GROUP_HINTS[group]}</div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="rounded-full border border-[#22303f] bg-[#101820] px-1.5 py-0.5 font-mono text-[8px] text-slate-500">
+                  {rows.length}
+                </span>
+                {open ? (
+                  <ChevronUp className="h-3.5 w-3.5 text-slate-500" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+                )}
+              </div>
+            </button>
+            {open && (
+              <div className="mt-2 space-y-2">
+                {rows.map((row) => (
+                  <NutrientRow key={row.key} row={row} />
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
 
       {/* Добавки */}
       <div className="rounded-2xl border border-[#1f2c3a] bg-[#0b1118] p-3">

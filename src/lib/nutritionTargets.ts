@@ -20,6 +20,10 @@ export interface NutritionTargets {
   customFat: boolean;
   customCarbs: boolean;
   customWater: boolean;
+  /** Все ли данные профиля есть для персонального расчёта. */
+  isPersonalized: boolean;
+  /** Каких полей не хватает: weight, height, age. */
+  missingProfileFields: Array<'weight' | 'height' | 'age'>;
 }
 
 export type ActivityLevel = NonNullable<UserProfile['activityLevel']>;
@@ -98,9 +102,20 @@ function calculateWaterTarget(weight: number, activity: ActivityLevel): number {
  * затем цель по весу. Ручные цели важнее расчётных.
  */
 export function calculateNutritionTargets(user: UserProfile): NutritionTargets {
-  const weight = user.currentWeight > 0 ? user.currentWeight : 75;
-  const height = user.heightCm && user.heightCm > 0 ? user.heightCm : 175;
-  const age = user.age && user.age > 0 ? user.age : 30;
+  const hasWeight = Number(user.currentWeight) > 0;
+  const hasHeight = Number(user.heightCm) > 0;
+  const hasAge = Number(user.age) > 0;
+  const missingProfileFields: Array<'weight' | 'height' | 'age'> = [];
+  if (!hasWeight) missingProfileFields.push('weight');
+  if (!hasHeight) missingProfileFields.push('height');
+  if (!hasAge) missingProfileFields.push('age');
+  const isPersonalized = missingProfileFields.length === 0;
+
+  // Средние значения нужны только как черновой ориентир, пока профиль пуст.
+  // В интерфейсе такой расчёт помечается явно и не выдаётся за персональный.
+  const weight = hasWeight ? user.currentWeight : 75;
+  const height = hasHeight ? (user.heightCm as number) : 175;
+  const age = hasAge ? (user.age as number) : 30;
   const goal = user.weightGoalType || 'maintain';
 
   const baseMetabolism =
@@ -172,5 +187,7 @@ export function calculateNutritionTargets(user: UserProfile): NutritionTargets {
     customFat: Boolean(user.customFatTarget),
     customCarbs: Boolean(user.customCarbsTarget),
     customWater: Boolean(user.customWaterTarget),
+    isPersonalized,
+    missingProfileFields,
   };
 }

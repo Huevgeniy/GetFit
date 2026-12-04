@@ -179,6 +179,9 @@ export interface UserProfile {
   dailyStepGoal: number;
   /** Шаги по дням: локальная дата YYYY-MM-DD -> количество. Синхронизируется. */
   dailySteps?: Record<string, number>;
+  /** Часовой пояс устройства: IANA-имя и смещение от UTC в минутах. */
+  timeZone?: string;
+  utcOffsetMinutes?: number;
   /** Напоминания в Telegram. По умолчанию включены; false — бот не пишет первым. */
   notificationsEnabled?: boolean;
   disciplineScore: number; // 0 to 100

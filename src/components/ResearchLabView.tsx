@@ -1,32 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  FlaskConical, 
-  Calendar, 
-  TrendingUp, 
-  Sparkles, 
-  CheckCircle2, 
-  Plus, 
-  ArrowRight, 
-  Layers, 
-  Sliders, 
-  BrainCircuit, 
-  Info, 
-  Activity, 
-  LineChart, 
-  Clock, 
-  Check, 
-  ChevronRight, 
-  Dumbbell, 
-  Flame, 
-  AlertCircle,
-  HelpCircle,
+import {
+  FlaskConical,
+  Sparkles,
+  CheckCircle2,
+  Plus,
+  ArrowRight,
+  Sliders,
+  BrainCircuit,
   X,
   RefreshCw,
-  Zap,
-  Target
 } from 'lucide-react';
-import { Experiment, TrainingBlock, CustomMetric, UserProfile, WorkoutRecord } from '../types';
+import { Experiment, CustomMetric, UserProfile, WorkoutRecord } from '../types';
 import { apiFetch } from '../lib/api';
+import { localDayKey, localDayKeyOffset } from '../lib/date';
 
 interface ResearchLabViewProps {
   user: UserProfile;
@@ -57,16 +43,6 @@ const metricCategoryLabel = (value?: string): string =>
 
 const metricTrackingLabel = (value?: string): string =>
   value ? METRIC_TRACKING_LABELS[value] || value : 'Число';
-
-const BLOCK_TYPE_LABELS: Record<string, string> = {
-  strength: 'Сила',
-  hypertrophy: 'Рост мышц',
-  deload: 'Разгрузка',
-  recomp: 'Перестройка тела',
-};
-
-const blockTypeLabel = (value?: string): string =>
-  value ? BLOCK_TYPE_LABELS[value] || value : 'Новый блок';
 
 const EXPERIMENT_TEMPLATES = [
   {
@@ -112,95 +88,23 @@ const EXPERIMENT_TEMPLATES = [
   },
 ];
 
-const DEFAULT_TRAINING_BLOCKS: TrainingBlock[] = [
-  {
-    id: 'block_hypertrophy_1',
-    title: 'Блок роста мышц и объёма',
-    type: 'hypertrophy',
-    startDate: new Date(Date.now() - 35 * 86400000).toISOString().split('T')[0],
-    endDate: new Date(Date.now() - 7 * 86400000).toISOString().split('T')[0],
-    targetRpeRange: [7, 8.5],
-    completedWorkoutsCount: 12,
-    totalTonnage: 142800,
-    averageRpe: 7.8,
-    notes: 'Хороший рост объёма груди и спины, рабочий вес вырос на 2,5 кг.',
-    isCurrent: false,
-  },
-  {
-    id: 'block_strength_peak',
-    title: 'Силовой пик',
-    type: 'strength',
-    startDate: new Date(Date.now() - 7 * 86400000).toISOString().split('T')[0],
-    endDate: new Date(Date.now() + 21 * 86400000).toISOString().split('T')[0],
-    targetRpeRange: [8, 9.5],
-    completedWorkoutsCount: 3,
-    totalTonnage: 38200,
-    averageRpe: 8.6,
-    notes: 'Выход на пиковые силовые к нормативам WRPF.',
-    isCurrent: true,
-  },
-];
-
 export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
   user,
   pastWorkouts,
 }) => {
-  const [subTab, setSubTab] = useState<'experiments' | 'periodization' | 'custom_metrics'>('experiments');
+  const [subTab, setSubTab] = useState<'experiments' | 'custom_metrics'>('experiments');
 
   // Experiments State
   const [experiments, setExperiments] = useState<Experiment[]>(() => {
     try {
       const saved = localStorage.getItem('getfit_experiments');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
     } catch {}
-    // Initial experiment sample
-    return [
-      {
-        id: 'exp_hydration_bench',
-        title: '💧 Вода 3,5 л + сон 8 ч → лучший вес в жиме лёжа',
-        hypothesis: 'Если пить до 3,5 л воды в день и спать 8 часов, лучший вес в жиме лёжа вырастет на 3–5% за 21 день.',
-        startDate: new Date(Date.now() - 9 * 86400000).toISOString().split('T')[0],
-        endDate: new Date(Date.now() + 12 * 86400000).toISOString().split('T')[0],
-        durationDays: 21,
-        status: 'active',
-        dependentMetric: { name: 'Лучший вес в жиме лёжа', unit: 'кг', type: 'performance' },
-        independentMetrics: [
-          { name: 'Вода', unit: 'л', targetValue: 3.5, type: 'hydration' },
-          { name: 'Сон', unit: 'ч', targetValue: 8, type: 'sleep' },
-        ],
-        baselineValue: '100 кг',
-        dailyLogs: {
-          [new Date(Date.now() - 4 * 86400000).toISOString().split('T')[0]]: {
-            date: new Date(Date.now() - 4 * 86400000).toISOString().split('T')[0],
-            independentValues: { 'Вода': 3.2, 'Сон': 7.5 },
-            dependentValue: 101,
-            notes: 'Легкость в движениях',
-          },
-          [new Date(Date.now() - 2 * 86400000).toISOString().split('T')[0]]: {
-            date: new Date(Date.now() - 2 * 86400000).toISOString().split('T')[0],
-            independentValues: { 'Вода': 3.6, 'Сон': 8.0 },
-            dependentValue: 102.5,
-            notes: 'Отличный памп и скорость штанги',
-          },
-          [new Date(Date.now() - 1 * 86400000).toISOString().split('T')[0]]: {
-            date: new Date(Date.now() - 1 * 86400000).toISOString().split('T')[0],
-            independentValues: { 'Вода': 3.5, 'Сон': 8.5 },
-            dependentValue: 103.5,
-            notes: 'Пожал уверенно',
-          },
-        },
-      },
-    ];
-  });
-
-  // Training Blocks State
-  const [trainingBlocks, setTrainingBlocks] = useState<TrainingBlock[]>(() => {
-    try {
-      const saved = localStorage.getItem('getfit_training_blocks');
-      return saved ? JSON.parse(saved) : DEFAULT_TRAINING_BLOCKS;
-    } catch {
-      return DEFAULT_TRAINING_BLOCKS;
-    }
+    // Никаких демо-экспериментов: пустое состояние честнее вымышленных данных.
+    return [];
   });
 
   // Custom Metrics State
@@ -219,7 +123,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
   // Modal States
   const [showNewExperimentModal, setShowNewExperimentModal] = useState(false);
   const [showNewMetricModal, setShowNewMetricModal] = useState(false);
-  const [selectedExperiment, setSelectedExperiment] = useState<Experiment | null>(experiments[0] || null);
+  const [selectedExperiment, setSelectedExperiment] = useState<Experiment | null>(null);
   const [showDailyCheckinModal, setShowDailyCheckinModal] = useState(false);
 
   // Daily log input state
@@ -238,18 +142,10 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [aiAnalysisResult, setAiAnalysisResult] = useState<any>(null);
 
-  // Periodization AI Recommendation state
-  const [isPeriodizationLoading, setIsPeriodizationLoading] = useState(false);
-  const [periodizationRecommendation, setPeriodizationRecommendation] = useState<any>(null);
-
   // Sync to local storage and cloud backend
   useEffect(() => {
     localStorage.setItem('getfit_experiments', JSON.stringify(experiments));
   }, [experiments]);
-
-  useEffect(() => {
-    localStorage.setItem('getfit_training_blocks', JSON.stringify(trainingBlocks));
-  }, [trainingBlocks]);
 
   useEffect(() => {
     localStorage.setItem('getfit_custom_metrics', JSON.stringify(customMetrics));
@@ -262,15 +158,6 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
       .then(data => {
         if (data.experiments && data.experiments.length > 0) {
           setExperiments(data.experiments);
-        }
-      })
-      .catch(() => {});
-
-    apiFetch('/api/cycles')
-      .then(res => res.json())
-      .then(data => {
-        if (data.cycles && data.cycles.length > 0) {
-          setTrainingBlocks(data.cycles);
         }
       })
       .catch(() => {});
@@ -293,8 +180,8 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
       id: `exp_${Date.now()}`,
       title: template.title,
       hypothesis: template.hypothesis,
-      startDate: new Date().toISOString().split('T')[0],
-      endDate: new Date(Date.now() + template.durationDays * 86400000).toISOString().split('T')[0],
+      startDate: localDayKey(),
+      endDate: localDayKeyOffset(template.durationDays),
       durationDays: template.durationDays,
       status: 'active',
       dependentMetric: template.dependentMetric,
@@ -318,7 +205,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
     setLogIndependent(initialIndep);
 
     // Try to auto-derive dependent value from today's workout if available
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = localDayKey();
     const todaysWorkout = pastWorkouts.find(w => w.date === todayStr || (w.startedAt && w.startedAt.split('T')[0] === todayStr));
     let autoVal = 100;
     if (todaysWorkout && todaysWorkout.exercises?.length) {
@@ -337,7 +224,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
 
   const handleSaveDailyCheckin = () => {
     if (!selectedExperiment) return;
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = localDayKey();
     const updatedExp: Experiment = {
       ...selectedExperiment,
       dailyLogs: {
@@ -412,28 +299,6 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
     }
   };
 
-  const handleRunPeriodizationRecommend = async () => {
-    setIsPeriodizationLoading(true);
-    setPeriodizationRecommendation(null);
-    try {
-      const res = await apiFetch('/api/ai/periodization-recommend', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          blocks: trainingBlocks,
-          pastWorkouts: pastWorkouts.slice(-8),
-          userProfile: user,
-        }),
-      });
-      const data = await res.json();
-      setPeriodizationRecommendation(data);
-    } catch (err) {
-      console.error('Periodization recommend error:', err);
-    } finally {
-      setIsPeriodizationLoading(false);
-    }
-  };
-
   return (
     <div className="space-y-4 pb-20 animate-fade-in">
       {/* Top Banner: Research Lab Identity */}
@@ -460,7 +325,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
       </div>
 
       {/* Sub-Navigation Tabs */}
-      <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-900/80 rounded-xl border border-slate-800">
+      <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-900/80 rounded-xl border border-slate-800">
         <button
           type="button"
           id="tour-lab-tab-experiments"
@@ -473,20 +338,6 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
         >
           <FlaskConical className="w-3.5 h-3.5" />
           <span>Эксперименты</span>
-        </button>
-
-        <button
-          type="button"
-          id="tour-lab-tab-periodization"
-          onClick={() => setSubTab('periodization')}
-          className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
-            subTab === 'periodization'
-              ? 'bg-gradient-to-r from-amber-500/20 to-orange-500/20 text-amber-400 border border-amber-500/30'
-              : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5" />
-          <span>Циклы</span>
         </button>
 
         <button
@@ -523,6 +374,16 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
 
           {/* List of experiments */}
           <div className="space-y-3">
+            {experiments.length === 0 && (
+              <div className="rounded-2xl border border-dashed border-slate-700 bg-[#0e141b] p-6 text-center space-y-2">
+                <FlaskConical className="w-8 h-8 text-slate-600 mx-auto" />
+                <p className="text-sm font-semibold text-slate-300">Пока нет ни одного эксперимента</p>
+                <p className="text-[11px] text-slate-500 max-w-sm mx-auto">
+                  Выберите готовый шаблон или создайте своё исследование: приложение будет
+                  сравнивать факторы и результат по дням, без выдуманных данных.
+                </p>
+              </div>
+            )}
             {experiments.map(exp => {
               const logsCount = Object.keys(exp.dailyLogs || {}).length;
               const isSelected = selectedExperiment?.id === exp.id;
@@ -633,116 +494,6 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
                 </div>
               );
             })}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: PERIODIZATION & TRAINING BLOCKS */}
-      {subTab === 'periodization' && (
-        <div id="tour-lab-periodization" className="space-y-4">
-          <div className="p-3.5 rounded-xl bg-amber-950/30 border border-amber-500/30 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <Layers className="w-5 h-5 text-amber-400 shrink-0" />
-              <div>
-                <h3 className="text-xs font-bold text-white">Циклы тренировок</h3>
-                <p className="text-[11px] text-slate-300">Чередование объёма, силового пика и разгрузки</p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleRunPeriodizationRecommend}
-              disabled={isPeriodizationLoading}
-              className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition flex items-center gap-1 shrink-0"
-            >
-              {isPeriodizationLoading ? <RefreshCw className="w-3 h-3 animate-spin" /> : <BrainCircuit className="w-3 h-3" />}
-              Совет ИИ по циклу
-            </button>
-          </div>
-
-          {/* AI Periodization recommendation */}
-          {periodizationRecommendation && (
-            <div className="p-4 rounded-xl bg-gradient-to-br from-amber-950/40 via-slate-900 to-slate-900 border border-amber-500/40 text-xs space-y-2.5 animate-fade-in">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-amber-400 flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4" />
-                  Рекомендация методиста GetFit
-                </span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 uppercase">
-                  Следующий блок: {blockTypeLabel(periodizationRecommendation.nextBlockType)}
-                </span>
-              </div>
-              <p className="text-slate-200 leading-relaxed">
-                {periodizationRecommendation.verdictSummary}
-              </p>
-              <div className="grid grid-cols-2 gap-2 text-[11px] pt-1">
-                <div className="p-2 rounded-lg bg-slate-950 border border-slate-800">
-                  <span className="text-slate-400 block">Длительность:</span>
-                  <span className="font-bold text-white">{periodizationRecommendation.recommendedDurationWeeks} нед.</span>
-                </div>
-                <div className="p-2 rounded-lg bg-slate-950 border border-slate-800">
-                  <span className="text-slate-400 block">Тяжесть подходов:</span>
-                  <span className="font-bold text-amber-400">{periodizationRecommendation.intensityRange}</span>
-                </div>
-              </div>
-              {periodizationRecommendation.keyAdvice && (
-                <ul className="list-disc pl-4 space-y-1 text-[11px] text-slate-300 pt-1">
-                  {periodizationRecommendation.keyAdvice.map((adv: string, idx: number) => (
-                    <li key={idx}>{adv}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-
-          {/* Training blocks cards */}
-          <div className="space-y-3">
-            {trainingBlocks.map(block => (
-              <div
-                key={block.id}
-                className={`p-4 rounded-2xl border transition ${
-                  block.isCurrent
-                    ? 'bg-[#141b24] border-amber-500/50 shadow-md'
-                    : 'bg-[#0d1217] border-slate-800'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
-                    block.isCurrent
-                      ? 'bg-amber-500/20 text-amber-400 border-amber-500/40'
-                      : 'bg-slate-800 text-slate-400 border-slate-700'
-                  }`}>
-                    {block.isCurrent ? 'Текущий активный блок' : 'Завершённый блок'}
-                  </span>
-                  <span className="text-xs font-semibold text-slate-400">
-                    {block.startDate} — {block.endDate}
-                  </span>
-                </div>
-
-                <h4 className="text-sm font-bold text-white mt-2">{block.title}</h4>
-                <p className="text-xs text-slate-400 mt-1">{block.notes}</p>
-
-                <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-slate-800/80 text-center">
-                  <div className="p-2 rounded-xl bg-slate-900/60 border border-slate-800">
-                    <span className="text-[10px] text-slate-400 block">Общий вес</span>
-                    <span className="text-xs font-extrabold text-amber-400">
-                      {(block.totalTonnage || 0).toLocaleString('ru-RU')} кг
-                    </span>
-                  </div>
-                  <div className="p-2 rounded-xl bg-slate-900/60 border border-slate-800">
-                    <span className="text-[10px] text-slate-400 block">Тренировок</span>
-                    <span className="text-xs font-extrabold text-white">
-                      {block.completedWorkoutsCount || 0}
-                    </span>
-                  </div>
-                  <div className="p-2 rounded-xl bg-slate-900/60 border border-slate-800">
-                    <span className="text-[10px] text-slate-400 block">Средняя тяжесть</span>
-                    <span className="text-xs font-extrabold text-emerald-400">
-                      {block.averageRpe || 8.0} / 10
-                    </span>
-                  </div>
-                </div>
-              </div>
-            ))}
           </div>
         </div>
       )}

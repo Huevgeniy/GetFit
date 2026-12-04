@@ -45,6 +45,8 @@ import { FEATURES, FeatureKey, getFeatureFlags, isAdvancedMode } from '../lib/fe
 import { TourId } from '../lib/tours';
 import { localDayKey } from '../lib/steps';
 
+type ProfileTab = 'general' | 'records' | 'disciplines' | 'inbody' | 'achievements' | 'friends_battles' | 'settings';
+
 interface ProfileViewProps {
   user: UserProfile;
   achievements: Achievement[];
@@ -71,6 +73,8 @@ interface ProfileViewProps {
   storageMode?: 'postgres' | 'file' | 'unavailable' | null;
   /** Реально подключённые на сервере провайдеры ИИ. */
   aiProviders?: AiProvidersInfo | null;
+  /** Начальная под-вкладка: удобно для прямых ссылок и тестов. */
+  initialTab?: ProfileTab;
 }
 
 const AVAILABLE_DISCIPLINES = [
@@ -106,8 +110,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   syncStatus = 'idle',
   storageMode = null,
   aiProviders,
+  initialTab = 'general',
 }) => {
-  const [profileTab, setProfileTab] = useState<'general' | 'friends_battles' | 'records' | 'disciplines' | 'inbody' | 'achievements'>('general');
+  const [profileTab, setProfileTab] = useState<ProfileTab>(initialTab);
   const [importStatus, setImportStatus] = useState<string | null>(null);
 
   // Базовый режим: четыре вкладки. Дополнительные разделы включает пользователь.
@@ -598,7 +603,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-2 font-mono">
                 <span>{user?.streakDays || 0} дн. серия</span>
                 <span>•</span>
-                <span className="text-emerald-400">{user?.disciplineScore || 100}% дисциплина</span>
+                <span className="text-emerald-400">{user?.disciplineScore ?? 0}% дисциплина</span>
               </div>
             </div>
           </div>
@@ -704,6 +709,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <span>Награды</span>
           </button>
         )}
+
+        <button
+          type="button"
+          id="profile-tab-settings"
+          onClick={() => setProfileTab('settings')}
+          className={`flex-1 py-2 px-2.5 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
+            profileTab === 'settings'
+              ? 'bg-emerald-500 text-slate-950 shadow-sm'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Settings className="w-3 h-3" />
+          <span>Настройки</span>
+        </button>
       </div>
 
       {/* TAB 1: General Goals & Steps */}
@@ -847,7 +866,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      )}
 
+      {/* TAB: Settings — ИИ, напоминания, режим, обучение и резервная копия */}
+      {profileTab === 'settings' && (
+        <div className="space-y-4">
           {/* AI Intelligence & Personal Prompt Card */}
           <div className="bg-gradient-to-br from-[#101b24] via-[#0e1720] to-[#131d27] border border-cyan-500/40 rounded-2xl p-4 space-y-3 shadow-lg shadow-cyan-950/20">
             <div className="flex items-center justify-between">
@@ -1014,8 +1038,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <div className="text-xs font-bold text-slate-200">Базовый режим</div>
                   <div className="text-[10px] text-slate-400">
                     {!advancedMode
-                      ? 'Включён: 4 вкладки — Тренировки, Питание, Прогресс, Профиль'
-                      : 'Выключен: базовые вкладки остаются, ниже можно включить доп. разделы'}
+                      ? 'Включён: 4 ежедневных вкладки + «Ещё»'
+                      : 'Выключен: ежедневные вкладки остаются, ниже можно включить доп. разделы'}
                   </div>
                 </div>
               </div>

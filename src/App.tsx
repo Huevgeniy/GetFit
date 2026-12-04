@@ -24,6 +24,9 @@ const ProfileView = lazy(() => import('./components/ProfileView').then(m => ({ d
 const NutritionSleepTracker = lazy(() =>
   import('./components/NutritionSleepTracker').then(m => ({ default: m.NutritionSleepTracker })),
 );
+const TodayView = lazy(() =>
+  import('./components/TodayView').then(m => ({ default: m.TodayView })),
+);
 const GlobalAiChatModal = lazy(() =>
   import('./components/GlobalAiChatModal').then(m => ({ default: m.GlobalAiChatModal })),
 );
@@ -144,10 +147,15 @@ import {
   normalizeKnowledgeNote,
   normalizeKnowledgeReminder,
 } from './lib/knowledgeBase';
+import {
+  deviceTimeZone,
+  deviceUtcOffsetMinutes,
+  localDayKeyOffset,
+} from './lib/date';
 
 export default function App() {
   // Navigation
-  const [currentTab, setCurrentTab] = useState<NavTab>('workouts');
+  const [currentTab, setCurrentTab] = useState<NavTab>('today');
 
   // User Profile (Clean slate initialization check)
   const [user, setUser] = useState<UserProfile>(() => {
@@ -369,7 +377,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    const base: NavTab[] = ['workouts', 'nutrition', 'charts', 'profile'];
+    const base: NavTab[] = ['today', 'workouts', 'nutrition', 'charts', 'profile'];
     if (features.battles) base.push('battles');
     if (features.discipline) base.push('discipline');
     if (features.ranks) base.push('ranks');
@@ -393,6 +401,18 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('getfit_user', JSON.stringify(user));
   }, [user]);
+
+  // Часовой пояс нужен серверу для напоминаний и клиенту — для дневника.
+  // Определяем его из устройства и храним в профиле.
+  useEffect(() => {
+    const timeZone = deviceTimeZone();
+    const utcOffsetMinutes = deviceUtcOffsetMinutes();
+    setUser(prev =>
+      prev.timeZone === timeZone && prev.utcOffsetMinutes === utcOffsetMinutes
+        ? prev
+        : { ...prev, timeZone, utcOffsetMinutes },
+    );
+  }, []);
 
   useEffect(() => {
     localStorage.setItem('getfit_plans', JSON.stringify(workoutPlans));
@@ -980,7 +1000,7 @@ export default function App() {
     const safePoints = Math.max(1, Math.round(points));
     const penalty: DisciplinePenalty = {
       id: `pen_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      workoutDate: new Date().toISOString().split('T')[0],
+      workoutDate: localDayKey(),
       reason,
       penaltyTask: task,
       pointsDeducted: safePoints,
@@ -1000,7 +1020,7 @@ export default function App() {
         disciplineEvents: [
           {
             id: `dev_${Date.now()}`,
-            date: new Date().toISOString().slice(0, 10),
+            date: localDayKey(),
             habit: meta.habit,
             type: 'miss' as const,
             points: -safePoints,
@@ -1023,7 +1043,7 @@ export default function App() {
     );
     const hasExpiredDebt = penalties.some(item => item.status === 'expired');
     const holdUntil = !remainingPending.length && hasExpiredDebt
-      ? new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+      ? localDayKeyOffset(3)
       : undefined;
     setPenalties(prev =>
       prev.map(p => (p.id === penaltyId ? { ...p, status: 'completed', completedAt: new Date().toISOString() } : p))
@@ -1040,7 +1060,7 @@ export default function App() {
         disciplineEvents: [
           {
             id: `dev_${Date.now()}`,
-            date: new Date().toISOString().slice(0, 10),
+            date: localDayKey(),
             habit: penalty.habit,
             type: 'penalty-restored' as const,
             points: restore,
@@ -1081,7 +1101,7 @@ export default function App() {
   const handleCloseDisciplineDay = (completed: DisciplineHabitId[]) => {
     const settings = normalizeDisciplineSettings(user.disciplineSettings);
     if (!disciplineIsActive(settings, workoutPlans) && !user.disciplineStartedAt) return;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDayKey();
     if (user.disciplineLastClosedDate === today) return;
 
     const habits = enabledHabits(settings);
@@ -1169,7 +1189,7 @@ export default function App() {
       disciplineEvents: [
         {
           id: `dev_${Date.now()}`,
-          date: new Date().toISOString().slice(0, 10),
+          date: localDayKey(),
           type: 'penalty-missed' as const,
           points: -extraPenalty,
           note: 'Штраф не выполнен вовремя — дополнительное снижение',
@@ -1525,7 +1545,7 @@ export default function App() {
     const feelingVal = sleepHours < 6 ? 'exhausted' : sleepHours < 7.5 ? 'normal' : sleepHours < 9 ? 'rested' : 'peak';
     const newSleep: SleepRecord = {
       id: `slp_${Date.now()}`,
-      date: new Date().toISOString().split('T')[0],
+      date: localDayKey(),
       bedtime: '23:30',
       wakeTime: '07:30',
       durationHours: sleepHours,
@@ -1539,7 +1559,7 @@ export default function App() {
     setUser(prev => ({
       ...prev,
       dailyReadiness: {
-        date: new Date().toISOString().split('T')[0],
+        date: localDayKey(),
         sleepHours,
         sleepQuality,
         readinessScore,
@@ -1559,8 +1579,8 @@ export default function App() {
         id: `exp_${Date.now()}`,
         title: title || 'Новый эксперимент',
         hypothesis: hypothesis || '',
-        startDate: new Date().toISOString().split('T')[0],
-        endDate: new Date(Date.now() + (durationDays || 21) * 86400000).toISOString().split('T')[0],
+        startDate: localDayKey(),
+        endDate: localDayKeyOffset(durationDays || 21),
         durationDays: durationDays || 21,
         status: 'active',
         dependentMetric: { name: dependentMetric || 'Лучший вес в жиме лёжа', unit: 'кг', type: 'performance' },
@@ -1807,6 +1827,19 @@ export default function App() {
           ) : (
             <Suspense fallback={<ScreenLoader />}>
             <>
+              {currentTab === 'today' && (
+                <TodayView
+                  user={user}
+                  plans={workoutPlans}
+                  pastWorkouts={pastWorkouts}
+                  dailyRecords={dailyNutritionRecords}
+                  sleepRecords={sleepRecords}
+                  onStartPlan={handleStartPlan}
+                  onStartFreeWorkout={handleStartFreeWorkout}
+                  onNavigate={tab => setCurrentTab(tab)}
+                />
+              )}
+
               {currentTab === 'workouts' && (
                 <WorkoutsHub
                   plans={workoutPlans}

@@ -468,11 +468,9 @@ export function knowledgeCounts(notes: KnowledgeNote[]) {
 /* Напоминания                                                         */
 /* ------------------------------------------------------------------ */
 
-export function localDayKey(date = new Date()): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
-    date.getDate(),
-  ).padStart(2, '0')}`;
-}
+import { localDayKey } from './date';
+
+export { localDayKey } from './date';
 
 function minutesOfDay(value?: string): number | null {
   const time = normalizeTime(value);

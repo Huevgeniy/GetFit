@@ -28,6 +28,8 @@ execFileSync(
     '--target', 'es2022',
     '--jsx', 'react-jsx',
     '--moduleResolution', 'node',
+    '--allowImportingTsExtensions',
+    '--rewriteRelativeImportExtensions',
     '--esModuleInterop',
     '--skipLibCheck',
     '--lib', 'es2022,dom',
@@ -121,10 +123,11 @@ if (html) {
   // Проверяем, что отрисовался настоящий интерфейс, а не пустой каркас
   for (const [name, needle] of [
     ['заголовок GetFit', 'GetFit'],
+    ['вкладка «Сегодня»', 'Сегодня'],
     ['вкладка «Тренировки»', 'Тренировки'],
     ['вкладка «Питание»', 'Питание'],
     ['вкладка «Прогресс»', 'Прогресс'],
-    ['вкладка «Профиль»', 'Профиль'],
+    ['кнопка «Ещё»', 'Ещё'],
     ['MINI APP бейдж', 'MINI APP'],
   ]) {
     check(`в разметке есть ${name}`, html.includes(needle));
@@ -288,10 +291,13 @@ const ProfileViewMod = require_(path.join(outDir, 'components', 'ProfileView.js'
 const basicProfileHtml = renderToString(
   React.createElement(ProfileViewMod.ProfileView, propsFor()),
 );
-check('в базовом профиле есть переключатель режима', basicProfileHtml.includes('Базовый режим'));
+const settingsProfileHtml = renderToString(
+  React.createElement(ProfileViewMod.ProfileView, propsFor({ initialTab: 'settings' })),
+);
+check('в базовом профиле есть переключатель режима', settingsProfileHtml.includes('Базовый режим'));
 check(
   'в базовом профиле описано, что остаётся',
-  basicProfileHtml.includes('Что остаётся в базовом режиме'),
+  settingsProfileHtml.includes('Что остаётся в базовом режиме'),
 );
 check(
   'в базовом профиле нет вкладки «Друзья и зарубы»',
@@ -324,7 +330,7 @@ const advancedUser = {
   },
 };
 const advancedProfileHtml = renderToString(
-  React.createElement(ProfileViewMod.ProfileView, propsFor({ user: advancedUser })),
+  React.createElement(ProfileViewMod.ProfileView, propsFor({ user: advancedUser, initialTab: 'settings' })),
 );
 check(
   'расширенный профиль показывает все тумблеры',

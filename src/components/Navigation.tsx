@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Sparkles,
   Dumbbell,
   Utensils,
   LineChart,
@@ -19,6 +20,7 @@ import { FeatureFlags, FEATURES, FeatureKey } from '../lib/features';
 
 /** «Отчёты» больше не отдельная вкладка: они открываются кнопкой внутри «Прогресса». */
 export type NavTab =
+  | 'today'
   | 'workouts'
   | 'nutrition'
   | 'charts'
@@ -71,10 +73,10 @@ export const Navigation: React.FC<NavigationProps> = ({
   }, [currentTab]);
 
   const primary: TabDef[] = [
+    { id: 'today', label: 'Сегодня', icon: Sparkles },
     { id: 'workouts', label: 'Тренировки', icon: Dumbbell },
     { id: 'nutrition', label: 'Питание', icon: Utensils },
     { id: 'charts', label: 'Прогресс', icon: LineChart },
-    { id: 'profile', label: 'Профиль', icon: User },
   ];
 
   const optional: TabDef[] = [
@@ -123,21 +125,21 @@ export const Navigation: React.FC<NavigationProps> = ({
       : []),
   ];
 
-  // «Тело» всегда живёт в меню «Ещё»: это настройка модели, а не ежедневная
-  // вкладка. Остальные одиночные разделы по-прежнему можно показать напрямую.
-  const bodyInMore = Boolean(features?.body);
-  const inlineOptional = optional.filter((tab) => tab.id !== 'body');
-  const hasOverflow = bodyInMore || inlineOptional.length > 1;
-  const visible: TabDef[] = hasOverflow
-    ? [...primary, { id: 'profile', label: 'Ещё', icon: MoreHorizontal }]
-    : [...primary.slice(0, 3), ...inlineOptional, primary[3]];
+  // Стабильная навигация: четыре ежедневных раздела + постоянное «Ещё».
+  // Профиль и все дополнительные разделы живут в одном месте и не
+  // перескакивают по нижней панели при включении новых функций.
+  const visible: TabDef[] = [
+    ...primary,
+    { id: 'profile', label: 'Ещё', icon: MoreHorizontal },
+  ];
 
-  const hiddenActive = hasOverflow && optional.some((tab) => tab.id === currentTab);
+  const hiddenActive =
+    currentTab === 'profile' || optional.some((tab) => tab.id === currentTab);
   const hiddenBadge = pendingPenaltiesCount > 0 && features?.discipline ? pendingPenaltiesCount : undefined;
 
   return (
     <>
-      {menuOpen && hasOverflow && (
+      {menuOpen && (
         <div className="fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label="Дополнительные разделы">
           <button
             type="button"
@@ -162,7 +164,30 @@ export const Navigation: React.FC<NavigationProps> = ({
               </button>
             </div>
 
+            <button
+              type="button"
+              onClick={() => {
+                hapticSelect();
+                onChangeTab('profile');
+                setMenuOpen(false);
+              }}
+              className="mb-2 flex w-full items-center gap-2.5 rounded-xl border border-[#2a3c50] bg-[#131f2b] p-2.5 text-left transition-colors hover:border-emerald-500/40"
+            >
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-300">
+                <User className="w-4 h-4" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-xs font-semibold text-slate-200">Профиль</span>
+                <span className="block text-[10px] text-slate-500">Данные, цели, напоминания и разделы</span>
+              </span>
+            </button>
+
             <div className="grid grid-cols-2 gap-2">
+              {optional.length === 0 && (
+                <div className="col-span-2 rounded-xl border border-dashed border-[#22303f] px-3 py-4 text-center text-[11px] text-slate-500">
+                  Дополнительные разделы выключены. Включите нужные в профиле — они появятся здесь.
+                </div>
+              )}
               {optional.map((tab) => {
                 const Icon = tab.icon;
                 const isActive = currentTab === tab.id;
@@ -206,7 +231,7 @@ export const Navigation: React.FC<NavigationProps> = ({
               }}
               className="mt-2 w-full rounded-xl border border-[#22303f] bg-[#111a23] px-3 py-2 text-[11px] font-semibold text-slate-400 hover:text-slate-200"
             >
-              Настроить разделы в профиле
+              Настроить разделы и профиль
             </button>
           </div>
         </div>

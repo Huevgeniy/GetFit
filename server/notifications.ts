@@ -37,7 +37,11 @@ export interface NotificationRunResult {
 const HOUR_MS = 60 * 60 * 1000;
 
 /** Часовой пояс пользователя в часах от UTC. По умолчанию Москва. */
-function tzOffsetHours(): number {
+function tzOffsetHours(user?: any): number {
+  const profileOffset = Number(user?.utcOffsetMinutes);
+  if (Number.isFinite(profileOffset) && Math.abs(profileOffset) <= 14 * 60) {
+    return profileOffset / 60;
+  }
   const raw = Number(process.env.NOTIFY_TZ_OFFSET_HOURS);
   return Number.isFinite(raw) ? raw : 3;
 }
@@ -52,14 +56,14 @@ const KNOWLEDGE_WINDOW_MINUTES = 60;
 /** Если в плане нет времени тренировки, считаем её вечерней. */
 const DEFAULT_WORKOUT_TIME = '18:00';
 
-export function localNow(at: Date = new Date()): {
+export function localNow(at: Date = new Date(), offsetHours = tzOffsetHours()): {
   hour: number;
   minute: number;
   minutes: number;
   weekday: number;
   dateKey: string;
 } {
-  const shifted = new Date(at.getTime() + tzOffsetHours() * HOUR_MS);
+  const shifted = new Date(at.getTime() + offsetHours * HOUR_MS);
   const hour = shifted.getUTCHours();
   const minute = shifted.getUTCMinutes();
   const day = shifted.getUTCDay();
@@ -124,16 +128,16 @@ const inWindow = (hour: number, window: { from: number; to: number }): boolean =
   hour >= window.from && hour < window.to;
 
 /** Ключ даты в локальном поясе пользователя — для «сегодня/вчера». */
-function dateKeyShifted(offsetDays: number, at: Date = new Date()): string {
-  const shifted = new Date(at.getTime() + tzOffsetHours() * HOUR_MS + offsetDays * 24 * HOUR_MS);
+function dateKeyShifted(offsetDays: number, at: Date = new Date(), offsetHours = tzOffsetHours()): string {
+  const shifted = new Date(at.getTime() + offsetHours * HOUR_MS + offsetDays * 24 * HOUR_MS);
   return shifted.toISOString().slice(0, 10);
 }
 
-function sameDay(iso: string | undefined, dateKey: string): boolean {
+function sameDay(iso: string | undefined, dateKey: string, offsetHours = tzOffsetHours()): boolean {
   if (!iso) return false;
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return String(iso).startsWith(dateKey);
-  const shifted = new Date(parsed.getTime() + tzOffsetHours() * HOUR_MS).toISOString().slice(0, 10);
+  const shifted = new Date(parsed.getTime() + offsetHours * HOUR_MS).toISOString().slice(0, 10);
   return shifted === dateKey;
 }
 
@@ -149,8 +153,9 @@ export function decideReminders(
   // Пользователь может отключить напоминания в профиле
   if (state.user?.notificationsEnabled === false) return decisions;
 
-  const { hour, minutes: nowMinutes, weekday, dateKey } = localNow(now);
-  const yesterdayKey = dateKeyShifted(-1, now);
+  const offsetHours = tzOffsetHours(state.user);
+  const { hour, minutes: nowMinutes, weekday, dateKey } = localNow(now, offsetHours);
+  const yesterdayKey = dateKeyShifted(-1, now, offsetHours);
 
   const plans = Array.isArray(state.workoutPlans) ? state.workoutPlans : [];
   const workouts = Array.isArray(state.pastWorkouts) ? state.pastWorkouts : [];
@@ -158,7 +163,7 @@ export function decideReminders(
   const nutrition = Array.isArray(state.dailyNutritionRecords) ? state.dailyNutritionRecords : [];
 
   const plannedToday = plans.filter((p: any) => p?.status !== 'completed' && p?.scheduledDay !== 'Пропуск');
-  const trainedToday = workouts.some((w: any) => sameDay(w?.completedAt || w?.date || w?.startedAt, dateKey));
+  const trainedToday = workouts.some((w: any) => sameDay(w?.completedAt || w?.date || w?.startedAt, dateKey, offsetHours));
 
   // 1. Вечером напоминаем о тренировке, если план есть, а тренировки не было
   if (inWindow(hour, WORKOUT_WINDOW) && plannedToday.length > 0 && !trainedToday) {
@@ -171,9 +176,9 @@ export function decideReminders(
   }
 
   // 2. Утром просим внести сон и питание за вчера
-  const hasSleepYesterday = sleep.some((s: any) => sameDay(s?.date, yesterdayKey) || sameDay(s?.createdAt, yesterdayKey));
+  const hasSleepYesterday = sleep.some((s: any) => sameDay(s?.date, yesterdayKey, offsetHours) || sameDay(s?.createdAt, yesterdayKey, offsetHours));
   const hasFoodYesterday = nutrition.some(
-    (n: any) => sameDay(n?.date, yesterdayKey) || sameDay(n?.createdAt, yesterdayKey),
+    (n: any) => sameDay(n?.date, yesterdayKey, offsetHours) || sameDay(n?.createdAt, yesterdayKey, offsetHours),
   );
   if (inWindow(hour, MORNING_WINDOW) && !hasSleepYesterday && !hasFoodYesterday) {
     decisions.push({

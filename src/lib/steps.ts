@@ -6,12 +6,9 @@
  * профиле и синхронизируется вместе с остальным состоянием.
  */
 
-const pad = (value: number): string => String(value).padStart(2, '0');
+import { localDayKey } from './date';
 
-/** Локальная дата в формате YYYY-MM-DD. */
-export function localDayKey(value: Date = new Date()): string {
-  return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
-}
+export { localDayKey } from './date';
 
 /**
  * Читает старые шаги из localStorage (до синхронизации).

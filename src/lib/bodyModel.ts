@@ -3,6 +3,7 @@ import type {
   BodyProfile,
   WorkoutRecord,
 } from '../types';
+import { localDayKey, localDayKeyOffset } from './date.ts';
 
 /* ------------------------------------------------------------------ */
 /* Замеры                                                              */
@@ -136,7 +137,7 @@ export function normalizeBodyProfile(raw: unknown): BodyProfile {
     if (!item || typeof item !== 'object') return;
     const entry = item as Record<string, unknown>;
     const rawDate = typeof entry.date === 'string' ? entry.date.slice(0, 10) : '';
-    const date = DATE_RE.test(rawDate) ? rawDate : new Date().toISOString().slice(0, 10);
+    const date = DATE_RE.test(rawDate) ? rawDate : localDayKey();
     let id = typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim().slice(0, 80) : `bm_${date}_${index}`;
     if (seenIds.has(id)) id = `${id}_${index}`;
     seenIds.add(id);
@@ -2437,10 +2438,9 @@ export function formatDateLong(date: string): string {
 }
 
 export function daysAgoKey(days: number): string {
-  const date = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-  return date.toISOString().slice(0, 10);
+  return localDayKeyOffset(-days);
 }
 
 export function todayKey(): string {
-  return new Date().toISOString().slice(0, 10);
+  return localDayKey();
 }

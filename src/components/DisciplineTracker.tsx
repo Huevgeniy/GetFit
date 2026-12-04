@@ -52,6 +52,7 @@ import {
   PenaltySuggestion,
 } from '../lib/discipline';
 import { loadActiveCycle } from '../lib/cycleTemplates';
+import { localDayKey } from '../lib/date';
 
 interface DisciplineTrackerProps {
   user: UserProfile;
@@ -91,7 +92,7 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
   const started = Boolean(user.disciplineStartedAt);
   const displayScore = active && started ? user.disciplineScore : 0;
   const levelMeta = disciplineLevel(displayScore, active && started);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDayKey();
   const activeCycle = loadActiveCycle();
   const cycleDoneToday = Boolean(
     activeCycle &&

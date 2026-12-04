@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { UserProfile, WorkoutRecord } from '../types';
+import { localDayKey } from '../lib/date';
 import {
   ActiveCycle,
   CYCLE_TEMPLATES,
@@ -86,7 +87,7 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
   const [startTemplate, setStartTemplate] = useState<CycleTemplate | null>(null);
   const [builderOpen, setBuilderOpen] = useState(false);
   const [maxes, setMaxes] = useState<Partial<Record<CycleLift, number>>>(() => defaultMaxes(user));
-  const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
+  const [startDate, setStartDate] = useState(localDayKey());
   const [startWeekIndex, setStartWeekIndex] = useState(0);
   const [selectedMainLift, setSelectedMainLift] = useState<CycleLift>('bench');
   const [selectedMainLifts, setSelectedMainLifts] = useState<CycleLift[]>(['squat', 'bench', 'deadlift']);

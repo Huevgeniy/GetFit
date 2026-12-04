@@ -19,10 +19,14 @@ import {
   Flame,
   RefreshCcw,
   Zap,
-  AlertCircle
+  AlertCircle,
+  Sparkles,
+  BrainCircuit
 } from 'lucide-react';
 import { TrainingBlock, WorkoutRecord, UserProfile } from '../types';
 import { CycleLibrary } from './CycleLibrary';
+import { localDayKey, localDayKeyOffset } from '../lib/date';
+import { apiFetch } from '../lib/api';
 
 interface PeriodizationViewProps {
   user: UserProfile;
@@ -58,12 +62,15 @@ export const PeriodizationView: React.FC<PeriodizationViewProps> = ({
   const [selectedBlock, setSelectedBlock] = useState<TrainingBlock | null>(null);
   const [showEditModal, setShowEditModal] = useState(false);
   const [openCycleBuilder, setOpenCycleBuilder] = useState(0);
+  const [isAiLoading, setIsAiLoading] = useState(false);
+  const [aiRecommendation, setAiRecommendation] = useState<any>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   // Form state
   const [title, setTitle] = useState('');
   const [type, setType] = useState<TrainingBlock['type']>('hypertrophy');
-  const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
-  const [endDate, setEndDate] = useState(new Date(Date.now() + 28 * 86400000).toISOString().split('T')[0]);
+  const [startDate, setStartDate] = useState(localDayKey());
+  const [endDate, setEndDate] = useState(localDayKeyOffset(28));
   const [goals, setGoals] = useState<string[]>([]);
   const [goalInput, setGoalInput] = useState('');
   const [notes, setNotes] = useState('');
@@ -136,8 +143,8 @@ export const PeriodizationView: React.FC<PeriodizationViewProps> = ({
   const resetForm = () => {
     setTitle('');
     setType('hypertrophy');
-    setStartDate(new Date().toISOString().split('T')[0]);
-    setEndDate(new Date(Date.now() + 28 * 86400000).toISOString().split('T')[0]);
+    setStartDate(localDayKey());
+    setEndDate(localDayKeyOffset(28));
     setGoals([]);
     setGoalInput('');
     setNotes('');
@@ -197,6 +204,30 @@ export const PeriodizationView: React.FC<PeriodizationViewProps> = ({
     })));
   };
 
+  const handleRunPeriodizationRecommend = async () => {
+    setIsAiLoading(true);
+    setAiError(null);
+    setAiRecommendation(null);
+    try {
+      const res = await apiFetch('/api/ai/periodization-recommend', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          blocks,
+          pastWorkouts: pastWorkouts.slice(-8),
+          userProfile: user,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'ИИ не ответил');
+      setAiRecommendation(data);
+    } catch (err: any) {
+      setAiError(err?.message || 'Не удалось получить рекомендацию');
+    } finally {
+      setIsAiLoading(false);
+    }
+  };
+
   const currentBlock = blocks.find(b => b.isCurrent);
   const upcomingBlocks = blocks.filter(b => !b.isCurrent && new Date(b.startDate) > new Date()).sort((a, b) => new Date(a.startDate).getTime() - new Date(b.startDate).getTime());
   const pastBlocks = blocks.filter(b => new Date(b.endDate) < new Date()).sort((a, b) => new Date(b.endDate).getTime() - new Date(a.endDate).getTime());
@@ -243,6 +274,62 @@ export const PeriodizationView: React.FC<PeriodizationViewProps> = ({
 
       <div id="tour-periodization-list" className="px-4 py-4 space-y-6">
         <CycleLibrary user={user} onLogWorkout={onLogWorkout} openBuilderSignal={openCycleBuilder} />
+
+        {/* Совет ИИ по следующему циклу — перенесён из лаборатории */}
+        <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-3 space-y-2">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-amber-500/30 bg-amber-500/10">
+                <BrainCircuit className="h-4 w-4 text-amber-300" />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-white">Совет ИИ по циклу</div>
+                <div className="text-[10px] text-slate-400">Когда менять блок и с какой нагрузкой</div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleRunPeriodizationRecommend}
+              disabled={isAiLoading}
+              className="flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-[10px] font-bold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-50"
+            >
+              {isAiLoading ? (
+                <RefreshCcw className="h-3 w-3 animate-spin" />
+              ) : (
+                <Sparkles className="h-3 w-3" />
+              )}
+              {isAiLoading ? 'Считаю…' : aiRecommendation ? 'Обновить' : 'Получить'}
+            </button>
+          </div>
+
+          {aiError && (
+            <div className="flex items-start gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 p-2 text-[10px] text-rose-200">
+              <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
+              {aiError}
+            </div>
+          )}
+
+          {aiRecommendation && (
+            <div className="space-y-2 rounded-xl border border-amber-500/25 bg-[#0d1217] p-2.5 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[9px] font-bold uppercase text-amber-300">
+                  Следующий блок: {BLOCK_TYPES.find(t => t.id === aiRecommendation.nextBlockType)?.label || aiRecommendation.nextBlockType}
+                </span>
+                <span className="text-[10px] text-slate-400">
+                  {aiRecommendation.recommendedDurationWeeks} нед. · {aiRecommendation.intensityRange}
+                </span>
+              </div>
+              <p className="leading-relaxed text-slate-200">{aiRecommendation.verdictSummary}</p>
+              {Array.isArray(aiRecommendation.keyAdvice) && aiRecommendation.keyAdvice.length > 0 && (
+                <ul className="list-disc space-y-1 pl-4 text-[10px] text-slate-300">
+                  {aiRecommendation.keyAdvice.map((advice: string, index: number) => (
+                    <li key={index}>{advice}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
 
         {/* Current Block */}
         {currentBlock && (

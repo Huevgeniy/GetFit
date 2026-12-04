@@ -318,42 +318,43 @@ const placementOf = (steps) =>
 
 const noSections = placementOf(buildMainTourSteps(flags()));
 check(
-  'без дополнительных разделов тур ведёт в настройки профиля',
-  noSections && noSections.id === 'optional-off' && noSections.tab === 'profile' &&
-    noSections.target === '#feature-settings',
+  'без дополнительных разделов тур ведёт в «Ещё» и профиль',
+  noSections && noSections.id === 'optional-sections' && noSections.target === '#tour-tab-more' &&
+    !noSections.tab && noSections.bullets.some((line) => line.includes('Настройки')),
   JSON.stringify(noSections),
 );
 
 const onlyMarathons = placementOf(buildMainTourSteps(flags(['marathons'])));
 check(
-  'только марафоны: подсвечивается вкладка «Тренировки»',
-  onlyMarathons && onlyMarathons.tab === 'workouts' &&
-    onlyMarathons.target === '#tour-tab-workouts',
+  'только марафоны: раздел описан под «Ещё», вкладка «Тренировки»',
+  onlyMarathons && onlyMarathons.target === '#tour-tab-more' &&
+    onlyMarathons.bullets.some((line) => line.includes('Марафоны целей') && line.includes('Тренировки')),
   JSON.stringify(onlyMarathons),
 );
 
 const onlyBattlePlacement = placementOf(buildMainTourSteps(flags(['battles'])));
 check(
-  'только зарубы: подсвечивается их вкладка внизу',
-  onlyBattlePlacement && onlyBattlePlacement.tab === 'battles' &&
-    onlyBattlePlacement.target === '#tour-tab-battles',
+  'только зарубы: раздел описан под «Ещё»',
+  onlyBattlePlacement && onlyBattlePlacement.target === '#tour-tab-more' &&
+    onlyBattlePlacement.bullets.some((line) => line.includes('Зарубы')),
   JSON.stringify(onlyBattlePlacement),
 );
 
 const marathonsAndBattles = placementOf(buildMainTourSteps(flags(['marathons', 'battles'])));
 check(
-  'марафоны + зарубы: подсвечивается вкладка заруб',
-  marathonsAndBattles && marathonsAndBattles.target === '#tour-tab-battles' &&
-    marathonsAndBattles.bullets.some((line) => line.includes('Марафоны целей')),
+  'марафоны + зарубы: оба раздела под «Ещё»',
+  marathonsAndBattles && marathonsAndBattles.target === '#tour-tab-more' &&
+    marathonsAndBattles.bullets.some((line) => line.includes('Марафоны целей')) &&
+    marathonsAndBattles.bullets.some((line) => line.includes('Зарубы')),
   JSON.stringify(marathonsAndBattles),
 );
 
 const marathonsAndDiscipline = placementOf(buildMainTourSteps(flags(['marathons', 'discipline'])));
 check(
-  'марафоны + дисциплина: подсвечивается вкладка дисциплины',
-  marathonsAndDiscipline && marathonsAndDiscipline.tab === 'discipline' &&
-    marathonsAndDiscipline.target === '#tour-tab-discipline' &&
-    marathonsAndDiscipline.bullets.some((line) => line.includes('Марафоны целей')),
+  'марафоны + дисциплина: оба раздела под «Ещё»',
+  marathonsAndDiscipline && marathonsAndDiscipline.target === '#tour-tab-more' &&
+    marathonsAndDiscipline.bullets.some((line) => line.includes('Марафоны целей')) &&
+    marathonsAndDiscipline.bullets.some((line) => line.includes('Дисциплина')),
   JSON.stringify(marathonsAndDiscipline),
 );
 
