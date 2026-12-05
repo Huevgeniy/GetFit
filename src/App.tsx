@@ -11,9 +11,6 @@ import { WorkoutsHub } from './components/WorkoutsHub';
 const AiWorkoutLive = lazy(() =>
   import('./components/AiWorkoutLive').then(m => ({ default: m.AiWorkoutLive })),
 );
-const ProgressCharts = lazy(() =>
-  import('./components/ProgressCharts').then(m => ({ default: m.ProgressCharts })),
-);
 const StatsView = lazy(() => import('./components/StatsView').then(m => ({ default: m.StatsView })));
 const SportsRanks = lazy(() => import('./components/SportsRanks').then(m => ({ default: m.SportsRanks })));
 const FriendBattles = lazy(() => import('./components/FriendBattles').then(m => ({ default: m.FriendBattles })));
@@ -372,15 +369,23 @@ export default function App() {
   const [isStatsOpen, setIsStatsOpen] = useState(false);
   /** Сигнал для WorkoutsHub: открыть библиотеку шаблонов после импорта по ссылке. */
   const [templateOpenSignal, setTemplateOpenSignal] = useState(0);
+  /** Сигнал для WorkoutsHub: открыть под-вкладку «Прогресс». */
+  const [progressOpenSignal, setProgressOpenSignal] = useState(0);
 
-  // Активные разделы: в базовом режиме остаются только четыре вкладки
+  // Сигнал одноразовый: уходя с «Тренировок», сбрасываем его, чтобы при
+  // возврате открывался основной список, а не графики.
+  useEffect(() => {
+    if (currentTab !== 'workouts') setProgressOpenSignal(0);
+  }, [currentTab]);
+
+  // Активные разделы: в базовом режиме остаются только ежедневные вкладки и профиль
   const features = useMemo(
     () => getFeatureFlags(user),
     [user.uiMode, user.enabledFeatures],
   );
 
   useEffect(() => {
-    const base: NavTab[] = ['today', 'workouts', 'nutrition', 'charts', 'profile'];
+    const base: NavTab[] = ['today', 'workouts', 'nutrition', 'profile'];
     if (features.battles) base.push('battles');
     if (features.discipline) base.push('discipline');
     if (features.ranks) base.push('ranks');
@@ -389,7 +394,7 @@ export default function App() {
     if (features.body) base.push('body');
     if (features.knowledge) base.push('knowledge');
     if (!base.includes(currentTab)) {
-      setCurrentTab('charts');
+      setCurrentTab('today');
     }
   }, [features, currentTab]);
 
@@ -1024,8 +1029,9 @@ export default function App() {
       );
     }
 
-    // Switch to charts to inspect the new progressive data point
-    setCurrentTab('charts');
+    // Показываем свежую точку в графиках внутри «Тренировок»
+    setCurrentTab('workouts');
+    setProgressOpenSignal(signal => signal + 1);
   };
 
   const pushDisciplineEvent = (event: DisciplineEvent) => {
@@ -1917,6 +1923,12 @@ export default function App() {
                   onStartPlan={handleStartPlan}
                   onStartFreeWorkout={handleStartFreeWorkout}
                   onNavigate={tab => setCurrentTab(tab)}
+                  onOpenProgress={() => {
+                    setCurrentTab('workouts');
+                    setProgressOpenSignal(signal => signal + 1);
+                  }}
+                  onOpenDiscipline={features.discipline ? () => setCurrentTab('discipline') : undefined}
+                  pendingPenaltiesCount={pendingPenaltiesCount}
                 />
               )}
 
@@ -1941,6 +1953,11 @@ export default function App() {
                   knowledgeNotes={knowledgeNotes}
                   knowledgeReminders={knowledgeReminders}
                   onOpenKnowledge={features.knowledge ? () => setCurrentTab('knowledge') : undefined}
+                  openProgressSignal={progressOpenSignal}
+                  onOpenStats={() => {
+                    hapticImpact('light');
+                    setIsStatsOpen(true);
+                  }}
                 />
               )}
 
@@ -1964,17 +1981,6 @@ export default function App() {
                       }
                       return [newFood, ...prev];
                     });
-                  }}
-                />
-              )}
-
-              {currentTab === 'charts' && (
-                <ProgressCharts
-                  pastWorkouts={pastWorkouts}
-                  user={user}
-                  onOpenStats={() => {
-                    hapticImpact('light');
-                    setIsStatsOpen(true);
                   }}
                 />
               )}

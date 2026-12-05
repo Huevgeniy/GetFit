@@ -1,17 +1,14 @@
 import React, { useMemo } from 'react';
 import {
   Activity,
-  ArrowRight,
-  Calendar,
   CheckCircle2,
   ChevronRight,
   Droplets,
   Dumbbell,
-  Flame,
   Footprints,
   Moon,
   Play,
-  Scale,
+  ShieldCheck,
   Sparkles,
   Utensils,
 } from 'lucide-react';
@@ -36,6 +33,11 @@ interface TodayViewProps {
   onStartPlan: (plan: WorkoutPlan) => void;
   onStartFreeWorkout: () => void;
   onNavigate: (tab: NavTab) => void;
+  /** Открывает графики внутри «Тренировок». */
+  onOpenProgress: () => void;
+  /** Открывает раздел дисциплины (только если он включён). */
+  onOpenDiscipline?: () => void;
+  pendingPenaltiesCount?: number;
 }
 
 const percent = (value: number, target: number): number =>
@@ -65,6 +67,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onStartPlan,
   onStartFreeWorkout,
   onNavigate,
+  onOpenProgress,
+  onOpenDiscipline,
+  pendingPenaltiesCount = 0,
 }) => {
   const today = localDayKey();
   const weekdayLabel = useMemo(
@@ -121,6 +126,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const lowNutrients = micros.rows.filter(
     row => row.kind !== 'info' && (row.status === 'risk_low' || row.status === 'below_target'),
   ).length;
+  const foodLogged = Boolean(todayNutrition && (calories > 0 || water > 0));
+  const sleepLogged = Boolean(latestSleep && latestSleep.date === today);
+  const stepsDone = stepGoal > 0 && steps >= stepGoal;
 
   const greeting = (() => {
     const hour = new Date().getHours();
@@ -153,7 +161,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => onNavigate('charts')}
+            onClick={onOpenProgress}
             className="flex shrink-0 items-center gap-1 rounded-xl border border-[#273748] bg-[#18232f] px-2.5 py-2 text-[10px] font-bold text-emerald-300 transition-colors hover:bg-[#233140]"
           >
             <Activity className="h-3.5 w-3.5" />
@@ -161,6 +169,93 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Быстрый чек-ин: что уже закрыто сегодня */}
+      <div className="grid grid-cols-4 gap-1.5">
+        {[
+          {
+            label: 'Тренировка',
+            icon: Dumbbell,
+            done: Boolean(todayWorkout),
+            value: todayWorkout ? 'готово' : 'нет',
+            onClick: () => onNavigate('workouts'),
+          },
+          {
+            label: 'Еда',
+            icon: Utensils,
+            done: foodLogged,
+            value: foodLogged ? 'есть' : 'нет',
+            onClick: () => onNavigate('nutrition'),
+          },
+          {
+            label: 'Сон',
+            icon: Moon,
+            done: sleepLogged,
+            value: sleepLogged ? 'есть' : 'нет',
+            onClick: () => onNavigate('nutrition'),
+          },
+          {
+            label: 'Шаги',
+            icon: Footprints,
+            done: stepsDone,
+            value: `${percent(steps, stepGoal)}%`,
+            onClick: () => onNavigate('profile'),
+          },
+        ].map(item => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.label}
+              type="button"
+              onClick={item.onClick}
+              className={`rounded-xl border px-1.5 py-2 text-center transition-colors ${
+                item.done
+                  ? 'border-emerald-500/30 bg-emerald-500/5'
+                  : 'border-[#22303f] bg-[#101820] hover:border-emerald-500/25'
+              }`}
+            >
+              <Icon className={`mx-auto h-3.5 w-3.5 ${item.done ? 'text-emerald-400' : 'text-slate-500'}`} />
+              <div className="mt-1 text-[8px] font-semibold uppercase tracking-wide text-slate-500">
+                {item.label}
+              </div>
+              <div className={`text-[10px] font-bold ${item.done ? 'text-emerald-300' : 'text-slate-400'}`}>
+                {item.value}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Дисциплина: доступ в один тап из ежедневного экрана */}
+      {onOpenDiscipline && (
+        <button
+          type="button"
+          onClick={onOpenDiscipline}
+          className="w-full rounded-2xl border border-indigo-500/30 bg-indigo-500/5 p-3 text-left transition-colors hover:border-indigo-400/50"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-indigo-300" />
+              <div>
+                <div className="text-xs font-bold text-slate-100">Дисциплина</div>
+                <div className="text-[10px] text-slate-500">
+                  {user.disciplineStartedAt
+                    ? `Очки ${user.disciplineScore ?? 0}% · серия ${user.streakDays ?? 0} дн.`
+                    : 'Правила и штрафы ещё не запущены'}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {pendingPenaltiesCount > 0 && (
+                <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[9px] font-bold text-rose-300">
+                  {pendingPenaltiesCount} штраф
+                </span>
+              )}
+              <ChevronRight className="h-4 w-4 text-slate-500" />
+            </div>
+          </div>
+        </button>
+      )}
 
       {/* План тренировки */}
       <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-[#111b24] via-[#0d151c] to-[#121f28] p-4">
@@ -337,63 +432,25 @@ export const TodayView: React.FC<TodayViewProps> = ({
         </div>
       </div>
 
-      {/* Микронутриенты за 7 дней */}
+      {/* Микронутриенты: короткая сводка, детали — в «Режиме» */}
       <button
         type="button"
         onClick={() => onNavigate('nutrition')}
-        className="w-full rounded-2xl border border-[#22303f] bg-[#101820] p-4 text-left transition-colors hover:border-emerald-500/40"
+        className="flex w-full items-center justify-between rounded-xl border border-[#22303f] bg-[#101820] px-3 py-2 text-left text-[10px] text-slate-500 transition-colors hover:border-emerald-500/40"
       >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-xs font-bold text-slate-200">
-            <Scale className="h-4 w-4 text-emerald-400" />
-            Микронутриенты · 7 дней
-          </div>
-          <ChevronRight className="h-4 w-4 text-slate-500" />
-        </div>
-        {micros.dataInsufficient || micros.daysWithFood === 0 ? (
-          <p className="mt-2 text-[11px] text-slate-400">
-            Пока мало данных: {micros.daysWithFood} из 7 дней с взвешенной едой. Покрытие не
-            считается, чтобы не выдумывать дефицит.
-          </p>
-        ) : (
-          <>
-            <p className="mt-2 text-[11px] text-slate-400">{micros.summary}</p>
-            <div className="mt-2 flex items-center gap-3 text-[10px] text-slate-500">
-              <span>Дней с едой: {micros.daysWithFood}/7</span>
-              <span>·</span>
-              <span className={lowNutrients > 0 ? 'text-amber-300' : 'text-emerald-300'}>
-                {lowNutrients > 0 ? `${lowNutrients} нутриентов ниже ориентира` : 'Все ориентиры в норме'}
-              </span>
-            </div>
-          </>
-        )}
+        <span className="flex items-center gap-1.5">
+          <Utensils className="h-3 w-3 text-emerald-400" />
+          Нутриенты за 7 дней:{' '}
+          <span className={lowNutrients > 0 ? 'text-amber-300' : 'text-emerald-300'}>
+            {micros.dataInsufficient || micros.daysWithFood === 0
+              ? 'пока мало данных'
+              : lowNutrients > 0
+                ? `${lowNutrients} ниже ориентира`
+                : 'все в норме'}
+          </span>
+        </span>
+        <ChevronRight className="h-3.5 w-3.5" />
       </button>
-
-      {/* Быстрые ссылки */}
-      <div className="grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          onClick={() => onNavigate('workouts')}
-          className="flex items-center justify-between rounded-2xl border border-[#22303f] bg-[#101820] px-3 py-2.5 text-[11px] font-semibold text-slate-300 transition-colors hover:border-emerald-500/40"
-        >
-          <span className="flex items-center gap-1.5">
-            <Calendar className="h-3.5 w-3.5 text-emerald-400" />
-            План и история
-          </span>
-          <ArrowRight className="h-3.5 w-3.5 text-slate-500" />
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('profile')}
-          className="flex items-center justify-between rounded-2xl border border-[#22303f] bg-[#101820] px-3 py-2.5 text-[11px] font-semibold text-slate-300 transition-colors hover:border-emerald-500/40"
-        >
-          <span className="flex items-center gap-1.5">
-            <Flame className="h-3.5 w-3.5 text-amber-400" />
-            Профиль и цели
-          </span>
-          <ArrowRight className="h-3.5 w-3.5 text-slate-500" />
-        </button>
-      </div>
     </div>
   );
 };

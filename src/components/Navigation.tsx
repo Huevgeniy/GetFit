@@ -2,8 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Sparkles,
   Dumbbell,
-  Utensils,
-  LineChart,
+  HeartPulse,
   FlaskConical,
   Award,
   ShieldCheck,
@@ -23,7 +22,6 @@ export type NavTab =
   | 'today'
   | 'workouts'
   | 'nutrition'
-  | 'charts'
   | 'lab'
   | 'periodization'
   | 'ranks'
@@ -75,8 +73,8 @@ export const Navigation: React.FC<NavigationProps> = ({
   const primary: TabDef[] = [
     { id: 'today', label: 'Сегодня', icon: Sparkles },
     { id: 'workouts', label: 'Тренировки', icon: Dumbbell },
-    { id: 'nutrition', label: 'Питание', icon: Utensils },
-    { id: 'charts', label: 'Прогресс', icon: LineChart },
+    { id: 'nutrition', label: 'Режим', icon: HeartPulse },
+    { id: 'profile', label: 'Профиль', icon: User },
   ];
 
   const optional: TabDef[] = [
@@ -125,16 +123,14 @@ export const Navigation: React.FC<NavigationProps> = ({
       : []),
   ];
 
-  // Стабильная навигация: четыре ежедневных раздела + постоянное «Ещё».
-  // Профиль и все дополнительные разделы живут в одном месте и не
-  // перескакивают по нижней панели при включении новых функций.
+  // Стабильная навигация: четыре основных раздела и постоянное «Ещё».
+  // Дополнительные разделы живут в одном месте и не переставляют нижнюю панель.
   const visible: TabDef[] = [
     ...primary,
     { id: 'profile', label: 'Ещё', icon: MoreHorizontal },
   ];
 
-  const hiddenActive =
-    currentTab === 'profile' || optional.some((tab) => tab.id === currentTab);
+  const hiddenActive = optional.some((tab) => tab.id === currentTab);
   const hiddenBadge = pendingPenaltiesCount > 0 && features?.discipline ? pendingPenaltiesCount : undefined;
 
   return (
@@ -163,24 +159,6 @@ export const Navigation: React.FC<NavigationProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                hapticSelect();
-                onChangeTab('profile');
-                setMenuOpen(false);
-              }}
-              className="mb-2 flex w-full items-center gap-2.5 rounded-xl border border-[#2a3c50] bg-[#131f2b] p-2.5 text-left transition-colors hover:border-emerald-500/40"
-            >
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-300">
-                <User className="w-4 h-4" />
-              </span>
-              <span className="min-w-0">
-                <span className="block text-xs font-semibold text-slate-200">Профиль</span>
-                <span className="block text-[10px] text-slate-500">Данные, цели, напоминания и разделы</span>
-              </span>
-            </button>
 
             <div className="grid grid-cols-2 gap-2">
               {optional.length === 0 && (
@@ -231,7 +209,7 @@ export const Navigation: React.FC<NavigationProps> = ({
               }}
               className="mt-2 w-full rounded-xl border border-[#22303f] bg-[#111a23] px-3 py-2 text-[11px] font-semibold text-slate-400 hover:text-slate-200"
             >
-              Настроить разделы и профиль
+              Настроить разделы в профиле
             </button>
           </div>
         </div>

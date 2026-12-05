@@ -316,10 +316,10 @@ if (process.env.DOM_DEBUG === '1') {
   console.log('  nav есть:', Boolean(container.querySelector('nav')));
 }
 
-const BASIC_TABS = ['Сегодня', 'Тренировки', 'Питание', 'Прогресс', 'Ещё'];
+const BASIC_TABS = ['Сегодня', 'Тренировки', 'Режим', 'Профиль', 'Ещё'];
 const ADVANCED_TABS = ['Лаборатория', 'Циклы', 'Разряды', 'Дисциплина', 'Тело', 'Зарубы'];
 check(
-  'базовый режим: внизу четыре ежедневных вкладки и «Ещё»',
+  'базовый режим: внизу ежедневные разделы, профиль и «Ещё»',
   BASIC_TABS.every((label) => navLabels().some((l) => l.includes(label))) &&
     navLabels().length === BASIC_TABS.length,
   JSON.stringify(navLabels()),
@@ -330,9 +330,26 @@ check(
   JSON.stringify(navLabels()),
 );
 
-// Отчёт по периодам больше не вкладка, а кнопка внутри «Прогресса»
-const progressSwitched = await clickNav('Прогресс');
-check('переключение на «Прогресс» не падает', progressSwitched && !renderError);
+// Прогресс живёт под-вкладкой внутри «Тренировок»
+const progressSwitched = await clickNav('Тренировки');
+let progressTabOpened = false;
+if (progressSwitched) {
+  const progressTab = container.querySelector('#tour-workout-progress-tab');
+  if (progressTab) {
+    await act(async () => {
+      progressTab.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    progressTabOpened = true;
+  }
+}
+await act(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 300));
+});
+check(
+  'переключение на «Тренировки → Прогресс» не падает',
+  progressSwitched && progressTabOpened && !renderError,
+  JSON.stringify(navLabels()),
+);
 const openStats = container.querySelector('#open-period-stats');
 check('в «Прогрессе» есть кнопка отчёта за период', Boolean(openStats), text().slice(0, 120));
 if (openStats) {
@@ -357,13 +374,13 @@ if (openStats) {
   }
 }
 
-const profileSwitched = await clickMoreEntry('Профиль');
-check('профиль открывается из «Ещё» без падения', profileSwitched && !renderError);
+const profileSwitched = await clickNav('Профиль');
+check('профиль открывается из нижней панели без падения', profileSwitched && !renderError);
 check('в профиле видны данные из облака', text().includes(CLOUD_USER));
 
 // 3a. Микронутриенты: экран, период, объяснение ИИ и проверка UL добавки
-const nutritionSwitched = await clickNav('Питание');
-check('переключение на «Питание» не падает', nutritionSwitched && !renderError);
+const nutritionSwitched = await clickNav('Режим');
+check('переключение на «Режим» не падает', nutritionSwitched && !renderError);
 if (nutritionSwitched) {
   const microsTab = await clickByText('Нутриенты');
   check('в питании есть вкладка «Нутриенты»', microsTab);
@@ -438,7 +455,7 @@ if (nutritionSwitched) {
   }
 }
 
-await clickMoreEntry('Профиль');
+await clickNav('Профиль');
 await openProfileSettings();
 const advancedToggle = container.querySelector('#advanced-mode-toggle');
 check('в профиле есть переключатель расширенного режима', Boolean(advancedToggle));
@@ -499,7 +516,7 @@ if (advancedToggle) {
 }
 
 // Возвращаемся в профиль: настройки напоминаний и резервная копия
-await clickMoreEntry('Профиль');
+await clickNav('Профиль');
 await openProfileSettings();
 
 // 4a-2. Много дополнительных разделов: нижняя панель не разрастается
@@ -513,7 +530,7 @@ if (enableAll) {
     await new Promise((resolve) => setTimeout(resolve, 120));
   });
   check(
-    'при многих разделах внизу пять кнопок и «Ещё»',
+    'при многих разделах внизу стабильные пять кнопок',
     navLabels().length === 5 && navLabels().some((label) => label.includes('Ещё')),
     JSON.stringify(navLabels()),
   );
@@ -825,14 +842,14 @@ if (moreForBody) {
     }
 
     // Возвращаемся в профиль для проверок напоминаний и резервной копии.
-    await clickMoreEntry('Профиль');
+    await clickNav('Профиль');
     await openProfileSettings();
   }
 }
 
 // 4b. Напоминания: переключатель и проверка доставки
 if (!container.querySelector('#notifications-toggle')) {
-  await clickMoreEntry('Профиль');
+  await clickNav('Профиль');
   await openProfileSettings();
 }
 const toggle = container.querySelector('#notifications-toggle');

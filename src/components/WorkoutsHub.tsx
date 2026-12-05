@@ -19,7 +19,8 @@ import {
   Layers,
   Edit3,
   BookOpen,
-  Check
+  Check,
+  LineChart
 } from 'lucide-react';
 import { WorkoutPlan, WorkoutRecord, UserProfile, DailyReadiness, GoalMarathon, KnowledgeNote, KnowledgeReminder } from '../types';
 import { FeatureFlags } from '../lib/features';
@@ -41,6 +42,10 @@ const WorkoutTemplateModal = lazy(() =>
 );
 const SavedTemplatesModal = lazy(() =>
   import('./SavedTemplatesModal').then(m => ({ default: m.SavedTemplatesModal })),
+);
+/** Графики прогресса грузим при открытии под-вкладки, а не на первом экране. */
+const ProgressCharts = lazy(() =>
+  import('./ProgressCharts').then(m => ({ default: m.ProgressCharts })),
 );
 
 const BlockLoader = () => (
@@ -74,6 +79,10 @@ interface WorkoutsHubProps {
   knowledgeNotes?: KnowledgeNote[];
   knowledgeReminders?: KnowledgeReminder[];
   onOpenKnowledge?: () => void;
+  /** Сигнал открыть под-вкладку «Прогресс» (из «Сегодня» или после тренировки). */
+  openProgressSignal?: number;
+  /** Открывает модальный отчёт за период из графиков. */
+  onOpenStats?: () => void;
 }
 
 export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
@@ -96,8 +105,10 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
   knowledgeNotes = [],
   knowledgeReminders = [],
   onOpenKnowledge,
+  openProgressSignal = 0,
+  onOpenStats,
 }) => {
-  const [subTab, setSubTab] = useState<'workouts' | 'marathons'>('workouts');
+  const [subTab, setSubTab] = useState<'workouts' | 'progress' | 'marathons'>('workouts');
   const [checkedKnowledge, setCheckedKnowledge] = useState<Set<string>>(() => new Set());
   const knowledgeChecklist = workoutChecklist(knowledgeNotes, knowledgeReminders);
   const [showNewPlanModal, setShowNewPlanModal] = useState(false);
@@ -150,8 +161,13 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
 
   // Марафоны — дополнительный раздел: без него оставляем только тренировки
   useEffect(() => {
-    if (features && !features.marathons) setSubTab('workouts');
-  }, [features?.marathons]);
+    if (features && !features.marathons && subTab === 'marathons') setSubTab('workouts');
+  }, [features?.marathons, subTab]);
+
+  // «Сегодня» и финиш тренировки просят показать графики прогресса.
+  useEffect(() => {
+    if (openProgressSignal > 0) setSubTab('progress');
+  }, [openProgressSignal]);
 
   // Шаблон пришёл по ссылке из бота — показываем библиотеку
   useEffect(() => {
@@ -311,37 +327,50 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
 
   return (
     <div className="space-y-4 pb-20">
-      {/* Sub tabs: Тренировки и планы vs Марафоны целей (марафоны — доп. раздел) */}
-      {features?.marathons && (
-        <div
-          id="tour-marathon-tab"
-          className="grid grid-cols-2 gap-2 p-1 bg-[#101720] rounded-2xl border border-[#1e2c3c]"
+      {/* Под-вкладки тренировок: план и история, прогресс, марафоны (доп. раздел) */}
+      <div
+        id="tour-marathon-tab"
+        className={`grid ${features?.marathons ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5 p-1 bg-[#101720] rounded-2xl border border-[#1e2c3c]`}
+      >
+        <button
+          id="tour-workout-main-tab"
+          onClick={() => setSubTab('workouts')}
+          className={`py-2.5 px-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
+            subTab === 'workouts'
+              ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
         >
-          <button
-            onClick={() => setSubTab('workouts')}
-            className={`py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all ${
-              subTab === 'workouts'
-                ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Dumbbell className="w-4 h-4" />
-            <span>Тренировки и планы</span>
-          </button>
+          <Dumbbell className="w-4 h-4" />
+          <span>Тренировки</span>
+        </button>
+        <button
+          id="tour-workout-progress-tab"
+          onClick={() => setSubTab('progress')}
+          className={`py-2.5 px-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
+            subTab === 'progress'
+              ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <LineChart className="w-4 h-4" />
+          <span>Прогресс</span>
+        </button>
+        {features?.marathons && (
           <button
             id="tour-marathon-tab-btn"
             onClick={openMarathons}
-            className={`py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all ${
+            className={`py-2.5 px-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
               subTab === 'marathons'
                 ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             <Trophy className="w-4 h-4" />
-            <span>Марафоны целей</span>
+            <span>Марафоны</span>
           </button>
-        </div>
-      )}
+        )}
+      </div>
 
       {subTab === 'marathons' && features?.marathons ? (
         <Suspense fallback={<BlockLoader />}>
@@ -350,6 +379,14 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
             onUpdateUser={onUpdateUser}
             marathons={marathons}
             onUpdateMarathons={onUpdateMarathons || (() => {})}
+          />
+        </Suspense>
+      ) : subTab === 'progress' ? (
+        <Suspense fallback={<BlockLoader />}>
+          <ProgressCharts
+            pastWorkouts={pastWorkouts}
+            user={user}
+            onOpenStats={onOpenStats}
           />
         </Suspense>
       ) : (

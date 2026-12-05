@@ -125,8 +125,8 @@ if (html) {
     ['заголовок GetFit', 'GetFit'],
     ['вкладка «Сегодня»', 'Сегодня'],
     ['вкладка «Тренировки»', 'Тренировки'],
-    ['вкладка «Питание»', 'Питание'],
-    ['вкладка «Прогресс»', 'Прогресс'],
+    ['вкладка «Режим»', 'Режим'],
+    ['вкладка «Профиль»', 'Профиль'],
     ['кнопка «Ещё»', 'Ещё'],
     ['MINI APP бейдж', 'MINI APP'],
   ]) {
@@ -581,7 +581,11 @@ const advancedWorkoutsHtml = renderToString(
     },
   })),
 );
-check('при включении марафонов появляется вкладка', advancedWorkoutsHtml.includes('Марафоны целей'));
+check('при включении марафонов появляется вкладка', advancedWorkoutsHtml.includes('Марафоны'));
+check(
+  'в «Тренировках» есть под-вкладка «Прогресс»',
+  basicWorkoutsHtml.includes('Прогресс') && basicWorkoutsHtml.includes('tour-workout-progress-tab'),
+);
 
 const StatsMod = require_(path.join(outDir, 'components', 'StatsView.js'));
 const nowIso = new Date().toISOString();
