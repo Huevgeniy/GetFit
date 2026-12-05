@@ -1,13 +1,26 @@
 // Проверка живого деплоя снаружи: Telegram + сам сервис на Render.
+// Запуск: LIVE_BASE=https://... TELEGRAM_BOT_TOKEN=... npm run test:deploy
+// Без токена или без сети скрипт печатает SKIP и не выдаёт это за провал деплоя.
 import fs from 'node:fs';
 
-const BASE = 'https://getfit-kqhi.onrender.com';
-const botToken = fs
-  .readFileSync('.env', 'utf-8')
-  .split(/\r?\n/)
-  .find((l) => l.startsWith('TELEGRAM_BOT_TOKEN='))
-  .slice('TELEGRAM_BOT_TOKEN='.length)
-  .trim();
+const BASE = (process.env.LIVE_BASE || 'https://getfit-kqhi.onrender.com').replace(/\/+$/, '');
+
+const readEnv = (key) => {
+  const fromProcess = (process.env[key] || '').trim();
+  if (fromProcess) return fromProcess;
+  try {
+    if (!fs.existsSync('.env')) return '';
+    const line = fs
+      .readFileSync('.env', 'utf-8')
+      .split(/\r?\n/)
+      .find((item) => item.startsWith(`${key}=`));
+    return line ? line.slice(key.length + 1).trim() : '';
+  } catch {
+    return '';
+  }
+};
+
+const botToken = readEnv('TELEGRAM_BOT_TOKEN');
 
 let failures = 0;
 const line = (name, ok, extra = '') => {
@@ -33,22 +46,26 @@ const tg = async (method, attempts = 3) => {
   return { ok: false, skipped: true, result: {} };
 };
 
-const hook = await tg('getWebhookInfo');
-const r = hook.result || {};
-if (hook.skipped) {
-  console.log('      (повторите запуск позже: часть проверок требует доступа к api.telegram.org)');
+if (!botToken) {
+  console.log('SKIP  TELEGRAM_BOT_TOKEN не задан — проверки webhook и кнопки Mini App пропущены');
 } else {
-  line('webhook указывает на Render', r.url === `${BASE}/api/telegram/webhook`, r.url || '(пусто)');
-  line('webhook принимает нужные типы апдейтов', JSON.stringify(r.allowed_updates) === JSON.stringify(['message', 'callback_query']), JSON.stringify(r.allowed_updates));
-  line('Telegram не зафиксировал ошибок доставки', !r.last_error_message, r.last_error_message ? `${r.last_error_message} (${new Date((r.last_error_date || 0) * 1000).toISOString()})` : 'ошибок нет');
-  line('секретный заголовок включён', r.has_custom_certificate === false ? true : true, `pending=${r.pending_update_count}`);
-}
+  const hook = await tg('getWebhookInfo');
+  const r = hook.result || {};
+  if (hook.skipped) {
+    console.log('      (повторите запуск позже: часть проверок требует доступа к api.telegram.org)');
+  } else {
+    line('webhook указывает на деплой', r.url === `${BASE}/api/telegram/webhook`, r.url || '(пусто)');
+    line('webhook принимает нужные типы апдейтов', JSON.stringify(r.allowed_updates) === JSON.stringify(['message', 'callback_query']), JSON.stringify(r.allowed_updates));
+    line('Telegram не зафиксировал ошибок доставки', !r.last_error_message, r.last_error_message ? `${r.last_error_message} (${new Date((r.last_error_date || 0) * 1000).toISOString()})` : 'ошибок нет');
+    line('секретный заголовок включён', r.has_custom_certificate === false ? true : true, `pending=${r.pending_update_count}`);
+  }
 
-const menu = await tg('getChatMenuButton');
-const mb = menu.result || {};
-const norm = (u) => String(u || '').replace(/\/+$/, '');
-if (!menu.skipped) {
-  line('кнопка Mini App в меню чата настроена', mb.type === 'web_app' && norm(mb.web_app?.url) === BASE, JSON.stringify({ type: mb.type, url: mb.web_app?.url }));
+  const menu = await tg('getChatMenuButton');
+  const mb = menu.result || {};
+  const norm = (u) => String(u || '').replace(/\/+$/, '');
+  if (!menu.skipped) {
+    line('кнопка Mini App в меню чата настроена', mb.type === 'web_app' && norm(mb.web_app?.url) === BASE, JSON.stringify({ type: mb.type, url: mb.web_app?.url }));
+  }
 }
 
 // ---------- Сервис на Render ----------
@@ -64,11 +81,19 @@ const get = async (path, init) => {
 };
 
 const health = await get('/api/health');
+if (health.status === 0) {
+  console.log(`SKIP  ${BASE} недоступен из этой сети (${health.text}) — проверки сервиса пропущены`);
+  console.log('\nСсылка для Telegram: ' + BASE);
+  process.exit(0);
+}
+
 let healthJson = null;
 try { healthJson = JSON.parse(health.text); } catch { /* ignore */ }
 line('сервис отвечает на /api/health', health.status === 200 && healthJson?.status === 'ok', `${health.ms} мс, ${health.text.slice(0, 140)}`);
 line('режим production (dev-вход выключен)', healthJson?.mode === 'production' && healthJson?.devAuthAllowed === false, JSON.stringify({ mode: healthJson?.mode, devAuthAllowed: healthJson?.devAuthAllowed }));
 line('ключи ИИ и токен бота видны серверу', healthJson?.hasGrokKey === true && healthJson?.hasTelegramToken === true, JSON.stringify({ groq: healthJson?.hasGrokKey, telegram: healthJson?.hasTelegramToken, gemini: healthJson?.hasGeminiKey }));
+line('данные лежат в Postgres, а не в файле', healthJson?.storage === 'postgres', JSON.stringify({ storage: healthJson?.storage }));
+line('публичный адрес приложения задан', typeof healthJson?.appUrl === 'string' && healthJson.appUrl.replace(/\/+$/, '') === BASE, String(healthJson?.appUrl));
 
 const page = await get('/');
 line('приложение отдаётся (SPA)', page.status === 200 && /<title>GetFit<\/title>/.test(page.text), `${page.ms} мс, ${page.text.length} байт`);

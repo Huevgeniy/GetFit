@@ -689,12 +689,18 @@ export function normalizeCycleTemplate(raw: unknown): CycleTemplate | null {
   };
 }
 
+function notifyCycleUpdated(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new Event('getfit-cycle-updated'));
+}
+
 export function saveCustomCycles(cycles: CycleTemplate[]): void {
   try {
     localStorage.setItem(CYCLE_CUSTOM_STORAGE_KEY, JSON.stringify(cycles));
   } catch {
     // ignore
   }
+  notifyCycleUpdated();
 }
 
 export function loadActiveCycle(): ActiveCycle | null {
@@ -713,6 +719,7 @@ export function saveActiveCycle(cycle: ActiveCycle | null): void {
   } catch {
     // ignore
   }
+  notifyCycleUpdated();
 }
 
 export function cycleTemplateById(id: string, custom: CycleTemplate[] = []): CycleTemplate | undefined {

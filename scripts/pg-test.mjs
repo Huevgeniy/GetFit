@@ -147,7 +147,67 @@ check(
     (await storage.listPublicSharedTemplates(B)).every((item) => item.id !== templateRecord.id),
 );
 
-// 7. Уникальность кода приглашения на уровне схемы
+// 7. Договоры дисциплины: отдельная сущность с подтверждением друга
+const contractCode = storage.generateInviteCode();
+const contractRecord = {
+  id: 'contract_1',
+  ownerId: A,
+  friendId: null,
+  inviteCode: contractCode,
+  status: 'pending',
+  payload: { text: 'Тренироваться 4 раза в неделю', ownerName: 'Иван', friendName: 'Боб' },
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+};
+const savedContract = await storage.saveDisciplineContract(contractRecord);
+check(
+  'договор сохранён в статусе pending',
+  savedContract.id === 'contract_1' && savedContract.status === 'pending',
+  JSON.stringify({ id: savedContract.id, status: savedContract.status }),
+);
+check(
+  'поиск договора по коду не зависит от регистра',
+  (await storage.getDisciplineContractByInvite(contractCode.toLowerCase()))?.id === 'contract_1',
+);
+check(
+  'поиск договора принимает префикс dc_',
+  (await storage.getDisciplineContractByInvite(`dc_${contractCode}`))?.id === 'contract_1',
+);
+check('владелец видит договор', (await storage.listUserDisciplineContracts(A)).some((item) => item.id === 'contract_1'));
+check(
+  'друг не видит договор до подтверждения',
+  (await storage.listUserDisciplineContracts(B)).every((item) => item.id !== 'contract_1'),
+);
+
+const activatedContract = await storage.saveDisciplineContract({
+  ...savedContract,
+  friendId: B,
+  status: 'active',
+  payload: { ...savedContract.payload, friendAcceptedAt: new Date().toISOString() },
+});
+check(
+  'подтверждение друга сохранилось',
+  activatedContract.friendId === B &&
+    activatedContract.status === 'active' &&
+    Boolean(activatedContract.payload.friendAcceptedAt),
+  JSON.stringify({ friend: activatedContract.friendId, status: activatedContract.status }),
+);
+check(
+  'после подтверждения договор виден обоим',
+  (await storage.listUserDisciplineContracts(A)).some((item) => item.id === 'contract_1') &&
+    (await storage.listUserDisciplineContracts(B)).some((item) => item.id === 'contract_1'),
+);
+check('чтение договора по id работает', (await storage.getDisciplineContractById('contract_1'))?.status === 'active');
+
+let contractDuplicateRejected = false;
+try {
+  await storage.saveDisciplineContract({ ...contractRecord, id: 'contract_2' });
+} catch {
+  contractDuplicateRejected = true;
+}
+check('дубликат кода договора отклонён базой', contractDuplicateRejected);
+
+// 8. Уникальность кода приглашения на уровне схемы
 let duplicateRejected = false;
 try {
   await storage.saveBattle({ ...created, id: 'battle_2', inviteCode: invite });

@@ -152,6 +152,25 @@ export interface DisciplineContract {
   status: 'draft' | 'active';
 }
 
+/** Договор дисциплины, подтверждённый другом через сервер. */
+export interface DisciplineContractInfo {
+  id: string;
+  inviteCode: string;
+  inviteLink: string;
+  status: 'pending' | 'active' | 'declined' | 'cancelled';
+  mySide: 'owner' | 'friend';
+  isOwner: boolean;
+  canAccept: boolean;
+  canDecline: boolean;
+  ownerName: string;
+  friendName: string;
+  text: string;
+  ownerAcceptedAt?: string;
+  friendAcceptedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DisciplineCustomPenalty {
   id: string;
   label: string;

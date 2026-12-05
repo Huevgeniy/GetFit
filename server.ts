@@ -17,6 +17,8 @@ import {
   generateInviteCode,
   getBattleById,
   getBattleByInvite,
+  getDisciplineContractById,
+  getDisciplineContractByInvite,
   getSharedTemplateByCode,
   getSharedTemplateById,
   getUserState,
@@ -26,12 +28,15 @@ import {
   listPublicSharedTemplates,
   listSharedTemplates,
   listUserBattles,
+  listUserDisciplineContracts,
   saveBattle,
+  saveDisciplineContract,
   saveSharedTemplate,
   saveUserState,
   storageMode,
   upsertCollectionItem,
   type BattleRecord,
+  type DisciplineContractRecord,
   type SharedTemplateRecord,
 } from './server/storage.ts';
 import { escapeHtml, runNotificationCycle } from './server/notifications.ts';
@@ -794,6 +799,236 @@ app.post('/api/battles/update-progress', async (req, res) => {
     res.json({ success: true, battle: battleView(saved, userId) });
   } catch (err: any) {
     console.error('[battles] ошибка прогресса:', err?.message);
+    res.status(500).json({ error: 'storage_error', details: err?.message });
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* Договоры дисциплины                                                 */
+/* ------------------------------------------------------------------ */
+
+function disciplineInviteLink(code: string): string {
+  return `https://t.me/${BOT_USERNAME}?start=dc_${code}`;
+}
+
+function normalizeDisciplineCode(raw: unknown): string {
+  return String(raw || '').trim().replace(/^dc_/i, '').toUpperCase();
+}
+
+async function uniqueDisciplineCode(): Promise<string> {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const code = generateInviteCode();
+    if (!(await getDisciplineContractByInvite(code))) return code;
+  }
+  return `${generateInviteCode()}${Date.now().toString().slice(-4)}`;
+}
+
+function disciplineContractView(record: DisciplineContractRecord, viewerId: string) {
+  const payload = record.payload || {};
+  const isOwner = record.ownerId === viewerId;
+  const isFriend = record.friendId === viewerId;
+  const canRespond =
+    !isOwner &&
+    record.status === 'pending' &&
+    (!record.friendId || isFriend);
+  return {
+    id: record.id,
+    inviteCode: record.inviteCode,
+    inviteLink: disciplineInviteLink(record.inviteCode),
+    status: record.status,
+    mySide: isOwner ? 'owner' : 'friend',
+    isOwner,
+    canAccept: canRespond,
+    canDecline: canRespond,
+    ownerName: String(payload.ownerName || 'Атлет'),
+    friendName: String(payload.friendName || ''),
+    text: String(payload.text || ''),
+    ownerAcceptedAt: payload.ownerAcceptedAt || record.createdAt,
+    friendAcceptedAt: payload.friendAcceptedAt || null,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  };
+}
+
+app.get('/api/discipline/contracts', async (req, res) => {
+  try {
+    const userId = getAuthedUserId(req);
+    const records = await listUserDisciplineContracts(userId);
+    res.json({ contracts: records.map((record) => disciplineContractView(record, userId)) });
+  } catch (err: any) {
+    console.error('[discipline] ошибка чтения договоров:', err?.message);
+    res.status(500).json({ error: 'storage_error', details: err?.message });
+  }
+});
+
+app.get('/api/discipline/contracts/invite/:code', async (req, res) => {
+  try {
+    const userId = getAuthedUserId(req);
+    const record = await getDisciplineContractByInvite(String(req.params.code || ''));
+    if (!record) return res.status(404).json({ error: 'Договор не найден или ссылка устарела' });
+    res.json({ contract: disciplineContractView(record, userId) });
+  } catch (err: any) {
+    console.error('[discipline] ошибка чтения приглашения:', err?.message);
+    res.status(500).json({ error: 'storage_error', details: err?.message });
+  }
+});
+
+app.post('/api/discipline/contracts/create', async (req, res) => {
+  try {
+    const userId = getAuthedUserId(req);
+    const session = getAuthedSession(req);
+    const text = String(req.body?.text || '').trim();
+    const friendName = String(req.body?.friendName || '').trim().slice(0, 80);
+    if (text.length < 20) {
+      return res.status(400).json({ error: 'Текст договора слишком короткий' });
+    }
+    if (text.length > 8000) {
+      return res.status(400).json({ error: 'Текст договора слишком длинный' });
+    }
+
+    const requestedId = String(req.body?.id || '').trim();
+    const existing = requestedId ? await getDisciplineContractById(requestedId) : null;
+    if (existing && existing.ownerId !== userId) {
+      return res.status(403).json({ error: 'Договор создаёт только его автор' });
+    }
+    if (existing && existing.status === 'active') {
+      return res.status(409).json({ error: 'Активный договор нельзя переписать — сначала отмените его' });
+    }
+
+    const now = new Date().toISOString();
+    const record: DisciplineContractRecord = {
+      id: existing?.id || `contract_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      ownerId: existing?.ownerId || userId,
+      friendId: existing?.friendId || null,
+      inviteCode: existing?.inviteCode || (await uniqueDisciplineCode()),
+      status: existing && ['declined', 'cancelled'].includes(existing.status) ? 'pending' : existing?.status || 'pending',
+      createdAt: existing?.createdAt || now,
+      updatedAt: now,
+      payload: {
+        ...(existing?.payload || {}),
+        text,
+        friendName,
+        ownerName: existing?.payload?.ownerName || session?.name || 'Атлет',
+        ownerUsername: existing?.payload?.ownerUsername || session?.username || '',
+        ownerAcceptedAt: existing?.payload?.ownerAcceptedAt || now,
+      },
+    };
+
+    const saved = await saveDisciplineContract(record);
+    res.json({ success: true, contract: disciplineContractView(saved, userId) });
+  } catch (err: any) {
+    console.error('[discipline] ошибка создания договора:', err?.message);
+    res.status(500).json({ error: 'storage_error', details: err?.message });
+  }
+});
+
+app.post('/api/discipline/contracts/join', async (req, res) => {
+  try {
+    const userId = getAuthedUserId(req);
+    const session = getAuthedSession(req);
+    const code = normalizeDisciplineCode(req.body?.inviteCode || req.body?.code);
+    if (!code) return res.status(400).json({ error: 'inviteCode обязателен' });
+
+    const record = await getDisciplineContractByInvite(code);
+    if (!record) return res.status(404).json({ error: 'Договор не найден или ссылка устарела' });
+    if (record.ownerId === userId) {
+      return res.json({ success: true, alreadyMember: true, contract: disciplineContractView(record, userId) });
+    }
+    if (['cancelled', 'declined'].includes(record.status)) {
+      return res.status(409).json({ error: 'Этот договор больше не действует' });
+    }
+    if (record.friendId && record.friendId !== userId) {
+      return res.status(409).json({ error: 'У договора уже есть подтвердивший друг' });
+    }
+    if (record.status === 'active' && record.friendId === userId) {
+      return res.json({ success: true, alreadyMember: true, contract: disciplineContractView(record, userId) });
+    }
+
+    record.friendId = userId;
+    record.status = 'active';
+    record.payload = {
+      ...record.payload,
+      friendName: session?.name || record.payload?.friendName || 'Друг',
+      friendUsername: session?.username || '',
+      friendAcceptedAt: new Date().toISOString(),
+    };
+
+    const saved = await saveDisciplineContract(record);
+    notifyTelegramUser(
+      saved.ownerId,
+      `🤝 <b>${escapeHtml(session?.name || 'Друг')}</b> подтвердил договор дисциплины. Теперь он активен — держите слово.`,
+    ).catch(() => undefined);
+    res.json({ success: true, contract: disciplineContractView(saved, userId) });
+  } catch (err: any) {
+    console.error('[discipline] ошибка подтверждения договора:', err?.message);
+    res.status(500).json({ error: 'storage_error', details: err?.message });
+  }
+});
+
+app.post('/api/discipline/contracts/decline', async (req, res) => {
+  try {
+    const userId = getAuthedUserId(req);
+    const session = getAuthedSession(req);
+    const code = normalizeDisciplineCode(req.body?.inviteCode || req.body?.code);
+    const id = String(req.body?.id || '').trim();
+    const record = code
+      ? await getDisciplineContractByInvite(code)
+      : id
+        ? await getDisciplineContractById(id)
+        : null;
+    if (!record) return res.status(404).json({ error: 'Договор не найден' });
+    if (record.ownerId === userId) {
+      return res.status(400).json({ error: 'Автор не может отклонить свой договор — используйте отмену' });
+    }
+    if (record.friendId && record.friendId !== userId) {
+      return res.status(403).json({ error: 'Этот договор адресован другому человеку' });
+    }
+    if (record.status !== 'pending') {
+      return res.status(409).json({ error: 'Договор уже нельзя отклонить' });
+    }
+
+    record.status = 'declined';
+    record.payload = {
+      ...record.payload,
+      declinedByName: session?.name || 'Друг',
+      declinedAt: new Date().toISOString(),
+    };
+    const saved = await saveDisciplineContract(record);
+    notifyTelegramUser(
+      saved.ownerId,
+      `❌ <b>${escapeHtml(session?.name || 'Друг')}</b> отклонил договор дисциплины. Можно отправить новый.`,
+    ).catch(() => undefined);
+    res.json({ success: true, contract: disciplineContractView(saved, userId) });
+  } catch (err: any) {
+    console.error('[discipline] ошибка отклонения договора:', err?.message);
+    res.status(500).json({ error: 'storage_error', details: err?.message });
+  }
+});
+
+app.post('/api/discipline/contracts/cancel', async (req, res) => {
+  try {
+    const userId = getAuthedUserId(req);
+    const id = String(req.body?.id || '').trim();
+    if (!id) return res.status(400).json({ error: 'id обязателен' });
+    const record = await getDisciplineContractById(id);
+    if (!record) return res.status(404).json({ error: 'Договор не найден' });
+    if (record.ownerId !== userId) {
+      return res.status(403).json({ error: 'Отменить договор может только его автор' });
+    }
+    if (record.status !== 'cancelled') {
+      record.status = 'cancelled';
+      record.payload = { ...record.payload, cancelledAt: new Date().toISOString() };
+      await saveDisciplineContract(record);
+      if (record.friendId) {
+        notifyTelegramUser(
+          record.friendId,
+          `📄 Автор отменил договор дисциплины «${escapeHtml(String(record.payload?.friendName || 'Договор'))}».`,
+        ).catch(() => undefined);
+      }
+    }
+    res.json({ success: true, contract: disciplineContractView(record, userId) });
+  } catch (err: any) {
+    console.error('[discipline] ошибка отмены договора:', err?.message);
     res.status(500).json({ error: 'storage_error', details: err?.message });
   }
 });
@@ -2536,6 +2771,40 @@ async function handleTelegramUpdate(token: string, update: any) {
   if (text.startsWith('/start')) {
     // Deep link зарубы: https://t.me/<bot>?start=<код> либо ?startapp=<код>
     const payload = text.split(/\s+/)[1] || '';
+
+    // Договор дисциплины: https://t.me/<bot>?start=dc_<код>
+    if (/^dc_[A-Za-z0-9_-]{4,28}$/i.test(payload)) {
+      const contract = await getDisciplineContractByInvite(payload).catch(() => null);
+      if (contract) {
+        const openUrl = appUrl ? `${appUrl}?startapp=dc_${contract.inviteCode}` : '';
+        const ownerName = contract.payload?.ownerName || 'Атлет';
+        const statusText =
+          contract.status === 'active'
+            ? 'Договор уже активен.'
+            : contract.status === 'declined'
+              ? 'Этот договор был отклонён.'
+              : contract.status === 'cancelled'
+                ? 'Этот договор отменён автором.'
+                : 'Открой приложение, прочитай условия и подтверди участие.';
+        await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: chatId,
+            text: `📜 <b>${escapeHtml(ownerName)}</b> предлагает договор дисциплины\n\n${statusText}`,
+            parse_mode: 'HTML',
+            ...(openUrl
+              ? {
+                  reply_markup: {
+                    inline_keyboard: [[{ text: '📜 Открыть договор', web_app: { url: openUrl } }]],
+                  },
+                }
+              : {}),
+          }),
+        });
+        return;
+      }
+    }
 
     // Шаблон тренировки: https://t.me/<bot>?start=tpl_<код>
     if (/^tpl_[A-Za-z0-9_-]{4,28}$/i.test(payload)) {

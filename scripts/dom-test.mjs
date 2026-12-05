@@ -1040,6 +1040,186 @@ if (reactRoot) {
   });
 }
 
+/* ---------------- Сценарий 3: договор дисциплины по deep-link ---------------- */
+const CONTRACT_CODE = 'DCTEST01';
+const CONTRACT_TEXT = 'Я обязуюсь тренироваться 4 раза в неделю и спать не меньше 7 часов.';
+window.history.replaceState({}, '', `/?startapp=dc_${CONTRACT_CODE}`);
+container.innerHTML = '';
+requests.length = 0;
+let contractAccepted = false;
+const pendingContract = {
+  id: 'contract_dom',
+  inviteCode: CONTRACT_CODE,
+  inviteLink: `https://t.me/get_fitbot?start=dc_${CONTRACT_CODE}`,
+  status: 'pending',
+  mySide: 'friend',
+  isOwner: false,
+  canAccept: true,
+  canDecline: true,
+  ownerName: 'Алиса',
+  friendName: '',
+  text: CONTRACT_TEXT,
+  ownerAcceptedAt: '2026-03-01T10:00:00.000Z',
+  friendAcceptedAt: null,
+  createdAt: '2026-03-01T10:00:00.000Z',
+  updatedAt: '2026-03-01T10:00:00.000Z',
+};
+const activeContract = {
+  ...pendingContract,
+  status: 'active',
+  canAccept: false,
+  canDecline: false,
+  friendAcceptedAt: '2026-03-02T10:00:00.000Z',
+};
+
+globalThis.fetch = async (url, init = {}) => {
+  const target = String(url);
+  requests.push({ url: target, method: init.method || 'GET', body: init.body });
+  if (target === '/api/auth/telegram') return json({ valid: true, userId: 'tg:888', token: 'dom-token-3', devMode: false });
+  if (target === '/api/me') return json({ userId: 'tg:888', storage: 'file' });
+  if (target === '/api/db/sync' && (init.method || 'GET') === 'GET') return json({ found: false });
+  if (target === '/api/db/sync') return json({ success: true, lastSyncedAt: new Date().toISOString() });
+  if (target === `/api/discipline/contracts/invite/${CONTRACT_CODE}`) {
+    return json({ contract: contractAccepted ? activeContract : pendingContract });
+  }
+  if (target === '/api/discipline/contracts/join') {
+    contractAccepted = true;
+    return json({ success: true, contract: activeContract });
+  }
+  if (target === '/api/discipline/contracts/decline') {
+    return json({ success: true, contract: { ...pendingContract, status: 'declined', canAccept: false, canDecline: false } });
+  }
+  if (target === '/api/discipline/contracts') {
+    return json({ contracts: contractAccepted ? [activeContract] : [] });
+  }
+  if (target === '/api/battles') return json({ battles: [] });
+  if (target === '/api/notifications/test') return json({ delivered: true });
+  return json({});
+};
+window.fetch = globalThis.fetch;
+
+// canvas-confetti не должен падать в jsdom без настоящего canvas
+const originalGetContext = window.HTMLCanvasElement.prototype.getContext;
+window.HTMLCanvasElement.prototype.getContext = function getContextStub() {
+  return new Proxy(
+    {},
+    {
+      get: (_target, prop) => {
+        if (prop === 'createRadialGradient') return () => ({ addColorStop: () => undefined });
+        if (prop === 'canvas') return this;
+        return () => undefined;
+      },
+      set: () => true,
+    },
+  );
+};
+
+let contractRenderError = null;
+try {
+  await act(async () => {
+    reactRoot = createRoot(container);
+    reactRoot.render(React.createElement(AppComponent));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  });
+} catch (err) {
+  contractRenderError = err;
+}
+
+check('договор: приложение открывается по dc_-ссылке', !contractRenderError, contractRenderError ? contractRenderError.message : '');
+check(
+  'договор: раздел дисциплины открыт, условия показаны',
+  text().includes('Тебе предлагают договор') && text().includes(CONTRACT_TEXT.slice(0, 24)),
+  text().slice(-260),
+);
+check(
+  'договор: друг НЕ подтверждается автоматически',
+  !requests.some((request) => request.url === '/api/discipline/contracts/join'),
+  JSON.stringify(requests.map((request) => request.url)),
+);
+const confirmContractButton = buttons().find((el) => (el.textContent || '').includes('Подтвердить'));
+check('договор: есть кнопка «Подтвердить»', Boolean(confirmContractButton), JSON.stringify(labels()));
+if (confirmContractButton) {
+  await act(async () => {
+    confirmContractButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  });
+}
+const joinContractCall = requests.find((request) => request.url === '/api/discipline/contracts/join');
+check(
+  'договор: подтверждение уходит на сервер с кодом из ссылки',
+  Boolean(joinContractCall) && String(joinContractCall.body || '').includes(CONTRACT_CODE),
+  String(joinContractCall?.body),
+);
+check(
+  'договор: после подтверждения показан активный статус',
+  text().includes('Договор активен'),
+  text().slice(-260),
+);
+
+// Циклы: локальное сохранение должно попасть в облачный sync-blob.
+const cycles = require_(path.join(outDir, 'lib', 'cycleTemplates.js'));
+const smokeCycle = cycles.parseCustomCycle(
+  'Смоук-цикл',
+  'strength',
+  'intermediate',
+  'Тест',
+  'Неделя 1 | День 1 | Присед 5x5 70%',
+);
+await act(async () => {
+  cycles.saveCustomCycles([smokeCycle]);
+  cycles.saveActiveCycle({
+    templateId: smokeCycle.id,
+    startDate: '2026-01-05',
+    weekIndex: 0,
+    maxes: { squat: 100 },
+    completed: {},
+  });
+});
+// Debounced-синхронизация ждёт 1,5 с. Ждём появления циклов в теле запроса
+// короткими шагами act: так эффект успевает запустить таймер, а таймер — сработать.
+let cycleSyncBody = '';
+const cycleSyncDeadline = Date.now() + 7000;
+while (Date.now() < cycleSyncDeadline) {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  });
+  const body = String(
+    [...requests].reverse().find((request) => request.url === '/api/db/sync' && request.method === 'POST')?.body || '',
+  );
+  if (body.includes('Смоук-цикл')) {
+    cycleSyncBody = body;
+    break;
+  }
+}
+if (!cycleSyncBody) {
+  cycleSyncBody = String(
+    [...requests].reverse().find((request) => request.url === '/api/db/sync' && request.method === 'POST')?.body || '',
+  );
+}
+check(
+  'циклы: сохраняются в localStorage',
+  String(window.localStorage.getItem('getfit_custom_cycles') || '').includes('Смоук-цикл'),
+);
+check(
+  'циклы: попадают в облачный sync-blob',
+  cycleSyncBody.includes('customCycles') &&
+    cycleSyncBody.includes('activeCycle') &&
+    cycleSyncBody.includes('Смоук-цикл'),
+  cycleSyncBody.slice(0, 220),
+);
+
+window.HTMLCanvasElement.prototype.getContext = originalGetContext;
+
+if (reactRoot) {
+  await act(async () => {
+    reactRoot.unmount();
+  });
+}
+
 fs.rmSync(outDir, { recursive: true, force: true });
 console.log(`\n${failures === 0 ? 'DOM-ПРОВЕРКИ ПРОЙДЕНЫ' : `ПРОВАЛОВ: ${failures}`}`);
 process.exit(failures === 0 ? 0 : 1);

@@ -92,7 +92,10 @@ import {
   cycleTemplateById,
   loadActiveCycle,
   loadCustomCycles,
+  normalizeCycleTemplate,
   saveActiveCycle,
+  saveCustomCycles,
+  type ActiveCycle,
 } from './lib/cycleTemplates';
 import {
   DEFAULT_DISCIPLINE_SETTINGS,
@@ -486,9 +489,15 @@ export default function App() {
   const marathonsMigrationRef = useRef(false);
   /** В старом облаке в customFoods лежала база продуктов — чистим и сохраняем. */
   const customFoodsMigrationRef = useRef(false);
+  /** Циклы раньше жили только в localStorage — переносим их в облако. */
+  const cyclesMigrationRef = useRef(false);
   const syncTimerRef = useRef<number | null>(null);
   /** true, если по deep-link только что приняли зарубу (защита от устаревшего списка) */
   const joinedBattleRef = useRef(false);
+  /** Код договора дисциплины из deep-link: показываем приглашение в разделе. */
+  const [disciplineInviteCode, setDisciplineInviteCode] = useState<string | null>(null);
+  /** Перерисовка синхронизации, когда циклы изменились вне React-состояния. */
+  const [cycleSyncVersion, setCycleSyncVersion] = useState(0);
 
   const buildSyncBlob = () => ({
     user,
@@ -504,6 +513,8 @@ export default function App() {
     marathons,
     knowledgeNotes,
     knowledgeReminders,
+    customCycles: loadCustomCycles(),
+    activeCycle: loadActiveCycle(),
   });
 
   // Старт: сессия -> данные из облака; если облако пустое — заливаем локальные
@@ -590,6 +601,31 @@ export default function App() {
               .filter((reminder): reminder is KnowledgeReminder => Boolean(reminder)),
           );
         }
+        // Циклы: облако — источник правды, но пустое облако не должно
+        // затирать локальные циклы, созданные до появления синхронизации.
+        const localCycles = loadCustomCycles();
+        if (Array.isArray(data.customCycles)) {
+          const cloudCycles = data.customCycles
+            .map(normalizeCycleTemplate)
+            .filter((cycle): cycle is NonNullable<ReturnType<typeof normalizeCycleTemplate>> => Boolean(cycle));
+          if (cloudCycles.length > 0 || localCycles.length === 0) {
+            saveCustomCycles(cloudCycles);
+          } else {
+            cyclesMigrationRef.current = true;
+          }
+        } else if (localCycles.length > 0) {
+          cyclesMigrationRef.current = true;
+        }
+        const cloudActiveCycle = data.activeCycle as ActiveCycle | undefined;
+        if (
+          cloudActiveCycle &&
+          typeof cloudActiveCycle.templateId === 'string' &&
+          typeof cloudActiveCycle.startDate === 'string'
+        ) {
+          saveActiveCycle(cloudActiveCycle);
+        } else if (loadActiveCycle()) {
+          cyclesMigrationRef.current = true;
+        }
         setSyncStatus('synced');
       } else {
         const legacySteps = readLegacyStepLog(120);
@@ -627,13 +663,15 @@ export default function App() {
       if (
         !stepsMigrationRef.current &&
         !marathonsMigrationRef.current &&
-        !customFoodsMigrationRef.current
+        !customFoodsMigrationRef.current &&
+        !cyclesMigrationRef.current
       ) {
         return;
       }
       stepsMigrationRef.current = false;
       marathonsMigrationRef.current = false;
       customFoodsMigrationRef.current = false;
+      cyclesMigrationRef.current = false;
     }
     setSyncStatus('syncing');
     if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
@@ -658,7 +696,16 @@ export default function App() {
     marathons,
     knowledgeNotes,
     knowledgeReminders,
+    cycleSyncVersion,
   ]);
+
+  // Циклы меняются в CycleLibrary и сохраняются в localStorage напрямую.
+  // Событие поднимает debounced-синхронизацию и перерисовывает зависимые экраны.
+  useEffect(() => {
+    const bump = () => setCycleSyncVersion(version => version + 1);
+    window.addEventListener('getfit-cycle-updated', bump);
+    return () => window.removeEventListener('getfit-cycle-updated', bump);
+  }, []);
 
   // Deep-link: ?startapp=<код зарубы> либо ?startapp=tpl_<код шаблона>
   useEffect(() => {
@@ -704,6 +751,22 @@ export default function App() {
           hapticNotify('error');
           setBattleNotice({ text: result.error || 'Не удалось добавить шаблон — ссылка устарела.' });
         }
+        return;
+      }
+
+      // Договор дисциплины: dc_<код>. Не принимаем автоматически:
+      // показываем условия, друг сам нажимает «Подтвердить» или «Отклонить».
+      if (startParam.toLowerCase().startsWith('dc_')) {
+        markProcessed();
+        setUser(prev => ({
+          ...prev,
+          uiMode: 'advanced',
+          enabledFeatures: { ...(prev.enabledFeatures || {}), discipline: true },
+        }));
+        setDisciplineInviteCode(startParam.slice(3));
+        setCurrentTab('discipline');
+        setBattleNotice({ text: 'Тебе отправили договор дисциплины — проверь условия.' });
+        hapticNotify('success');
         return;
       }
 
@@ -1272,6 +1335,8 @@ export default function App() {
     'marathons',
     'knowledgeNotes',
     'knowledgeReminders',
+    'customCycles',
+    'activeCycle',
   ] as const;
 
   /** Копирует полный слепок данных в буфер обмена (в WebView скачивание файла ненадёжно). */
@@ -1334,6 +1399,21 @@ export default function App() {
             .map(normalizeKnowledgeReminder)
             .filter((reminder): reminder is KnowledgeReminder => Boolean(reminder)),
         );
+      }
+      if (Array.isArray(data.customCycles)) {
+        saveCustomCycles(
+          data.customCycles
+            .map(normalizeCycleTemplate)
+            .filter((cycle): cycle is NonNullable<ReturnType<typeof normalizeCycleTemplate>> => Boolean(cycle)),
+        );
+      }
+      if (
+        data.activeCycle &&
+        typeof data.activeCycle === 'object' &&
+        typeof (data.activeCycle as ActiveCycle).templateId === 'string' &&
+        typeof (data.activeCycle as ActiveCycle).startDate === 'string'
+      ) {
+        saveActiveCycle(data.activeCycle as ActiveCycle);
       }
       hapticNotify('success');
       return { success: true };
@@ -1932,6 +2012,8 @@ export default function App() {
                   onAssignPenalty={handleAssignPenalty}
                   onCloseDisciplineDay={handleCloseDisciplineDay}
                   onUpdateUser={updated => setUser(prev => ({ ...prev, ...updated }))}
+                  inviteCode={disciplineInviteCode}
+                  onInviteHandled={() => setDisciplineInviteCode(null)}
                 />
               )}
 

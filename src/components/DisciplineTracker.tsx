@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { 
   ShieldCheck, 
   Flame, 
@@ -7,23 +7,20 @@ import {
   CheckCircle2, 
   RotateCcw, 
   Clock, 
-  ArrowRight,
   Sparkles,
-  Zap,
   Plus,
   Bot,
   Settings,
   Footprints,
-  Dumbbell,
   HeartHandshake,
-  Coffee,
-  Utensils,
-  Wallet,
-  Activity,
   FileText,
   Copy,
   Download,
-  Trash2
+  Trash2,
+  Link2,
+  RefreshCw,
+  Send,
+  XCircle
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import {
@@ -39,6 +36,7 @@ import {
   DisciplineEvent,
   DisciplineCustomPenalty,
   DisciplinePenaltyCategory,
+  DisciplineContractInfo,
 } from '../types';
 import {
   CATEGORY_LABEL,
@@ -53,6 +51,14 @@ import {
 } from '../lib/discipline';
 import { loadActiveCycle } from '../lib/cycleTemplates';
 import { localDayKey } from '../lib/date';
+import {
+  cancelDisciplineContract,
+  createDisciplineContract,
+  declineDisciplineContract,
+  fetchDisciplineContractInvite,
+  fetchDisciplineContracts,
+  joinDisciplineContract,
+} from '../lib/api';
 
 interface DisciplineTrackerProps {
   user: UserProfile;
@@ -68,6 +74,9 @@ interface DisciplineTrackerProps {
   onAssignPenalty: (penaltyId: string, task: string, category: string, severity: number) => void;
   onCloseDisciplineDay: (completed: DisciplineHabitId[]) => void;
   onUpdateUser?: (updated: Partial<UserProfile>) => void;
+  /** Код договора из deep-link: показать приглашение друга. */
+  inviteCode?: string | null;
+  onInviteHandled?: () => void;
 }
 
 export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
@@ -84,6 +93,8 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
   onAssignPenalty,
   onCloseDisciplineDay = () => undefined,
   onUpdateUser,
+  inviteCode,
+  onInviteHandled,
 }) => {
   const disciplineSettings = normalizeDisciplineSettings(user.disciplineSettings);
   const habits = enabledHabits(disciplineSettings);
@@ -107,7 +118,30 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
   const [settingsDraft, setSettingsDraft] = useState<DisciplineSettings>(disciplineSettings);
   const [contractFriend, setContractFriend] = useState(user.disciplineContract?.friendName || '');
   const [contractAccepted, setContractAccepted] = useState(Boolean(user.disciplineContract?.acceptedAt));
-  const [contractFriendAccepted, setContractFriendAccepted] = useState(Boolean(user.disciplineContract?.friendAcceptedAt));
+  const [contracts, setContracts] = useState<DisciplineContractInfo[]>([]);
+  const [contractsLoading, setContractsLoading] = useState(false);
+  const [contractBusy, setContractBusy] = useState(false);
+  const [contractError, setContractError] = useState('');
+  const [contractEditing, setContractEditing] = useState(!user.disciplineContract?.acceptedAt);
+  const [invitePreview, setInvitePreview] = useState<DisciplineContractInfo | null>(null);
+  const [inviteLoading, setInviteLoading] = useState(false);
+  const [inviteError, setInviteError] = useState('');
+  const mirroredContractRef = useRef('');
+  const currentContract = contracts[0] || null;
+
+  const refreshContracts = useCallback(async () => {
+    setContractsLoading(true);
+    const result = await fetchDisciplineContracts();
+    setContractsLoading(false);
+    if (result.ok) {
+      setContracts(result.contracts);
+      if (result.contracts.length > 0) setContractEditing(false);
+      setContractError('');
+    } else if (result.error && result.error !== 'network error') {
+      setContractError(result.error);
+    }
+  }, []);
+
   const [dayCompleted, setDayCompleted] = useState<Partial<Record<DisciplineHabitId, boolean>>>(() => ({
     workout: pastWorkouts.some(workout => (workout.date || workout.completedAt || workout.startedAt || '').slice(0, 10) === today),
     sleep: sleepRecords.some(record => record.date === today),
@@ -129,6 +163,84 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
     window.addEventListener('getfit-cycle-updated', refreshCycle);
     return () => window.removeEventListener('getfit-cycle-updated', refreshCycle);
   }, [today]);
+
+  // Договоры дисциплины живут на сервере: загружаем список и обновляем его
+  // после подтверждения/отклонения другом.
+  useEffect(() => {
+    refreshContracts();
+    const handler = () => refreshContracts();
+    window.addEventListener('getfit-discipline-contract-updated', handler);
+    return () => window.removeEventListener('getfit-discipline-contract-updated', handler);
+  }, [refreshContracts]);
+
+  // Deep-link с договором: показываем условия, но не принимаем за друга.
+  useEffect(() => {
+    if (!inviteCode) return;
+    let cancelled = false;
+    setInviteLoading(true);
+    setInviteError('');
+    (async () => {
+      const result = await fetchDisciplineContractInvite(inviteCode);
+      if (cancelled) return;
+      setInviteLoading(false);
+      if (result.ok && result.contract) {
+        if (result.contract.isOwner) {
+          setShowContractModal(true);
+          setContractError('Это ваш договор. Отправьте ссылку другу — он подтвердит условия сам.');
+        } else {
+          setInvitePreview(result.contract);
+        }
+      } else {
+        setInviteError(result.error || 'Приглашение не найдено или устарело');
+        setContractError(result.error || 'Приглашение не найдено или устарело');
+        setShowContractModal(true);
+      }
+      onInviteHandled?.();
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Код обрабатывается один раз: после подтверждения App очищает inviteCode.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inviteCode]);
+
+  // Активный договор дублируем в профиль: остальные экраны читают user.disciplineContract.
+  useEffect(() => {
+    if (!currentContract || currentContract.mySide !== 'owner' || !onUpdateUser) return;
+    const active = currentContract.status === 'active';
+    const acceptedAt = currentContract.ownerAcceptedAt || currentContract.createdAt;
+    const key = `${currentContract.id}:${currentContract.status}`;
+    if (mirroredContractRef.current === key) return;
+    if (
+      user.disciplineContract?.status === (active ? 'active' : 'draft') &&
+      user.disciplineContract?.acceptedAt === acceptedAt
+    ) {
+      mirroredContractRef.current = key;
+      return;
+    }
+    mirroredContractRef.current = key;
+    onUpdateUser({
+      disciplineContract: {
+        text: currentContract.text,
+        friendName: currentContract.friendName,
+        acceptedAt,
+        friendAcceptedAt: currentContract.friendAcceptedAt || undefined,
+        status: active ? 'active' : 'draft',
+      },
+    });
+  }, [
+    currentContract?.id,
+    currentContract?.status,
+    currentContract?.friendAcceptedAt,
+    currentContract?.mySide,
+    currentContract?.text,
+    currentContract?.friendName,
+    currentContract?.ownerAcceptedAt,
+    currentContract?.createdAt,
+    onUpdateUser,
+    user.disciplineContract?.status,
+    user.disciplineContract?.acceptedAt,
+  ]);
 
   // Reschedule form state
   const [selectedPlanId, setSelectedPlanId] = useState<string>(workoutPlans[0]?.id || '');
@@ -330,6 +442,20 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
     'Я подтверждаю, что условия выбраны добровольно и буду выполнять их честно.',
   ].filter(Boolean).join('\n');
 
+  const contractStatusLabel = (status: DisciplineContractInfo['status']): string => {
+    if (status === 'active') return 'Договор активен';
+    if (status === 'pending') return 'Ждём подтверждения друга';
+    if (status === 'declined') return 'Друг отклонил договор';
+    return 'Договор отменён';
+  };
+
+  const contractStatusTone = (status: DisciplineContractInfo['status']): string => {
+    if (status === 'active') return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200';
+    if (status === 'pending') return 'border-amber-500/30 bg-amber-500/10 text-amber-200';
+    if (status === 'declined') return 'border-rose-500/30 bg-rose-500/10 text-rose-200';
+    return 'border-slate-500/30 bg-slate-500/10 text-slate-300';
+  };
+
   const copyContract = async () => {
     try {
       await navigator.clipboard.writeText(contractText);
@@ -349,25 +475,95 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const shareContract = () => {
-    const text = encodeURIComponent(contractText);
-    window.open(`https://t.me/share/url?url=${encodeURIComponent('https://getfit-kqhi.onrender.com')}&text=${text}`, '_blank');
+  const copyInviteLink = async () => {
+    if (!currentContract) return;
+    try {
+      await navigator.clipboard.writeText(currentContract.inviteLink);
+      confetti({ particleCount: 35, spread: 55, origin: { y: 0.7 } });
+    } catch {
+      // ignore
+    }
   };
 
-  const saveContract = () => {
-    if (!onUpdateUser) return;
-    const now = new Date().toISOString();
-    onUpdateUser({
-      disciplineContract: {
-        text: contractText,
-        friendName: contractFriend.trim(),
-        acceptedAt: now,
-        friendAcceptedAt: contractFriendAccepted ? now : undefined,
-        status: contractAccepted && contractFriendAccepted ? 'active' : 'draft',
-      },
+  const shareInvite = () => {
+    if (!currentContract) return;
+    const text = encodeURIComponent(
+      `Договор дисциплины GetFit: ${currentContract.text.slice(0, 240)}`,
+    );
+    window.open(
+      `https://t.me/share/url?url=${encodeURIComponent(currentContract.inviteLink)}&text=${text}`,
+      '_blank',
+    );
+  };
+
+  const createContract = async () => {
+    if (!contractAccepted || !contractFriend.trim() || contractBusy) return;
+    setContractBusy(true);
+    setContractError('');
+    const result = await createDisciplineContract({
+      text: contractText,
+      friendName: contractFriend.trim(),
     });
-    confetti({ particleCount: 60, spread: 70, origin: { y: 0.7 } });
-    setShowContractModal(false);
+    setContractBusy(false);
+    if (result.ok && result.contract) {
+      setContracts(prev => [result.contract!, ...prev.filter(item => item.id !== result.contract!.id)]);
+      setContractEditing(false);
+      confetti({ particleCount: 60, spread: 70, origin: { y: 0.7 } });
+      window.dispatchEvent(new Event('getfit-discipline-contract-updated'));
+    } else {
+      setContractError(result.error || 'Не удалось создать договор — проверьте связь с сервером.');
+    }
+  };
+
+  const cancelContract = async () => {
+    if (!currentContract || contractBusy) return;
+    if (!window.confirm('Отменить договор? Друг получит уведомление, подтверждение больше не действует.')) return;
+    setContractBusy(true);
+    setContractError('');
+    const result = await cancelDisciplineContract(currentContract.id);
+    setContractBusy(false);
+    if (result.ok && result.contract) {
+      setContracts(prev => prev.map(item => (item.id === result.contract!.id ? result.contract! : item)));
+      window.dispatchEvent(new Event('getfit-discipline-contract-updated'));
+    } else {
+      setContractError(result.error || 'Не удалось отменить договор.');
+    }
+  };
+
+  const acceptInvite = async () => {
+    if (!invitePreview || contractBusy) return;
+    setContractBusy(true);
+    setInviteError('');
+    const result = await joinDisciplineContract(invitePreview.inviteCode);
+    setContractBusy(false);
+    if (result.ok && result.contract) {
+      setContracts(prev => [result.contract!, ...prev.filter(item => item.id !== result.contract!.id)]);
+      setInvitePreview(null);
+      setContractEditing(false);
+      setShowContractModal(true);
+      confetti({ particleCount: 60, spread: 70, origin: { y: 0.7 } });
+      window.dispatchEvent(new Event('getfit-discipline-contract-updated'));
+    } else {
+      setInviteError(result.error || 'Не удалось подтвердить договор.');
+    }
+  };
+
+  const declineInvite = async () => {
+    if (!invitePreview || contractBusy) return;
+    setContractBusy(true);
+    setInviteError('');
+    const result = await declineDisciplineContract(invitePreview.inviteCode);
+    setContractBusy(false);
+    if (result.ok) {
+      setInvitePreview(null);
+      setContractError('Договор отклонён. Автор получил уведомление.');
+    } else {
+      setInviteError(result.error || 'Не удалось отклонить договор.');
+    }
+  };
+
+  const refreshContractStatus = async () => {
+    await refreshContracts();
   };
 
   return (
@@ -419,11 +615,18 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setShowContractModal(true)}
+                onClick={() => {
+                  setContractError('');
+                  setShowContractModal(true);
+                }}
                 className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-1 text-[8px] font-bold text-emerald-300"
               >
                 <FileText className="h-2.5 w-2.5" />
-                Договор
+                {currentContract?.status === 'active'
+                  ? 'Договор активен'
+                  : currentContract?.status === 'pending'
+                    ? 'Ждёт друга'
+                    : 'Договор'}
               </button>
             </div>
           </div>
@@ -1548,47 +1751,165 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
                 <FileText className="h-4 w-4 text-emerald-400" />
                 <div>
                   <h3 className="text-sm font-bold text-slate-100">Договор дисциплины</h3>
-                  <p className="text-[9px] text-slate-500">Двусторонний: вы и партнёр</p>
+                  <p className="text-[9px] text-slate-500">Подтверждение друга через Telegram</p>
                 </div>
               </div>
               <button type="button" onClick={() => setShowContractModal(false)} className="text-slate-400 hover:text-slate-200">✕</button>
             </div>
-            <label className="mt-3 block text-[9px] text-slate-500">
-              Имя партнёра
-              <input value={contractFriend} onChange={event => setContractFriend(event.target.value)} placeholder="Кому отправляем договор" className="mt-1 w-full rounded-xl border border-[#263546] bg-[#18232f] px-2.5 py-2 text-[10px] text-slate-200" />
-            </label>
-            <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#223442] bg-[#091117] p-2.5 text-[8px] leading-relaxed text-slate-400">{contractText}</pre>
-            <div className="mt-2 space-y-1">
-              <label className="flex items-center gap-2 text-[9px] text-slate-300">
-                <input type="checkbox" checked={contractAccepted} onChange={event => setContractAccepted(event.target.checked)} />
-                Я принимаю условия и буду выполнять их честно
-              </label>
-              <label className="flex items-center gap-2 text-[9px] text-slate-300">
-                <input type="checkbox" checked={contractFriendAccepted} onChange={event => setContractFriendAccepted(event.target.checked)} />
-                Партнёр подтвердил условия в Telegram
-              </label>
-            </div>
-            <div className="mt-3 grid grid-cols-2 gap-1.5">
-              <button type="button" onClick={copyContract} disabled={!contractAccepted} className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[9px] font-semibold text-slate-300 disabled:opacity-40">
-                <Copy className="h-3 w-3" /> Копировать
-              </button>
-              <button type="button" onClick={downloadContract} disabled={!contractAccepted} className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[9px] font-semibold text-slate-300 disabled:opacity-40">
-                <Download className="h-3 w-3" /> Скачать
-              </button>
-              <button type="button" onClick={shareContract} disabled={!contractAccepted || !contractFriendAccepted || !contractFriend.trim()} className="col-span-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 py-2 text-[9px] font-bold text-emerald-300 disabled:opacity-40">
-                Отправить партнёру в Telegram
-              </button>
-              <button type="button" onClick={saveContract} disabled={!contractAccepted || !contractFriendAccepted || !contractFriend.trim()} className="col-span-2 rounded-xl bg-emerald-500 py-2 text-[9px] font-bold text-slate-950 disabled:opacity-40">
-                Зафиксировать двусторонний договор
-              </button>
-            </div>
-            {user.disciplineContract?.status === 'active' && (
-              <p className="mt-2 rounded-lg border border-emerald-500/25 bg-emerald-500/8 px-2 py-1.5 text-[8px] text-emerald-300">
-                Договор активен с {new Date(user.disciplineContract.acceptedAt).toLocaleDateString('ru-RU')} · партнёр: {user.disciplineContract.friendName}
-              </p>
+
+            {currentContract && !contractEditing ? (
+              <>
+                <div className={`mt-3 rounded-xl border px-3 py-2 text-[9px] ${contractStatusTone(currentContract.status)}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold">{contractStatusLabel(currentContract.status)}</span>
+                    {contractsLoading && <RefreshCw className="h-3 w-3 animate-spin" />}
+                  </div>
+                  <p className="mt-1 text-[8px] opacity-80">
+                    {currentContract.mySide === 'owner'
+                      ? `Партнёр: ${currentContract.friendName || 'имя появится после подтверждения'}`
+                      : `Автор: ${currentContract.ownerName}`}
+                    {currentContract.status === 'active' && currentContract.friendAcceptedAt
+                      ? ` · подтверждён ${new Date(currentContract.friendAcceptedAt).toLocaleDateString('ru-RU')}`
+                      : ''}
+                  </p>
+                </div>
+
+                <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#223442] bg-[#091117] p-2.5 text-[8px] leading-relaxed text-slate-400">{currentContract.text}</pre>
+
+                {currentContract.isOwner && currentContract.status !== 'cancelled' && (
+                  <>
+                    <label className="mt-2 block text-[9px] text-slate-500">
+                      Ссылка для друга
+                      <input
+                        readOnly
+                        value={currentContract.inviteLink}
+                        onFocus={event => event.currentTarget.select()}
+                        className="mt-1 w-full rounded-xl border border-[#263546] bg-[#18232f] px-2.5 py-2 text-[9px] text-emerald-200"
+                      />
+                    </label>
+                    <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                      <button type="button" onClick={copyInviteLink} className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[9px] font-semibold text-slate-300">
+                        <Link2 className="h-3 w-3" /> Копировать ссылку
+                      </button>
+                      <button type="button" onClick={shareInvite} className="inline-flex items-center justify-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 py-2 text-[9px] font-bold text-emerald-300">
+                        <Send className="h-3 w-3" /> Отправить другу
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                <div className="mt-2 grid grid-cols-2 gap-1.5">
+                  <button type="button" onClick={refreshContractStatus} disabled={contractsLoading} className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[9px] font-semibold text-slate-300 disabled:opacity-40">
+                    <RefreshCw className={`h-3 w-3 ${contractsLoading ? 'animate-spin' : ''}`} /> Обновить статус
+                  </button>
+                  {currentContract.isOwner && currentContract.status !== 'cancelled' ? (
+                    <button type="button" onClick={cancelContract} disabled={contractBusy} className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-500/25 bg-rose-500/10 py-2 text-[9px] font-semibold text-rose-300 disabled:opacity-40">
+                      <XCircle className="h-3 w-3" /> Отменить
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  <button type="button" onClick={() => { setContractEditing(true); setContractError(''); }} className="col-span-2 inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[9px] font-semibold text-slate-300">
+                    <Plus className="h-3 w-3" /> Новый договор
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <label className="mt-3 block text-[9px] text-slate-500">
+                  Имя партнёра
+                  <input value={contractFriend} onChange={event => setContractFriend(event.target.value)} placeholder="Кому отправляем договор" className="mt-1 w-full rounded-xl border border-[#263546] bg-[#18232f] px-2.5 py-2 text-[10px] text-slate-200" />
+                </label>
+                <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#223442] bg-[#091117] p-2.5 text-[8px] leading-relaxed text-slate-400">{contractText}</pre>
+                <label className="mt-2 flex items-center gap-2 text-[9px] text-slate-300">
+                  <input type="checkbox" checked={contractAccepted} onChange={event => setContractAccepted(event.target.checked)} />
+                  Я принимаю условия и буду выполнять их честно
+                </label>
+                <div className="mt-2 grid grid-cols-2 gap-1.5">
+                  <button type="button" onClick={copyContract} disabled={!contractAccepted} className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[9px] font-semibold text-slate-300 disabled:opacity-40">
+                    <Copy className="h-3 w-3" /> Копировать
+                  </button>
+                  <button type="button" onClick={downloadContract} disabled={!contractAccepted} className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[9px] font-semibold text-slate-300 disabled:opacity-40">
+                    <Download className="h-3 w-3" /> Скачать
+                  </button>
+                  <button
+                    type="button"
+                    onClick={createContract}
+                    disabled={!contractAccepted || !contractFriend.trim() || contractBusy}
+                    className="col-span-2 rounded-xl bg-emerald-500 py-2 text-[9px] font-bold text-slate-950 disabled:opacity-40"
+                  >
+                    {contractBusy ? 'Создаём…' : 'Создать договор и получить ссылку'}
+                  </button>
+                  {currentContract && (
+                    <button type="button" onClick={() => { setContractEditing(false); setContractError(''); }} className="col-span-2 rounded-xl border border-[#263546] py-2 text-[9px] font-semibold text-slate-300">
+                      Вернуться к текущему договору
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+
+            {contractError && (
+              <p className="mt-2 rounded-lg border border-rose-500/25 bg-rose-500/10 px-2 py-1.5 text-[8px] text-rose-200">{contractError}</p>
             )}
             <p className="mt-2 text-[8px] leading-relaxed text-slate-500">
-              Пока обе стороны не подтвердили условия, договор остаётся черновиком. После фиксации текст и подписи хранятся в профиле.
+              Друг подтверждает условия сам: открывает ссылку в Telegram, читает договор и нажимает «Подтвердить». Пока подтверждения нет, договор остаётся черновиком.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {inviteLoading && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="flex items-center gap-2 rounded-2xl border border-[#263546] bg-[#12181f] px-4 py-3 text-[10px] font-semibold text-slate-200">
+            <RefreshCw className="h-4 w-4 animate-spin text-emerald-400" />
+            Загружаем договор…
+          </div>
+        </div>
+      )}
+
+      {invitePreview && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/80 p-3 backdrop-blur-sm">
+          <div className="my-3 w-full max-w-md rounded-2xl border border-emerald-500/30 bg-[#12181f] p-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <HeartHandshake className="h-4 w-4 text-emerald-400" />
+                <div>
+                  <h3 className="text-sm font-bold text-slate-100">Тебе предлагают договор</h3>
+                  <p className="text-[9px] text-slate-500">Автор: {invitePreview.ownerName}</p>
+                </div>
+              </div>
+              <button type="button" onClick={() => setInvitePreview(null)} className="text-slate-400 hover:text-slate-200">✕</button>
+            </div>
+            <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#223442] bg-[#091117] p-2.5 text-[8px] leading-relaxed text-slate-400">{invitePreview.text}</pre>
+            {invitePreview.canAccept ? (
+              <>
+                {inviteError && (
+                  <p className="mt-2 rounded-lg border border-rose-500/25 bg-rose-500/10 px-2 py-1.5 text-[8px] text-rose-200">{inviteError}</p>
+                )}
+                <div className="mt-3 grid grid-cols-2 gap-1.5">
+                  <button type="button" onClick={declineInvite} disabled={contractBusy} className="rounded-xl border border-rose-500/25 bg-rose-500/10 py-2 text-[9px] font-semibold text-rose-300 disabled:opacity-40">
+                    Отклонить
+                  </button>
+                  <button type="button" onClick={acceptInvite} disabled={contractBusy} className="rounded-xl bg-emerald-500 py-2 text-[9px] font-bold text-slate-950 disabled:opacity-40">
+                    {contractBusy ? 'Подтверждаем…' : 'Подтвердить'}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="mt-2 rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[9px] text-slate-300">
+                  {invitePreview.status === 'active'
+                    ? 'Договор уже активен.'
+                    : contractStatusLabel(invitePreview.status)}
+                </p>
+                <button type="button" onClick={() => setInvitePreview(null)} className="mt-2 w-full rounded-xl border border-[#263546] py-2 text-[9px] font-semibold text-slate-300">
+                  Понятно
+                </button>
+              </>
+            )}
+            <p className="mt-2 text-[8px] leading-relaxed text-slate-500">
+              Подтверждая, ты берёшь на себя те же условия. Автор получит уведомление в Telegram.
             </p>
           </div>
         </div>

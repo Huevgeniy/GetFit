@@ -276,6 +276,46 @@ check(
 );
 check('старый цикл получает основные движения', legacyCustom?.mainLifts.join(',') === 'squat', legacyCustom?.mainLifts.join(','));
 
+// Круговой тест хранилища циклов: то, что сохранили, должно прочитаться обратно
+// и поднять событие для debounced-синхронизации с облаком.
+const cycleStorage = new Map();
+globalThis.localStorage = {
+  getItem: (key) => (cycleStorage.has(key) ? cycleStorage.get(key) : null),
+  setItem: (key, value) => cycleStorage.set(key, String(value)),
+  removeItem: (key) => cycleStorage.delete(key),
+  clear: () => cycleStorage.clear(),
+};
+globalThis.window = new EventTarget();
+let cycleEvents = 0;
+globalThis.window.addEventListener('getfit-cycle-updated', () => {
+  cycleEvents += 1;
+});
+cycles.saveCustomCycles([parsed]);
+const restoredCycles = cycles.loadCustomCycles();
+check(
+  'свой цикл переживает сохранение в localStorage',
+  restoredCycles.length === 1 && restoredCycles[0].name === 'Мой жим' && restoredCycles[0].weeks.length === 2,
+  JSON.stringify({ count: restoredCycles.length, name: restoredCycles[0]?.name }),
+);
+check('сохранение цикла поднимает событие синхронизации', cycleEvents >= 1, String(cycleEvents));
+const activeCycle = {
+  templateId: parsed.id,
+  startDate: '2026-01-05',
+  weekIndex: 1,
+  maxes: { bench: 100, squat: 140 },
+  completed: { '0-d1': true },
+};
+cycles.saveActiveCycle(activeCycle);
+check(
+  'активный цикл переживает сохранение и чтение',
+  cycles.loadActiveCycle()?.templateId === parsed.id &&
+    cycles.loadActiveCycle()?.weekIndex === 1 &&
+    cycles.loadActiveCycle()?.maxes?.bench === 100,
+  JSON.stringify(cycles.loadActiveCycle()),
+);
+cycles.saveActiveCycle(null);
+check('сброс активного цикла очищает хранилище', cycles.loadActiveCycle() === null);
+
 /* ------------------------------------------------------------------ */
 /* 4. Питание: авто-цель и объяснение                                 */
 /* ------------------------------------------------------------------ */

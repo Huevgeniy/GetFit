@@ -6,7 +6,7 @@
  */
 import { getInitData } from './telegram';
 import { WorkoutPlan } from '../types';
-import type { AiProvidersInfo } from '../types';
+import type { AiProvidersInfo, DisciplineContractInfo } from '../types';
 
 const TOKEN_KEY = 'getfit_session_token';
 const DEV_ID_KEY = 'getfit_dev_id';
@@ -193,6 +193,104 @@ export function updateBattleProgress(
   amount: number,
 ): Promise<{ success: boolean; battle: any } | null> {
   return postJson('/api/battles/update-progress', { battleId, amount });
+}
+
+/* ------------------------------------------------------------------ */
+/* Договоры дисциплины                                                 */
+/* ------------------------------------------------------------------ */
+
+type ApiResult<T> = { ok: boolean; data?: T; error?: string };
+
+async function postResult<T>(path: string, body: unknown): Promise<ApiResult<T>> {
+  try {
+    const res = await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
+    const data = await readJson(res);
+    if (res.ok) return { ok: true, data };
+    return { ok: false, error: data?.error || data?.message || `HTTP ${res.status}` };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'network error' };
+  }
+}
+
+export async function fetchDisciplineContracts(): Promise<{
+  ok: boolean;
+  contracts: DisciplineContractInfo[];
+  error?: string;
+}> {
+  try {
+    const res = await apiFetch('/api/discipline/contracts');
+    const data = await readJson(res);
+    if (res.ok && Array.isArray(data?.contracts)) {
+      return { ok: true, contracts: data.contracts as DisciplineContractInfo[] };
+    }
+    return { ok: false, contracts: [], error: data?.error || `HTTP ${res.status}` };
+  } catch (err: any) {
+    return { ok: false, contracts: [], error: err?.message || 'network error' };
+  }
+}
+
+export async function fetchDisciplineContractInvite(code: string): Promise<{
+  ok: boolean;
+  contract?: DisciplineContractInfo;
+  error?: string;
+}> {
+  try {
+    const res = await apiFetch(`/api/discipline/contracts/invite/${encodeURIComponent(code)}`);
+    const data = await readJson(res);
+    if (res.ok && data?.contract) {
+      return { ok: true, contract: data.contract as DisciplineContractInfo };
+    }
+    return { ok: false, error: data?.error || `HTTP ${res.status}` };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'network error' };
+  }
+}
+
+export async function createDisciplineContract(input: {
+  id?: string;
+  text: string;
+  friendName: string;
+}): Promise<{ ok: boolean; contract?: DisciplineContractInfo; error?: string }> {
+  const result = await postResult<{ contract: DisciplineContractInfo }>('/api/discipline/contracts/create', input);
+  return { ok: result.ok, contract: result.data?.contract, error: result.error };
+}
+
+export async function joinDisciplineContract(code: string): Promise<{
+  ok: boolean;
+  contract?: DisciplineContractInfo;
+  alreadyMember?: boolean;
+  error?: string;
+}> {
+  const result = await postResult<{ contract: DisciplineContractInfo; alreadyMember?: boolean }>(
+    '/api/discipline/contracts/join',
+    { inviteCode: code },
+  );
+  return {
+    ok: result.ok,
+    contract: result.data?.contract,
+    alreadyMember: Boolean(result.data?.alreadyMember),
+    error: result.error,
+  };
+}
+
+export async function declineDisciplineContract(code: string): Promise<{
+  ok: boolean;
+  contract?: DisciplineContractInfo;
+  error?: string;
+}> {
+  const result = await postResult<{ contract: DisciplineContractInfo }>('/api/discipline/contracts/decline', {
+    inviteCode: code,
+  });
+  return { ok: result.ok, contract: result.data?.contract, error: result.error };
+}
+
+export async function cancelDisciplineContract(id: string): Promise<{
+  ok: boolean;
+  contract?: DisciplineContractInfo;
+  error?: string;
+}> {
+  const result = await postResult<{ contract: DisciplineContractInfo }>('/api/discipline/contracts/cancel', { id });
+  return { ok: result.ok, contract: result.data?.contract, error: result.error };
 }
 
 /* ------------------------------------------------------------------ */

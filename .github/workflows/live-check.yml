@@ -1,0 +1,42 @@
+name: Live check
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Публичный URL деплоя
+        required: false
+        default: https://getfit-kqhi.onrender.com
+
+concurrency:
+  group: live-check
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    env:
+      LIVE_BASE: ${{ inputs.base || secrets.LIVE_BASE || 'https://getfit-kqhi.onrender.com' }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --include=dev
+
+      - name: Deploy health and Telegram
+        run: npm run test:deploy
+
+      - name: Live API e2e
+        run: npm run test:live
+
+      - name: Live UI in DOM
+        run: npm run test:live-ui

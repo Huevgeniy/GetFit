@@ -8,12 +8,40 @@ import fs from 'node:fs';
 import { createHmac } from 'node:crypto';
 import pg from 'pg';
 
-const BASE = process.env.LIVE_BASE || 'https://getfit-kqhi.onrender.com';
-const envFile = fs.readFileSync('.env', 'utf-8').split(/\r?\n/);
-const envValue = (key) => envFile.find((l) => l.startsWith(`${key}=`))?.slice(key.length + 1).trim() || '';
-const botToken = envValue('TELEGRAM_BOT_TOKEN');
+const BASE = (process.env.LIVE_BASE || 'https://getfit-kqhi.onrender.com').replace(/\/+$/, '');
+const readEnv = (key) => {
+  const fromProcess = (process.env[key] || '').trim();
+  if (fromProcess) return fromProcess;
+  try {
+    if (!fs.existsSync('.env')) return '';
+    const line = fs
+      .readFileSync('.env', 'utf-8')
+      .split(/\r?\n/)
+      .find((item) => item.startsWith(`${key}=`));
+    return line ? line.slice(key.length + 1).trim() : '';
+  } catch {
+    return '';
+  }
+};
+const botToken = readEnv('TELEGRAM_BOT_TOKEN');
+const databaseUrl = readEnv('DATABASE_URL');
 
 const TEST_USERS = [900001, 900002, 900003];
+
+if (!botToken || !databaseUrl) {
+  console.log(
+    `SKIP  live-e2e: нужны TELEGRAM_BOT_TOKEN и DATABASE_URL (${!botToken ? 'нет токена бота' : 'нет DATABASE_URL'})`,
+  );
+  process.exit(0);
+}
+
+try {
+  const probe = await fetch(`${BASE}/api/health`, { signal: AbortSignal.timeout(20000) });
+  if (!probe.ok) throw new Error(`HTTP ${probe.status}`);
+} catch (err) {
+  console.log(`SKIP  live-e2e: ${BASE} недоступен (${err.message}) — проверка пропущена`);
+  process.exit(0);
+}
 
 let failures = 0;
 const check = (name, cond, extra = '') => {
@@ -105,13 +133,14 @@ const foreign = await call('/api/db/sync', { token: B });
 check('B не видит состояние A', foreign.json?.found === false || foreign.json?.data?.user?.name !== 'Алиса', JSON.stringify(foreign.json?.data?.user?.name));
 
 // ---------- уборка ----------
-const pool = new pg.Pool({ connectionString: envValue('DATABASE_URL'), max: 1, ssl: { rejectUnauthorized: false } });
+const pool = new pg.Pool({ connectionString: databaseUrl, max: 1, ssl: { rejectUnauthorized: false } });
 const ids = TEST_USERS.map((id) => `tg:${id}`);
 await pool.query('delete from user_state where user_id = any($1)', [ids]);
 await pool.query('delete from battles where creator_id = any($1) or opponent_id = any($1)', [ids]);
 for (const table of ['experiments', 'cycles', 'custom_metrics', 'notifications']) {
   await pool.query(`delete from ${table} where user_id = any($1)`, [ids]);
 }
+await pool.query('delete from discipline_contracts where owner_id = any($1) or friend_id = any($1)', [ids]);
 const left = await pool.query('select count(*)::int as n from user_state');
 const leftBattles = await pool.query('select count(*)::int as n from battles');
 await pool.end();

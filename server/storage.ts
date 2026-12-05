@@ -37,6 +37,18 @@ export interface SharedTemplateRecord {
   updatedAt: string;
 }
 
+export interface DisciplineContractRecord {
+  id: string;
+  ownerId: string;
+  friendId: string | null;
+  /** Короткий код для ссылки-приглашения (без префикса dc_). */
+  inviteCode: string;
+  status: string;
+  payload: Record<string, any>;
+  createdAt: string;
+  updatedAt: string;
+}
+
 type CollectionName = 'experiments' | 'cycles' | 'custom_metrics';
 const COLLECTION_TABLES: Record<CollectionName, string> = {
   experiments: 'experiments',
@@ -167,6 +179,19 @@ async function migratePostgres(): Promise<void> {
     );
     create index if not exists shared_templates_owner_idx  on shared_templates (owner_id);
     create index if not exists shared_templates_public_idx on shared_templates (is_public);
+    create table if not exists discipline_contracts (
+      id          text primary key,
+      owner_id    text not null,
+      friend_id   text,
+      invite_code text unique not null,
+      status      text not null default 'pending',
+      payload     jsonb not null default '{}'::jsonb,
+      created_at  timestamptz not null default now(),
+      updated_at  timestamptz not null default now()
+    );
+    create index if not exists discipline_contracts_owner_idx  on discipline_contracts (owner_id);
+    create index if not exists discipline_contracts_friend_idx on discipline_contracts (friend_id);
+    create index if not exists discipline_contracts_invite_idx on discipline_contracts (invite_code);
   `);
 }
 
@@ -189,6 +214,7 @@ interface FileDb {
   customMetrics: any[];
   notifications?: { userId: string; type: string; sentAt: string }[];
   sharedTemplates?: SharedTemplateRecord[];
+  disciplineContracts?: DisciplineContractRecord[];
 }
 
 const EMPTY_DB: FileDb = {
@@ -199,6 +225,7 @@ const EMPTY_DB: FileDb = {
   customMetrics: [],
   notifications: [],
   sharedTemplates: [],
+  disciplineContracts: [],
 };
 
 function ensureFileDb(): void {
@@ -223,6 +250,7 @@ function readFileDb(): FileDb {
       customMetrics: parsed.customMetrics || [],
       notifications: parsed.notifications || [],
       sharedTemplates: parsed.sharedTemplates || [],
+      disciplineContracts: parsed.disciplineContracts || [],
     };
   } catch {
     return { ...EMPTY_DB };
@@ -353,6 +381,100 @@ export async function saveBattle(battle: BattleRecord): Promise<BattleRecord> {
     else db.battles.unshift(record);
   });
   return battle;
+}
+
+/* ------------------------------------------------------------------ */
+/* Договоры дисциплины: отдельная сущность с подтверждением друга       */
+/* ------------------------------------------------------------------ */
+
+function rowToDisciplineContract(row: any): DisciplineContractRecord {
+  return {
+    id: row.id,
+    ownerId: row.owner_id,
+    friendId: row.friend_id ?? null,
+    inviteCode: row.invite_code,
+    status: row.status,
+    payload: row.payload ?? {},
+    createdAt: new Date(row.created_at).toISOString(),
+    updatedAt: new Date(row.updated_at).toISOString(),
+  };
+}
+
+export async function listUserDisciplineContracts(userId: string): Promise<DisciplineContractRecord[]> {
+  if (mode === 'postgres' && pool) {
+    const { rows } = await pool.query(
+      `select * from discipline_contracts
+       where owner_id = $1 or friend_id = $1
+       order by updated_at desc limit 100`,
+      [userId],
+    );
+    return rows.map(rowToDisciplineContract);
+  }
+  const db = readFileDb();
+  return (db.disciplineContracts || [])
+    .filter((record) => record.ownerId === userId || record.friendId === userId)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export async function getDisciplineContractByInvite(inviteCode: string): Promise<DisciplineContractRecord | null> {
+  const normalized = inviteCode.trim().replace(/^dc_/i, '').toUpperCase();
+  if (!normalized) return null;
+  if (mode === 'postgres' && pool) {
+    const { rows } = await pool.query('select * from discipline_contracts where upper(invite_code) = $1', [normalized]);
+    return rows.length ? rowToDisciplineContract(rows[0]) : null;
+  }
+  const db = readFileDb();
+  return (
+    (db.disciplineContracts || []).find(
+      (record) => record.inviteCode.toUpperCase() === normalized,
+    ) || null
+  );
+}
+
+export async function getDisciplineContractById(id: string): Promise<DisciplineContractRecord | null> {
+  if (mode === 'postgres' && pool) {
+    const { rows } = await pool.query('select * from discipline_contracts where id = $1', [id]);
+    return rows.length ? rowToDisciplineContract(rows[0]) : null;
+  }
+  const db = readFileDb();
+  return (db.disciplineContracts || []).find((record) => record.id === id) || null;
+}
+
+export async function saveDisciplineContract(record: DisciplineContractRecord): Promise<DisciplineContractRecord> {
+  if (mode === 'postgres' && pool) {
+    const { rows } = await pool.query(
+      `insert into discipline_contracts (id, owner_id, friend_id, invite_code, status, payload, created_at)
+       values ($1, $2, $3, $4, $5, $6, $7)
+       on conflict (id) do update
+         set friend_id  = excluded.friend_id,
+             status     = excluded.status,
+             payload    = excluded.payload,
+             updated_at = now()
+       returning *`,
+      [
+        record.id,
+        record.ownerId,
+        record.friendId,
+        record.inviteCode.toUpperCase(),
+        record.status,
+        record.payload,
+        record.createdAt,
+      ],
+    );
+    return rowToDisciplineContract(rows[0]);
+  }
+  const saved = {
+    ...record,
+    inviteCode: record.inviteCode.toUpperCase(),
+    updatedAt: new Date().toISOString(),
+  };
+  await writeFileDb((db) => {
+    if (!db.disciplineContracts) db.disciplineContracts = [];
+    const idx = db.disciplineContracts.findIndex((entry) => entry.id === record.id);
+    if (idx >= 0) db.disciplineContracts[idx] = { ...db.disciplineContracts[idx], ...saved };
+    else db.disciplineContracts.unshift(saved);
+  });
+  return saved;
 }
 
 /* ------------------------------------------------------------------ */

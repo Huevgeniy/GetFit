@@ -184,6 +184,7 @@ const shareRes = await call('/api/templates/share', {
 });
 const shareCode = shareRes.json?.template?.code;
 const shareId = shareRes.json?.template?.id;
+const copiesBeforeImport = shareRes.json?.template?.copies || 0;
 check('шаблон расшарен и получил код', shareRes.status === 200 && /^[A-Z0-9]{6,12}$/.test(shareCode || ''), shareCode);
 check(
   'ссылка ведёт в бота с tpl_-кодом',
@@ -216,7 +217,11 @@ check(
     importRes.json?.template?.template?.sourceCode === shareCode,
   JSON.stringify(importRes.json?.template?.template),
 );
-check('импорт увеличил счётчик копий', importRes.json?.template?.copies === 1, String(importRes.json?.template?.copies));
+check(
+  'импорт увеличил счётчик копий на один',
+  importRes.json?.template?.copies === copiesBeforeImport + 1,
+  `${copiesBeforeImport} -> ${importRes.json?.template?.copies}`,
+);
 
 const publishRes = await call('/api/templates/share', {
   method: 'POST',
@@ -277,30 +282,162 @@ const invalidTemplate = await call('/api/templates/share', {
 });
 check('шаблон без упражнений отклоняется', invalidTemplate.status === 400, String(invalidTemplate.status));
 
+// 10b. Договор дисциплины: создание, приглашение, подтверждение другом
+const contractText = 'Я обязуюсь тренироваться 4 раза в неделю и спать не меньше 7 часов.';
+const shortContract = await call('/api/discipline/contracts/create', {
+  method: 'POST', token: A, body: { text: 'мало', friendName: 'Боб' },
+});
+check('слишком короткий договор отклоняется', shortContract.status === 400, String(shortContract.status));
+
+const contractCreate = await call('/api/discipline/contracts/create', {
+  method: 'POST', token: A, body: { text: contractText, friendName: 'Боб' },
+});
+const contract = contractCreate.json?.contract;
+check(
+  'договор создан и получил dc_-ссылку',
+  contractCreate.status === 200 &&
+    /^[A-Z0-9]{6,12}$/.test(contract?.inviteCode || '') &&
+    String(contract?.inviteLink || '').includes(`start=dc_${contract?.inviteCode}`),
+  JSON.stringify({ status: contractCreate.status, code: contract?.inviteCode, link: contract?.inviteLink }),
+);
+check(
+  'создатель ждёт подтверждения и не может подтвердить сам',
+  contract?.status === 'pending' && contract?.mySide === 'owner' && contract?.canAccept === false && contract?.canDecline === false,
+  JSON.stringify({ status: contract?.status, side: contract?.mySide, accept: contract?.canAccept }),
+);
+check(
+  'создатель видит договор в своём списке',
+  (await call('/api/discipline/contracts', { token: A })).json?.contracts?.some((item) => item.id === contract.id),
+);
+check(
+  'друг не видит чужой договор в списке до подтверждения',
+  !(await call('/api/discipline/contracts', { token: B })).json?.contracts?.some((item) => item.id === contract.id),
+);
+
+const inviteView = await call(`/api/discipline/contracts/invite/dc_${contract.inviteCode}`, { token: B });
+check(
+  'друг открывает приглашение, но договор ещё не активен',
+  inviteView.status === 200 &&
+    inviteView.json?.contract?.status === 'pending' &&
+    inviteView.json?.contract?.canAccept === true &&
+    inviteView.json?.contract?.canDecline === true,
+  JSON.stringify({ status: inviteView.json?.contract?.status, accept: inviteView.json?.contract?.canAccept }),
+);
+const ownerInviteView = await call(`/api/discipline/contracts/invite/${contract.inviteCode}`, { token: A });
+check(
+  'автор по своей ссылке не получает кнопку подтверждения',
+  ownerInviteView.status === 200 && ownerInviteView.json?.contract?.isOwner === true && ownerInviteView.json?.contract?.canAccept === false,
+  JSON.stringify({ owner: ownerInviteView.json?.contract?.isOwner, accept: ownerInviteView.json?.contract?.canAccept }),
+);
+const unknownInvite = await call('/api/discipline/contracts/invite/NOPE0000', { token: B });
+check('несуществующий код договора = 404', unknownInvite.status === 404, String(unknownInvite.status));
+
+const acceptContract = await call('/api/discipline/contracts/join', {
+  method: 'POST', token: B, body: { inviteCode: contract.inviteCode },
+});
+check(
+  'друг подтвердил договор',
+  acceptContract.status === 200 &&
+    acceptContract.json?.contract?.status === 'active' &&
+    acceptContract.json?.contract?.mySide === 'friend' &&
+    Boolean(acceptContract.json?.contract?.friendAcceptedAt),
+  JSON.stringify({ status: acceptContract.json?.contract?.status, side: acceptContract.json?.contract?.mySide }),
+);
+const ownerContracts = await call('/api/discipline/contracts', { token: A });
+const ownerContract = ownerContracts.json?.contracts?.find((item) => item.id === contract.id);
+check(
+  'автор видит подтверждение и имя друга',
+  ownerContract?.status === 'active' &&
+    ownerContract?.friendName === 'Dev bob' &&
+    Boolean(ownerContract?.friendAcceptedAt),
+  JSON.stringify({ status: ownerContract?.status, friend: ownerContract?.friendName }),
+);
+check(
+  'подтверждённый договор виден другу в его списке',
+  (await call('/api/discipline/contracts', { token: B })).json?.contracts?.some((item) => item.id === contract.id),
+);
+
+const thirdJoin = await call('/api/discipline/contracts/join', {
+  method: 'POST', token: thirdUser.json.token, body: { inviteCode: contract.inviteCode },
+});
+check('третий участник не может перехватить договор (409)', thirdJoin.status === 409, String(thirdJoin.status));
+const friendCancel = await call('/api/discipline/contracts/cancel', {
+  method: 'POST', token: B, body: { id: contract.id },
+});
+check('друг не может отменить договор автора (403)', friendCancel.status === 403, String(friendCancel.status));
+const ownerCancel = await call('/api/discipline/contracts/cancel', {
+  method: 'POST', token: A, body: { id: contract.id },
+});
+check(
+  'автор отменяет договор',
+  ownerCancel.status === 200 && ownerCancel.json?.contract?.status === 'cancelled',
+  ownerCancel.json?.contract?.status,
+);
+const joinCancelled = await call('/api/discipline/contracts/join', {
+  method: 'POST', token: thirdUser.json.token, body: { inviteCode: contract.inviteCode },
+});
+check('отменённый договор нельзя подтвердить (409)', joinCancelled.status === 409, String(joinCancelled.status));
+
+const secondContract = await call('/api/discipline/contracts/create', {
+  method: 'POST', token: A, body: { text: contractText, friendName: 'Кэрол' },
+});
+const declined = await call('/api/discipline/contracts/decline', {
+  method: 'POST', token: thirdUser.json.token, body: { inviteCode: secondContract.json?.contract?.inviteCode },
+});
+check(
+  'друг может отклонить договор',
+  declined.status === 200 && declined.json?.contract?.status === 'declined',
+  declined.json?.contract?.status,
+);
+const declineAgain = await call('/api/discipline/contracts/decline', {
+  method: 'POST', token: thirdUser.json.token, body: { inviteCode: secondContract.json?.contract?.inviteCode },
+});
+check('повторное отклонение уже неактуально (409)', declineAgain.status === 409, String(declineAgain.status));
+const joinDeclined = await call('/api/discipline/contracts/join', {
+  method: 'POST', token: B, body: { inviteCode: secondContract.json?.contract?.inviteCode },
+});
+check('отклонённый договор нельзя подтвердить (409)', joinDeclined.status === 409, String(joinDeclined.status));
+
 // 11. Валидация initData (настоящая подпись)
 const goodInit = await call('/api/auth/telegram', { method: 'POST', body: { initData: 'user=%7B%22id%22%3A1%7D&auth_date=1&hash=' + 'a'.repeat(64) } });
 check('фальшивый initData с корректным форматом hash = 401', goodInit.status === 401, goodInit.json?.error);
 
-// 11. Корректно подписанный initData должен проходить
+// 11. Корректно подписанный initData должен проходить.
+// Токен берём из окружения, затем из .env, если файл есть. Без токена — честный SKIP:
+// отсутствие .env не должно выглядеть как регрессия API.
 const { createHmac } = await import('node:crypto');
 const fs = await import('node:fs');
-const botToken = fs.readFileSync('.env', 'utf-8').split(/\r?\n/).find((l) => l.startsWith('TELEGRAM_BOT_TOKEN=')).split('=').slice(1).join('=').trim();
-const tgUser = JSON.stringify({ id: 777001, first_name: 'Иван', username: 'ivan_test' });
-const fields = { auth_date: String(Math.floor(Date.now() / 1000)), query_id: 'AAAtest', user: tgUser };
-const dataCheckString = Object.keys(fields).sort().map((k) => `${k}=${fields[k]}`).join('\n');
-const secretKey = createHmac('sha256', 'WebAppData').update(botToken).digest();
-const hash = createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
-const signedInit = new URLSearchParams({ ...fields, hash }).toString();
-const realLogin = await call('/api/auth/telegram', { method: 'POST', body: { initData: signedInit } });
-check('корректная подпись initData принята', realLogin.status === 200 && realLogin.json.userId === 'tg:777001', JSON.stringify({ status: realLogin.status, userId: realLogin.json?.userId, error: realLogin.json?.error }));
-check('в сессии есть имя из Telegram', !!realLogin.json.token);
+const readEnvFile = (key) => {
+  try {
+    if (!fs.existsSync('.env')) return '';
+    const line = fs.readFileSync('.env', 'utf-8').split(/\r?\n/).find((l) => l.startsWith(`${key}=`));
+    return line ? line.slice(key.length + 1).trim() : '';
+  } catch {
+    return '';
+  }
+};
+const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim() || readEnvFile('TELEGRAM_BOT_TOKEN');
+let realLogin = null;
+if (!botToken) {
+  console.log('SKIP  TELEGRAM_BOT_TOKEN не задан — подписанный initData и доставка уведомлений пропущены');
+} else {
+  const tgUser = JSON.stringify({ id: 777001, first_name: 'Иван', username: 'ivan_test' });
+  const fields = { auth_date: String(Math.floor(Date.now() / 1000)), query_id: 'AAAtest', user: tgUser };
+  const dataCheckString = Object.keys(fields).sort().map((k) => `${k}=${fields[k]}`).join('\n');
+  const secretKey = createHmac('sha256', 'WebAppData').update(botToken).digest();
+  const hash = createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
+  const signedInit = new URLSearchParams({ ...fields, hash }).toString();
+  realLogin = await call('/api/auth/telegram', { method: 'POST', body: { initData: signedInit } });
+  check('корректная подпись initData принята', realLogin.status === 200 && realLogin.json.userId === 'tg:777001', JSON.stringify({ status: realLogin.status, userId: realLogin.json?.userId, error: realLogin.json?.error }));
+  check('в сессии есть имя из Telegram', !!realLogin.json.token);
 
-// 12. Просроченный initData (auth_date = 3 дня назад) отклоняется
-const oldFields = { ...fields, auth_date: String(Math.floor(Date.now() / 1000) - 3 * 86400) };
-const oldCheck = Object.keys(oldFields).sort().map((k) => `${k}=${oldFields[k]}`).join('\n');
-const oldHash = createHmac('sha256', secretKey).update(oldCheck).digest('hex');
-const expired = await call('/api/auth/telegram', { method: 'POST', body: { initData: new URLSearchParams({ ...oldFields, hash: oldHash }).toString() } });
-check('просроченный initData (3 дня) = 401', expired.status === 401, expired.json?.error);
+  // 12. Просроченный initData (auth_date = 3 дня назад) отклоняется
+  const oldFields = { ...fields, auth_date: String(Math.floor(Date.now() / 1000) - 3 * 86400) };
+  const oldCheck = Object.keys(oldFields).sort().map((k) => `${k}=${oldFields[k]}`).join('\n');
+  const oldHash = createHmac('sha256', secretKey).update(oldCheck).digest('hex');
+  const expired = await call('/api/auth/telegram', { method: 'POST', body: { initData: new URLSearchParams({ ...oldFields, hash: oldHash }).toString() } });
+  check('просроченный initData (3 дня) = 401', expired.status === 401, expired.json?.error);
+}
 
 // 13. Планировщик напоминаний закрыт секретом.
 // Полная проверка требует запуска сервера с CRON_SECRET=test-cron-secret.
@@ -328,12 +465,16 @@ check(
 );
 const notifyTestUnAuth = await call('/api/notifications/test', { method: 'POST' });
 check('проверка уведомлений требует авторизации', notifyTestUnAuth.status === 401, String(notifyTestUnAuth.status));
-const notifyTestReal = await call('/api/notifications/test', { method: 'POST', token: realLogin.json.token });
-check(
-  'для реального пользователя попытка отправки доходит до Telegram',
-  notifyTestReal.status === 502 && notifyTestReal.json?.delivered === false && /Telegram/i.test(notifyTestReal.json?.error || ''),
-  JSON.stringify(notifyTestReal.json),
-);
+if (realLogin) {
+  const notifyTestReal = await call('/api/notifications/test', { method: 'POST', token: realLogin.json.token });
+  check(
+    'для реального пользователя попытка отправки доходит до Telegram',
+    notifyTestReal.status === 502 && notifyTestReal.json?.delivered === false && /Telegram/i.test(notifyTestReal.json?.error || ''),
+    JSON.stringify(notifyTestReal.json),
+  );
+} else {
+  console.log('SKIP  доставка уведомлений: нет TELEGRAM_BOT_TOKEN');
+}
 
 console.log(`\n${failures === 0 ? 'ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ' : `ПРОВАЛОВ: ${failures}`}`);
 process.exit(failures === 0 ? 0 : 1);
