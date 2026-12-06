@@ -66,6 +66,8 @@ interface TechniquePanelProps {
   onSelectExercise: (id: string) => void;
   onOpenLibrary: () => void;
   onAskAi?: (prompt: string) => void;
+  /** Пользователь подтвердил: ручной 1ПМ можно добавить в историю прогресса. */
+  onAddOneRepMaxToProgress?: (exerciseName: string, oneRepMaxKg: number) => void;
 }
 
 const formatNumber = (value: number, digits = 1): string => {
@@ -193,10 +195,12 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
   onSelectExercise,
   onOpenLibrary,
   onAskAi,
+  onAddOneRepMaxToProgress,
 }) => {
   const [values, setValues] = useState<ControlValues>(() => defaultControlValues(exercise));
   const [weight, setWeight] = useState(0);
   const [oneRmDraft, setOneRmDraft] = useState('');
+  const [oneRmPrompt, setOneRmPrompt] = useState<number | null>(null);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [chatQuestion, setChatQuestion] = useState('');
   const [chatMessages, setChatMessages] = useState<ChatEntry[]>([]);
@@ -241,6 +245,12 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
   useEffect(() => {
     setOneRmDraft(manualOneRm !== undefined ? String(manualOneRm) : '');
   }, [exercise.id, manualOneRm]);
+
+  // Подсказка «добавить в прогресс?» относится только к тому упражнению,
+  // для которого сохранили 1ПМ.
+  useEffect(() => {
+    setOneRmPrompt(null);
+  }, [exercise.id]);
 
   const pose = useMemo(() => buildTechniquePose(exercise, values, dimensions), [exercise, values, dimensions]);
   const metrics = useMemo(() => computePoseMetrics(pose), [pose]);
@@ -310,15 +320,19 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
     const map = { ...(profile.oneRepMaxKg || {}) };
     if (!raw) {
       delete map[exercise.id];
-    } else {
-      const parsed = Number(raw);
-      if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 600) {
-        setOneRmDraft(manualOneRm !== undefined ? String(manualOneRm) : '');
-        return;
-      }
-      map[exercise.id] = Math.round(parsed * 10) / 10;
+      onUpdateBody({ ...profile, oneRepMaxKg: map });
+      setOneRmPrompt(null);
+      return;
     }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 600) {
+      setOneRmDraft(manualOneRm !== undefined ? String(manualOneRm) : '');
+      return;
+    }
+    const rounded = Math.round(parsed * 10) / 10;
+    map[exercise.id] = rounded;
     onUpdateBody({ ...profile, oneRepMaxKg: map });
+    setOneRmPrompt(rounded);
   };
 
   const resetOneRm = () => {
@@ -326,6 +340,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
     delete map[exercise.id];
     onUpdateBody({ ...profile, oneRepMaxKg: map });
     setOneRmDraft('');
+    setOneRmPrompt(null);
   };
 
   const applyTarget = (percent: number) => {
@@ -701,6 +716,33 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
             </button>
           )}
         </div>
+        {oneRmPrompt !== null && onAddOneRepMaxToProgress && (
+          <div className="mt-2 rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-2">
+            <p className="text-[10px] font-semibold text-emerald-200">
+              1ПМ {formatNumber(oneRmPrompt)} кг сохранён. Добавить его в прогресс?
+            </p>
+            <div className="mt-1.5 flex gap-1.5">
+              <button
+                id="body-technique-1rm-to-progress"
+                type="button"
+                onClick={() => {
+                  onAddOneRepMaxToProgress(exercise.name, oneRmPrompt);
+                  setOneRmPrompt(null);
+                }}
+                className="rounded-lg bg-emerald-500/20 px-2 py-1 text-[10px] font-bold text-emerald-200"
+              >
+                Добавить в прогресс
+              </button>
+              <button
+                type="button"
+                onClick={() => setOneRmPrompt(null)}
+                className="rounded-lg border border-[#263a4a] px-2 py-1 text-[10px] font-semibold text-slate-400"
+              >
+                Не сейчас
+              </button>
+            </div>
+          </div>
+        )}
         <div className="relative mt-2 flex h-2 overflow-hidden rounded-full">
           {INTENSITY_ORDER.map((item) => (
             <div

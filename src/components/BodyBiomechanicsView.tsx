@@ -57,6 +57,8 @@ interface BodyBiomechanicsViewProps {
   pastWorkouts: WorkoutRecord[];
   onUpdateUser: (updated: Partial<UserProfile>) => void;
   onAskAi?: (prompt: string) => void;
+  /** Подтверждённый ручной 1ПМ можно добавить в историю прогресса. */
+  onAddOneRepMaxToProgress?: (exerciseName: string, oneRepMaxKg: number) => void;
 }
 
 type BodyTab = 'measurements' | 'exercises' | 'technique' | 'analysis';
@@ -338,6 +340,7 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
   pastWorkouts,
   onUpdateUser,
   onAskAi,
+  onAddOneRepMaxToProgress,
 }) => {
   const profile = useMemo(() => normalizeBodyProfile(user.bodyProfile), [user.bodyProfile]);
   const [tab, setTab] = useState<BodyTab>('measurements');
@@ -802,6 +805,7 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
           }}
           onOpenLibrary={() => setTab('exercises')}
           onAskAi={onAskAi}
+          onAddOneRepMaxToProgress={onAddOneRepMaxToProgress}
         />
       )}
 

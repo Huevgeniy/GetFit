@@ -220,6 +220,10 @@ const baseProps = {
   // AiWorkoutLive требует план целиком
   plan: { id: 'plan_test', title: 'Тестовая тренировка', scheduledDay: 'Понедельник', exercises: [] },
   isOpen: true,
+  // React в dev-режиме копирует только собственные ключи пропсов,
+  // поэтому обработчики прогресса должны быть заданы явно, а не через Proxy.
+  onAddManualResult: noop,
+  onOpenWorkout: noop,
 };
 
 /** Любой незаданный проп получает массив, обработчик или безопасную заглушку. */
@@ -286,6 +290,110 @@ const progressHtml = renderToString(
   React.createElement(ProgressChartsMod.ProgressCharts, propsFor({ onOpenStats: noop })),
 );
 check('в «Прогрессе» есть кнопка отчёта за период', progressHtml.includes('Отчёт за период'));
+check('в «Прогрессе» есть калькулятор 1ПМ', progressHtml.includes('Калькулятор 1ПМ'));
+check('в «Прогрессе» есть ручной результат', progressHtml.includes('Добавить результат вручную'));
+
+const progressWorkouts = [
+  {
+    id: 'w_progress_old',
+    title: 'Старая жимовая',
+    startedAt: '2026-01-10T10:00:00.000Z',
+    completedAt: '2026-01-10T11:00:00.000Z',
+    durationMinutes: 60,
+    totalTonnageKg: 500,
+    status: 'completed',
+    exercises: [
+      {
+        exerciseId: 'bench',
+        name: 'Жим штанги лёжа',
+        best1RM: 116.7,
+        sets: [
+          {
+            id: 's_old',
+            setNumber: 1,
+            weight: 100,
+            reps: 5,
+            timestamp: '',
+            calculated1RM: 116.7,
+            normalizedRepsAt100kg: 5,
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'w_progress_new',
+    title: 'Свежая жимовая',
+    startedAt: '2026-02-10T10:00:00.000Z',
+    completedAt: '2026-02-10T11:00:00.000Z',
+    durationMinutes: 60,
+    totalTonnageKg: 550,
+    status: 'completed',
+    exercises: [
+      {
+        exerciseId: 'bench',
+        name: 'Жим лёжа',
+        best1RM: 128.3,
+        sets: [
+          {
+            id: 's_new',
+            setNumber: 1,
+            weight: 110,
+            reps: 5,
+            timestamp: '',
+            calculated1RM: 128.3,
+            normalizedRepsAt100kg: 5.5,
+          },
+        ],
+      },
+    ],
+  },
+];
+const progressDataHtml = renderToString(
+  React.createElement(
+    ProgressChartsMod.ProgressCharts,
+    propsFor({ pastWorkouts: progressWorkouts }),
+  ),
+);
+check(
+  'в «Динамике» видна тренировка выбранной точки',
+  progressDataHtml.includes('Свежая жимовая'),
+);
+check(
+  'в «Динамике» есть переход в историю',
+  progressDataHtml.includes('Открыть в истории'),
+);
+check(
+  'в «Динамике» нет пересчёта на 100 кг',
+  !progressDataHtml.includes('Пересчет') && !progressDataHtml.includes('пересчет'),
+);
+check('в «Динамике» есть метрика повторений', progressDataHtml.includes('Повторения'));
+check(
+  'в «Динамике» есть тоннаж упражнения',
+  progressDataHtml.includes('Тоннаж упражнения'),
+);
+
+const progressCalculatorHtml = renderToString(
+  React.createElement(
+    ProgressChartsMod.ProgressCharts,
+    propsFor({ pastWorkouts: progressWorkouts, initialTab: 'calculator' }),
+  ),
+);
+check(
+  'калькулятор называется «Калькулятор 1ПМ»',
+  progressCalculatorHtml.includes('Калькулятор 1ПМ'),
+);
+const progressCalculatorPlain = progressCalculatorHtml.replace(/<!-- -->/g, '');
+check(
+  'в калькуляторе есть 70, 75 и 80 процентов',
+  progressCalculatorPlain.includes('70%') &&
+    progressCalculatorPlain.includes('75%') &&
+    progressCalculatorPlain.includes('80%'),
+);
+check(
+  'в калькуляторе нет пересчёта на 100 кг',
+  !progressCalculatorHtml.includes('В пересчете на 100 кг'),
+);
 
 const ProfileViewMod = require_(path.join(outDir, 'components', 'ProfileView.js'));
 const basicProfileHtml = renderToString(

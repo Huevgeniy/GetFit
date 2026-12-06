@@ -352,6 +352,104 @@ check(
 );
 const openStats = container.querySelector('#open-period-stats');
 check('в «Прогрессе» есть кнопка отчёта за период', Boolean(openStats), text().slice(0, 120));
+check('в «Прогрессе» есть калькулятор 1ПМ', text().includes('Калькулятор 1ПМ'));
+check('в «Прогрессе» есть ручной результат', text().includes('Добавить результат вручную'));
+
+const calculatorTab = container.querySelector('#progress-calculator-tab');
+if (calculatorTab) {
+  await act(async () => {
+    calculatorTab.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  });
+}
+check(
+  'калькулятор 1ПМ открывается',
+  text().includes('Расчётный 1ПМ') && text().includes('Свой вес + отягощение'),
+  text().slice(0, 160),
+);
+check(
+  'в калькуляторе есть 70, 75 и 80 процентов',
+  text().includes('70%') && text().includes('75%') && text().includes('80%'),
+);
+check(
+  'в калькуляторе нет пересчёта на 100 кг',
+  !text().includes('В пересчете на 100 кг'),
+);
+
+const chartTab = container.querySelector('#progress-chart-tab');
+if (chartTab) {
+  await act(async () => {
+    chartTab.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  });
+}
+
+// Ручной результат: форма, сохранение, график и переход в историю.
+const addManual = container.querySelector('#progress-add-manual');
+check('кнопка ручного результата открывает форму', Boolean(addManual));
+if (addManual) {
+  await act(async () => {
+    addManual.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  });
+  check('форма ручного результата открыта', Boolean(container.querySelector('#manual-result-modal')));
+
+  const exerciseInput = container.querySelector('#manual-result-exercise');
+  const weightInput = container.querySelector('#manual-result-weight');
+  const repsInput = container.querySelector('#manual-result-reps');
+  if (exerciseInput && weightInput && repsInput) {
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      'value',
+    )?.set;
+    await act(async () => {
+      setter?.call(exerciseInput, 'Жим лёжа');
+      exerciseInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      setter?.call(weightInput, '100');
+      weightInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      setter?.call(repsInput, '5');
+      repsInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    const saveManual = container.querySelector('#manual-result-save');
+    check('ручной результат можно сохранить', Boolean(saveManual) && !saveManual.disabled);
+    if (saveManual) {
+      await act(async () => {
+        saveManual.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 220));
+      });
+      check(
+        'форма ручного результата закрывается',
+        !container.querySelector('#manual-result-modal'),
+      );
+      check(
+        'ручной результат попал в историю и localStorage',
+        String(window.localStorage.getItem('getfit_history') || '').includes('Ручной результат'),
+      );
+      check(
+        'ручной результат появился на графике',
+        text().includes('Ручной результат: Жим лёжа'),
+        text().slice(0, 200),
+      );
+      check('у ручной точки есть переход в историю', text().includes('Открыть в истории'));
+    }
+  }
+}
+
 if (openStats) {
   await act(async () => {
     openStats.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -372,6 +470,25 @@ if (openStats) {
     });
     check('отчёт закрывается', !text().includes('Отчёты и статистика'));
   }
+}
+
+// «Открыть в истории» переключает на историю и раскрывает запись.
+const openInHistory = buttons().find((el) =>
+  (el.textContent || '').includes('Открыть в истории'),
+);
+check('кнопка «Открыть в истории» доступна', Boolean(openInHistory));
+if (openInHistory) {
+  await act(async () => {
+    openInHistory.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 220));
+  });
+  check(
+    'переход в историю показывает ручную запись',
+    text().includes('История тренировок') && text().includes('Ручной результат: Жим лёжа'),
+    text().slice(0, 180),
+  );
 }
 
 const profileSwitched = await clickNav('Профиль');
@@ -750,6 +867,22 @@ if (moreForBody) {
                 await new Promise((resolve) => setTimeout(resolve, 160));
               });
               check('1ПМ в технике можно поправить вручную', text().includes('вручную') && text().includes('150'));
+
+              // После сохранения спрашиваем, добавить ли 1ПМ в прогресс.
+              const oneRmToProgress = container.querySelector('#body-technique-1rm-to-progress');
+              check('после сохранения 1ПМ предлагается добавить в прогресс', Boolean(oneRmToProgress));
+              if (oneRmToProgress) {
+                await act(async () => {
+                  oneRmToProgress.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+                });
+                await act(async () => {
+                  await new Promise((resolve) => setTimeout(resolve, 220));
+                });
+                check(
+                  'ручной 1ПМ из «Тела» попал в историю',
+                  String(window.localStorage.getItem('getfit_history') || '').includes('Ручной 1ПМ'),
+                );
+              }
             }
           }
           check(

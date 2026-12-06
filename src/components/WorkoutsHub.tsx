@@ -22,7 +22,8 @@ import {
   Check,
   LineChart
 } from 'lucide-react';
-import { WorkoutPlan, WorkoutRecord, UserProfile, DailyReadiness, GoalMarathon, KnowledgeNote, KnowledgeReminder } from '../types';
+import { WorkoutPlan, WorkoutRecord, UserProfile, DailyReadiness, GoalMarathon, KnowledgeNote, KnowledgeReminder, PersonalRecord } from '../types';
+import type { PersonalRecordUpdate } from '../lib/progress';
 import { FeatureFlags } from '../lib/features';
 import { workoutChecklist } from '../lib/knowledgeBase';
 import { scheduledDayMatches } from '../lib/date';
@@ -83,6 +84,9 @@ interface WorkoutsHubProps {
   openProgressSignal?: number;
   /** Открывает модальный отчёт за период из графиков. */
   onOpenStats?: () => void;
+  /** Ручной результат добавляется в общую историю и личные рекорды. */
+  personalRecords?: PersonalRecord[];
+  onAddManualWorkout?: (record: WorkoutRecord, update?: PersonalRecordUpdate) => void;
 }
 
 export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
@@ -107,6 +111,8 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
   onOpenKnowledge,
   openProgressSignal = 0,
   onOpenStats,
+  personalRecords = [],
+  onAddManualWorkout,
 }) => {
   const [subTab, setSubTab] = useState<'workouts' | 'progress' | 'marathons'>('workouts');
   const [checkedKnowledge, setCheckedKnowledge] = useState<Set<string>>(() => new Set());
@@ -386,7 +392,20 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
           <ProgressCharts
             pastWorkouts={pastWorkouts}
             user={user}
+            personalRecords={personalRecords}
             onOpenStats={onOpenStats}
+            onAddManualResult={onAddManualWorkout}
+            onOpenWorkout={(workoutId) => {
+              setExpandedRecordId(workoutId);
+              setHistorySearch('');
+              setHistoryMonthFilter('all');
+              setSubTab('workouts');
+              window.setTimeout(() => {
+                document
+                  .getElementById(`workout-record-${workoutId}`)
+                  ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+              }, 80);
+            }}
           />
         </Suspense>
       ) : (
@@ -865,6 +884,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
               return (
                 <div
                   key={rec.id}
+                  id={`workout-record-${rec.id}`}
                   className="bg-[#12181f] border border-[#1e293b] rounded-xl overflow-hidden transition-colors"
                 >
                   <div

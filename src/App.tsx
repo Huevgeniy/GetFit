@@ -72,6 +72,12 @@ import {
 } from './lib/api';
 import { getFeatureFlags } from './lib/features';
 import {
+  bodyWeightAt,
+  buildOneRepMaxWorkoutRecord,
+  insertWorkoutByDate,
+} from './lib/progress';
+import type { PersonalRecordUpdate } from './lib/progress';
+import {
   buildMainTourSteps,
   buildSectionTour,
   isTourDone,
@@ -1452,12 +1458,56 @@ export default function App() {
         };
         return {
           ...r,
-          currentValue: newValue,
+          currentBest: newValue,
           history: [newHistItem, ...(r.history || [])],
           updatedAt: new Date().toISOString(),
         };
       })
     );
+  };
+
+  /** Ручной результат из «Прогресса»: обычная запись истории + необязательное обновление рекорда. */
+  const handleAddManualWorkout = (record: WorkoutRecord, update?: PersonalRecordUpdate) => {
+    setPastWorkouts(prev => insertWorkoutByDate(prev, record));
+    if (!update) return;
+    const historyDate = new Date(record.startedAt).toLocaleDateString('ru-RU', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+    setPersonalRecords(prev =>
+      prev.map(r => {
+        if (r.id !== update.recordId) return r;
+        return {
+          ...r,
+          currentBest: update.value,
+          numericValue: update.numericValue,
+          history: [
+            {
+              id: `hist_${Date.now()}`,
+              date: historyDate,
+              value: update.value,
+              numericValue: update.numericValue,
+              notes: update.note,
+            },
+            ...(r.history || []),
+          ],
+          updatedAt: new Date().toISOString(),
+        };
+      }),
+    );
+  };
+
+  /** Подтверждённый ручной 1ПМ из «Тела» становится записью с одним повторением. */
+  const handleAddOneRepMaxToProgress = (exerciseName: string, oneRepMaxKg: number) => {
+    if (!exerciseName.trim() || !Number.isFinite(oneRepMaxKg) || oneRepMaxKg <= 0) return;
+    const record = buildOneRepMaxWorkoutRecord({
+      exerciseName,
+      oneRepMaxKg,
+      bodyWeightKg: bodyWeightAt(user, Date.now()),
+      note: 'Внесено из раздела «Тело»',
+    });
+    setPastWorkouts(prev => insertWorkoutByDate(prev, record));
   };
 
   const handleShareRecordToCommunity = (_record: PersonalRecord) => {
@@ -1954,6 +2004,8 @@ export default function App() {
                   knowledgeReminders={knowledgeReminders}
                   onOpenKnowledge={features.knowledge ? () => setCurrentTab('knowledge') : undefined}
                   openProgressSignal={progressOpenSignal}
+                  personalRecords={personalRecords}
+                  onAddManualWorkout={handleAddManualWorkout}
                   onOpenStats={() => {
                     hapticImpact('light');
                     setIsStatsOpen(true);
@@ -2045,6 +2097,7 @@ export default function App() {
                   user={user}
                   pastWorkouts={pastWorkouts}
                   onUpdateUser={updated => setUser(prev => ({ ...prev, ...updated }))}
+                  onAddOneRepMaxToProgress={handleAddOneRepMaxToProgress}
                   onAskAi={(prompt) => {
                     setGlobalAiPrompt(prompt);
                     setIsGlobalAiChatOpen(true);
