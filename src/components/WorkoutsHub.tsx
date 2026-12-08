@@ -22,8 +22,19 @@ import {
   Check,
   LineChart
 } from 'lucide-react';
-import { WorkoutPlan, WorkoutRecord, UserProfile, DailyReadiness, GoalMarathon, KnowledgeNote, KnowledgeReminder, PersonalRecord } from '../types';
-import type { PersonalRecordUpdate } from '../lib/progress';
+import {
+  WorkoutPlan,
+  WorkoutRecord,
+  UserProfile,
+  DailyReadiness,
+  GoalMarathon,
+  KnowledgeNote,
+  KnowledgeReminder,
+  PersonalRecord,
+  PerformanceEntry,
+  ProgressVariant,
+  ProgressVariantKind,
+} from '../types';
 import { FeatureFlags } from '../lib/features';
 import { workoutChecklist } from '../lib/knowledgeBase';
 import { scheduledDayMatches } from '../lib/date';
@@ -86,7 +97,17 @@ interface WorkoutsHubProps {
   onOpenStats?: () => void;
   /** Ручной результат добавляется в общую историю и личные рекорды. */
   personalRecords?: PersonalRecord[];
-  onAddManualWorkout?: (record: WorkoutRecord, update?: PersonalRecordUpdate) => void;
+  onAddManualWorkout?: (record: WorkoutRecord, variant?: ProgressVariant) => void;
+  /** Реестр вариантов и отдельные кардио/комплексы. */
+  progressVariants?: ProgressVariant[];
+  performanceEntries?: PerformanceEntry[];
+  onAddPerformanceEntry?: (entry: PerformanceEntry, variant?: ProgressVariant) => void;
+  onCreateProgressVariant?: (name: string, kind: ProgressVariantKind) => ProgressVariant | undefined;
+  onRenameProgressVariant?: (id: string, name: string) => void;
+  onMergeProgressVariants?: (targetId: string, sourceId: string) => void;
+  onUpdatePersonalRecord?: (id: string, update: Partial<PersonalRecord>) => void;
+  /** Полный ручной ввод тренировки открывается общим мастером приложения. */
+  onOpenFullWorkout?: () => void;
 }
 
 export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
@@ -113,6 +134,14 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
   onOpenStats,
   personalRecords = [],
   onAddManualWorkout,
+  progressVariants,
+  performanceEntries,
+  onAddPerformanceEntry,
+  onCreateProgressVariant,
+  onRenameProgressVariant,
+  onMergeProgressVariants,
+  onUpdatePersonalRecord,
+  onOpenFullWorkout,
 }) => {
   const [subTab, setSubTab] = useState<'workouts' | 'progress' | 'marathons'>('workouts');
   const [checkedKnowledge, setCheckedKnowledge] = useState<Set<string>>(() => new Set());
@@ -393,8 +422,16 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
             pastWorkouts={pastWorkouts}
             user={user}
             personalRecords={personalRecords}
+            variants={progressVariants}
+            performanceEntries={performanceEntries}
             onOpenStats={onOpenStats}
             onAddManualResult={onAddManualWorkout}
+            onAddPerformanceEntry={onAddPerformanceEntry}
+            onCreateVariant={onCreateProgressVariant}
+            onRenameVariant={onRenameProgressVariant}
+            onMergeVariants={onMergeProgressVariants}
+            onUpdatePersonalRecord={onUpdatePersonalRecord}
+            onOpenFullWorkout={onOpenFullWorkout}
             onOpenWorkout={(workoutId) => {
               setExpandedRecordId(workoutId);
               setHistorySearch('');
@@ -812,9 +849,22 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
           <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
             История тренировок ({pastWorkouts.length})
           </span>
-          <div className="flex items-center gap-1 text-[11px] text-slate-400">
-            <History className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Все зафиксировано ИИ</span>
+          <div className="flex items-center gap-2">
+            {onOpenFullWorkout && (
+              <button
+                id="workouts-add-full-workout"
+                type="button"
+                onClick={onOpenFullWorkout}
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/15"
+              >
+                <Plus className="w-3 h-3" />
+                Добавить тренировку
+              </button>
+            )}
+            <div className="hidden items-center gap-1 text-[11px] text-slate-400 sm:flex">
+              <History className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Все зафиксировано ИИ</span>
+            </div>
           </div>
         </div>
 

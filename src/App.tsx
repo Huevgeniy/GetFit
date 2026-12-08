@@ -18,6 +18,9 @@ const DisciplineTracker = lazy(() =>
   import('./components/DisciplineTracker').then(m => ({ default: m.DisciplineTracker })),
 );
 const ProfileView = lazy(() => import('./components/ProfileView').then(m => ({ default: m.ProfileView })));
+const FullWorkoutModal = lazy(() =>
+  import('./components/FullWorkoutModal').then(m => ({ default: m.FullWorkoutModal })),
+);
 const NutritionSleepTracker = lazy(() =>
   import('./components/NutritionSleepTracker').then(m => ({ default: m.NutritionSleepTracker })),
 );
@@ -72,11 +75,26 @@ import {
 } from './lib/api';
 import { getFeatureFlags } from './lib/features';
 import {
+  applyAutoRecordUpdates,
   bodyWeightAt,
   buildOneRepMaxWorkoutRecord,
+  buildPerformanceEntryFromRecord,
+  buildRecordMatrix,
+  buildWorkoutFromPersonalRecord,
+  canonicalExerciseKey,
+  createProgressVariant,
+  dateKeyToTimestamp,
+  defaultRecordMetric,
+  formatDateLabel,
+  formatFullDateLabel,
   insertWorkoutByDate,
+  mergeProgressVariantRegistry,
+  mergeProgressVariants,
+  resolveProgressVariant,
+  todayKey,
+  variantKindForExercise,
 } from './lib/progress';
-import type { PersonalRecordUpdate } from './lib/progress';
+import { buildSeedProgressVariants } from './lib/progressCatalog';
 import {
   buildMainTourSteps,
   buildSectionTour,
@@ -132,6 +150,9 @@ import {
   DisciplineEvent,
   KnowledgeNote,
   KnowledgeReminder,
+  PerformanceEntry,
+  ProgressVariant,
+  ProgressVariantKind,
 } from './types';
 import { 
   INITIAL_USER_PROFILE, 
@@ -278,6 +299,29 @@ export default function App() {
     }
   });
 
+  // Реестр вариантов прогресса: стабильные id для переименований и объединений.
+  const [progressVariants, setProgressVariants] = useState<ProgressVariant[]>(() => {
+    try {
+      const saved = localStorage.getItem('getfit_progress_variants');
+      const parsed = saved ? JSON.parse(saved) : [];
+      const local = Array.isArray(parsed) ? parsed : [];
+      return mergeProgressVariantRegistry(local, buildSeedProgressVariants());
+    } catch {
+      return buildSeedProgressVariants();
+    }
+  });
+
+  // Кардио и комплексы хранятся отдельно от силовых тренировок.
+  const [performanceEntries, setPerformanceEntries] = useState<PerformanceEntry[]>(() => {
+    try {
+      const saved = localStorage.getItem('getfit_performance');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
   // Saved Custom Workout Templates
   const [customTemplates, setCustomTemplates] = useState<WorkoutPlan[]>(() => {
     try {
@@ -377,6 +421,8 @@ export default function App() {
   const [templateOpenSignal, setTemplateOpenSignal] = useState(0);
   /** Сигнал для WorkoutsHub: открыть под-вкладку «Прогресс». */
   const [progressOpenSignal, setProgressOpenSignal] = useState(0);
+  /** Полный ручной ввод тренировки доступен из «Прогресса» и «Тренировок». */
+  const [isFullWorkoutOpen, setIsFullWorkoutOpen] = useState(false);
 
   // Сигнал одноразовый: уходя с «Тренировок», сбрасываем его, чтобы при
   // возврате открывался основной список, а не графики.
@@ -465,6 +511,14 @@ export default function App() {
   }, [personalRecords]);
 
   useEffect(() => {
+    localStorage.setItem('getfit_progress_variants', JSON.stringify(progressVariants));
+  }, [progressVariants]);
+
+  useEffect(() => {
+    localStorage.setItem('getfit_performance', JSON.stringify(performanceEntries));
+  }, [performanceEntries]);
+
+  useEffect(() => {
     localStorage.setItem('getfit_goal_marathons', JSON.stringify(marathons));
   }, [marathons]);
 
@@ -502,6 +556,8 @@ export default function App() {
   const customFoodsMigrationRef = useRef(false);
   /** Циклы раньше жили только в localStorage — переносим их в облако. */
   const cyclesMigrationRef = useRef(false);
+  /** Реестр вариантов и кардио появились позже: переносим локальные данные. */
+  const progressMigrationRef = useRef(false);
   const syncTimerRef = useRef<number | null>(null);
   /** true, если по deep-link только что приняли зарубу (защита от устаревшего списка) */
   const joinedBattleRef = useRef(false);
@@ -520,6 +576,8 @@ export default function App() {
     sleepRecords,
     customFoods,
     personalRecords,
+    progressVariants,
+    performanceEntries,
     customTemplates,
     marathons,
     knowledgeNotes,
@@ -595,6 +653,21 @@ export default function App() {
           setCustomFoods(cleanedCustomFoods);
         }
         if (Array.isArray(data.personalRecords)) setPersonalRecords(data.personalRecords);
+        if (Array.isArray(data.progressVariants)) {
+          setProgressVariants(prev =>
+            mergeProgressVariantRegistry(
+              mergeProgressVariantRegistry(data.progressVariants, prev),
+              buildSeedProgressVariants(),
+            ),
+          );
+        } else if (localStorage.getItem('getfit_progress_variants')) {
+          progressMigrationRef.current = true;
+        }
+        if (Array.isArray(data.performanceEntries)) {
+          setPerformanceEntries(data.performanceEntries);
+        } else if (localStorage.getItem('getfit_performance')) {
+          progressMigrationRef.current = true;
+        }
         if (Array.isArray(data.customTemplates)) setCustomTemplates(data.customTemplates);
         if (Array.isArray(data.marathons)) setMarathons(data.marathons);
         else if (marathons.length > 0) marathonsMigrationRef.current = true;
@@ -675,7 +748,8 @@ export default function App() {
         !stepsMigrationRef.current &&
         !marathonsMigrationRef.current &&
         !customFoodsMigrationRef.current &&
-        !cyclesMigrationRef.current
+        !cyclesMigrationRef.current &&
+        !progressMigrationRef.current
       ) {
         return;
       }
@@ -683,6 +757,7 @@ export default function App() {
       marathonsMigrationRef.current = false;
       customFoodsMigrationRef.current = false;
       cyclesMigrationRef.current = false;
+      progressMigrationRef.current = false;
     }
     setSyncStatus('syncing');
     if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
@@ -703,6 +778,8 @@ export default function App() {
     sleepRecords,
     customFoods,
     personalRecords,
+    progressVariants,
+    performanceEntries,
     customTemplates,
     marathons,
     knowledgeNotes,
@@ -1343,6 +1420,8 @@ export default function App() {
     'sleepRecords',
     'customFoods',
     'personalRecords',
+    'progressVariants',
+    'performanceEntries',
     'customTemplates',
     'marathons',
     'knowledgeNotes',
@@ -1396,6 +1475,12 @@ export default function App() {
         setCustomFoods(sanitizeCustomFoods(data.customFoods, BASE_FOODS_DATABASE));
       }
       if (Array.isArray(data.personalRecords)) setPersonalRecords(data.personalRecords);
+      if (Array.isArray(data.progressVariants)) {
+        setProgressVariants(
+          mergeProgressVariantRegistry(data.progressVariants, buildSeedProgressVariants()),
+        );
+      }
+      if (Array.isArray(data.performanceEntries)) setPerformanceEntries(data.performanceEntries);
       if (Array.isArray(data.customTemplates)) setCustomTemplates(data.customTemplates);
       if (Array.isArray(data.marathons)) setMarathons(data.marathons);
       if (Array.isArray(data.knowledgeNotes)) {
@@ -1442,59 +1527,295 @@ export default function App() {
     setCurrentTab('profile');
   };
 
-  const handleAddPersonalRecord = (record: PersonalRecord) => {
-    setPersonalRecords(prev => [record, ...prev]);
+  /** Находит вариант по названию/id или создаёт новый в реестре. */
+  const ensureProgressVariant = (
+    name: string,
+    kind: ProgressVariantKind,
+  ): ProgressVariant | undefined => {
+    const clean = name.trim();
+    if (!clean) return undefined;
+    const existing = resolveProgressVariant(progressVariants, clean);
+    if (existing) return existing;
+    const created = createProgressVariant(clean, kind);
+    setProgressVariants(prev => mergeProgressVariantRegistry(prev, [created]));
+    return created;
   };
 
-  const handleUpdatePersonalRecord = (recordId: string, newValue: string, notes?: string) => {
-    setPersonalRecords(prev =>
-      prev.map(r => {
-        if (r.id !== recordId) return r;
-        const newHistItem = {
-          id: `hist_${Date.now()}`,
-          date: new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }),
-          value: newValue,
-          notes,
-        };
-        return {
-          ...r,
-          currentBest: newValue,
-          history: [newHistItem, ...(r.history || [])],
-          updatedAt: new Date().toISOString(),
-        };
-      })
+  const handleCreateProgressVariant = (name: string, kind: ProgressVariantKind) =>
+    ensureProgressVariant(name, kind);
+
+  /** Переименование не теряет старые записи: прежнее имя остаётся алиасом. */
+  const handleRenameProgressVariant = (id: string, name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    setProgressVariants(prev =>
+      prev.map(variant => {
+        if (variant.id !== id) return variant;
+        if (canonicalExerciseKey(variant.name) === canonicalExerciseKey(clean)) return variant;
+        const aliases = Array.from(
+          new Set([...(variant.aliases || []), variant.name]),
+        ).filter(alias => canonicalExerciseKey(alias) !== canonicalExerciseKey(clean));
+        return { ...variant, name: clean, aliases, updatedAt: new Date().toISOString() };
+      }),
     );
   };
 
-  /** Ручной результат из «Прогресса»: обычная запись истории + необязательное обновление рекорда. */
-  const handleAddManualWorkout = (record: WorkoutRecord, update?: PersonalRecordUpdate) => {
-    setPastWorkouts(prev => insertWorkoutByDate(prev, record));
-    if (!update) return;
-    const historyDate = new Date(record.startedAt).toLocaleDateString('ru-RU', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    });
+  /** Объединение вариантов: история остаётся, ссылки перепривязываются. */
+  const handleMergeProgressVariants = (targetId: string, sourceId: string) => {
+    if (!targetId || !sourceId || targetId === sourceId) return;
+    const target = progressVariants.find(variant => variant.id === targetId);
+    if (!target) return;
+    setProgressVariants(prev => mergeProgressVariants(prev, targetId, sourceId));
+    setPastWorkouts(prev =>
+      prev.map(workout => ({
+        ...workout,
+        exercises: (workout.exercises || []).map(exercise =>
+          exercise.variantId === sourceId ? { ...exercise, variantId: targetId } : exercise,
+        ),
+      })),
+    );
+    setPerformanceEntries(prev =>
+      prev.map(entry =>
+        entry.variantId === sourceId
+          ? { ...entry, variantId: targetId, variantName: target.name }
+          : entry,
+      ),
+    );
     setPersonalRecords(prev =>
-      prev.map(r => {
-        if (r.id !== update.recordId) return r;
+      prev.map(record =>
+        record.variantId === sourceId ? { ...record, variantId: targetId } : record,
+      ),
+    );
+  };
+
+  /**
+   * Автообновление рекордов профиля из тренировки. Новые рекорды не создаются:
+   * applyAutoRecordUpdates трогает только существующие и включённые.
+   */
+  const syncRecordsFromWorkout = (workouts: WorkoutRecord[], record: WorkoutRecord) => {
+    if (!record.exercises?.length) return;
+    const dateKey = localDayKey(new Date(record.startedAt || Date.now()));
+    let nextRecords = personalRecords;
+    const created: ProgressVariant[] = [];
+
+    for (const exercise of record.exercises) {
+      const registry = [...progressVariants, ...created];
+      const known =
+        resolveProgressVariant(registry, exercise.variantId) ||
+        resolveProgressVariant(registry, exercise.name);
+      const variant =
+        known || createProgressVariant(exercise.name, variantKindForExercise(exercise.name));
+      if (!known && !created.some(item => item.id === variant.id)) created.push(variant);
+      exercise.variantId = variant.id;
+
+      const matrix = buildRecordMatrix(workouts, variant.name, {
+        user,
+        aliases: variant.aliases,
+        variantId: variant.id,
+      });
+      nextRecords = applyAutoRecordUpdates(nextRecords, {
+        variantId: variant.id,
+        variantName: variant.name,
+        dateKey,
+        matrix,
+        note: record.notes,
+      }).records;
+    }
+
+    if (created.length > 0) {
+      setProgressVariants(prev => mergeProgressVariantRegistry(prev, created));
+    }
+    if (nextRecords !== personalRecords) setPersonalRecords(nextRecords);
+  };
+
+  const handleAddPersonalRecord = (record: PersonalRecord) => {
+    const kind: ProgressVariantKind =
+      record.category === 'cardio'
+        ? 'cardio'
+        : record.category === 'complex'
+          ? 'complex'
+          : variantKindForExercise(record.title);
+    const variant =
+      resolveProgressVariant(progressVariants, record.variantId) ||
+      resolveProgressVariant(progressVariants, record.title) ||
+      createProgressVariant(record.title, kind);
+    if (!resolveProgressVariant(progressVariants, variant.id)) {
+      setProgressVariants(prev => mergeProgressVariantRegistry(prev, [variant]));
+    }
+
+    const normalized: PersonalRecord = {
+      ...record,
+      variantId: variant.id,
+      metric: record.metric || defaultRecordMetric(record),
+      recordDate: record.recordDate || todayKey(),
+      autoUpdate: record.autoUpdate ?? true,
+      updatedAt: new Date().toISOString(),
+    };
+
+    // Создание рекорда в профиле сразу даёт точку в прогрессе с датой внесения.
+    let linkedId: string | undefined;
+    if (normalized.category === 'strength') {
+      const workout = buildWorkoutFromPersonalRecord(normalized, variant, user);
+      if (workout) {
+        workout.exercises.forEach(exercise => {
+          exercise.variantId = variant.id;
+        });
+        linkedId = workout.id;
+        setPastWorkouts(prev => insertWorkoutByDate(prev, workout));
+      }
+    } else if (normalized.category === 'cardio' || normalized.category === 'complex') {
+      const entry = buildPerformanceEntryFromRecord(normalized, variant);
+      if (entry) {
+        linkedId = entry.id;
+        setPerformanceEntries(prev => [entry, ...prev]);
+      }
+    }
+    setPersonalRecords(prev => [
+      linkedId
+        ? {
+            ...normalized,
+            linkedEntryIds: Array.from(
+              new Set([...(normalized.linkedEntryIds || []), linkedId]),
+            ),
+          }
+        : normalized,
+      ...prev,
+    ]);
+  };
+
+  /**
+   * Правка рекорда профиля: строковое значение для старых вызовов или патч
+   * с метрикой, датой и переключателем автообновления.
+   */
+  const handleUpdatePersonalRecord = (
+    recordId: string,
+    update: string | Partial<PersonalRecord>,
+    notes?: string,
+  ) => {
+    const target = personalRecords.find(record => record.id === recordId);
+    // Двигаем связанную точку только при явной правке даты, а не значения.
+    const nextDate = typeof update === 'string' ? undefined : update.recordDate;
+    setPersonalRecords(prev =>
+      prev.map(record => {
+        if (record.id !== recordId) return record;
+        const patch: Partial<PersonalRecord> =
+          typeof update === 'string' ? { currentBest: update } : update;
+        const value = patch.currentBest ?? record.currentBest;
+        const dateKey = patch.recordDate || record.recordDate || todayKey();
+        const valueChanged = value !== record.currentBest;
         return {
-          ...r,
-          currentBest: update.value,
-          numericValue: update.numericValue,
-          history: [
-            {
-              id: `hist_${Date.now()}`,
-              date: historyDate,
-              value: update.value,
-              numericValue: update.numericValue,
-              notes: update.note,
-            },
-            ...(r.history || []),
-          ],
+          ...record,
+          ...patch,
+          currentBest: value,
+          recordDate: dateKey,
+          metric: patch.metric || record.metric || defaultRecordMetric(record),
+          autoUpdate: patch.autoUpdate ?? record.autoUpdate ?? true,
+          history: valueChanged
+            ? [
+                {
+                  id: `hist_${Date.now()}`,
+                  date: formatFullDateLabel(dateKeyToTimestamp(dateKey)),
+                  value,
+                  numericValue: patch.numericValue ?? record.numericValue,
+                  notes,
+                },
+                ...(record.history || []),
+              ]
+            : record.history,
           updatedAt: new Date().toISOString(),
         };
       }),
+    );
+
+    // Дата рекорда правится в профиле — двигаем связанную точку текущего
+    // лучшего результата, а не всю историю прошлых рекордов.
+    if (target && nextDate && nextDate !== target.recordDate && (target.linkedEntryIds || []).length) {
+      const currentEntryId = (target.linkedEntryIds || []).slice(-1)[0];
+      const linkedIds = new Set([currentEntryId]);
+      const timestamp = dateKeyToTimestamp(nextDate);
+      const iso = new Date(timestamp).toISOString();
+      setPastWorkouts(prev =>
+        prev.map(workout =>
+          linkedIds.has(workout.id)
+            ? {
+                ...workout,
+                date: formatDateLabel(timestamp),
+                startedAt: iso,
+                completedAt: iso,
+                exercises: (workout.exercises || []).map(exercise => ({
+                  ...exercise,
+                  sets: (exercise.sets || []).map(set => ({ ...set, timestamp: iso })),
+                })),
+              }
+            : workout,
+        ),
+      );
+      setPerformanceEntries(prev =>
+        prev.map(entry => (linkedIds.has(entry.id) ? { ...entry, date: nextDate } : entry)),
+      );
+    }
+  };
+
+  /** Ручной рекорд из «Прогресса»: запись истории + автообновление рекордов профиля. */
+  const handleAddManualWorkout = (record: WorkoutRecord, variant?: ProgressVariant) => {
+    const prepared: WorkoutRecord = {
+      ...record,
+      exercises: (record.exercises || []).map(exercise => ({ ...exercise })),
+    };
+    if (variant) {
+      setProgressVariants(prev => mergeProgressVariantRegistry(prev, [variant]));
+      prepared.exercises.forEach(exercise => {
+        exercise.variantId = variant.id;
+      });
+    }
+    const nextWorkouts = insertWorkoutByDate(pastWorkouts, prepared);
+    setPastWorkouts(nextWorkouts);
+    syncRecordsFromWorkout(nextWorkouts, prepared);
+  };
+
+  /** Полная ручная тренировка: несколько упражнений, подходы и шаблон. */
+  const handleAddFullWorkout = (record: WorkoutRecord, template?: WorkoutPlan) => {
+    const prepared: WorkoutRecord = {
+      ...record,
+      exercises: (record.exercises || []).map(exercise => ({ ...exercise })),
+    };
+    const nextWorkouts = insertWorkoutByDate(pastWorkouts, prepared);
+    setPastWorkouts(nextWorkouts);
+    if (template) handleSaveCustomTemplate(template);
+    syncRecordsFromWorkout(nextWorkouts, prepared);
+  };
+
+  /** Кардио и комплексы: отдельная запись + автообновление существующих рекордов. */
+  const handleAddPerformanceEntry = (entry: PerformanceEntry, variant?: ProgressVariant) => {
+    const resolved =
+      variant ||
+      resolveProgressVariant(progressVariants, entry.variantId) ||
+      resolveProgressVariant(progressVariants, entry.variantName);
+    const prepared: PerformanceEntry = { ...entry };
+    if (resolved) {
+      prepared.variantId = resolved.id;
+      prepared.variantName = resolved.name;
+      setProgressVariants(prev => mergeProgressVariantRegistry(prev, [resolved]));
+    }
+    setPerformanceEntries(prev => {
+      const signature = `${prepared.variantId}|${prepared.date}|${prepared.timeSeconds || 0}|${prepared.distanceM || 0}|${prepared.rounds || 0}`;
+      const exists = prev.some(
+        item =>
+          `${item.variantId}|${item.date}|${item.timeSeconds || 0}|${item.distanceM || 0}|${item.rounds || 0}` ===
+          signature,
+      );
+      return exists ? prev : [prepared, ...prev];
+    });
+    setPersonalRecords(prev =>
+      applyAutoRecordUpdates(prev, {
+        variantId: prepared.variantId,
+        variantName: prepared.variantName,
+        dateKey: prepared.date,
+        performance: prepared,
+        paceUnit: resolved?.paceUnit,
+        entryId: prepared.id,
+        note: prepared.note,
+      }).records,
     );
   };
 
@@ -1747,6 +2068,8 @@ export default function App() {
     setSleepRecords([]);
     setCustomFoods([]);
     setPersonalRecords(INITIAL_PERSONAL_RECORDS);
+    setProgressVariants(buildSeedProgressVariants());
+    setPerformanceEntries([]);
     setMarathons([]);
     setKnowledgeNotes([]);
     setKnowledgeReminders([]);
@@ -2006,6 +2329,14 @@ export default function App() {
                   openProgressSignal={progressOpenSignal}
                   personalRecords={personalRecords}
                   onAddManualWorkout={handleAddManualWorkout}
+                  progressVariants={progressVariants}
+                  performanceEntries={performanceEntries}
+                  onAddPerformanceEntry={handleAddPerformanceEntry}
+                  onCreateProgressVariant={handleCreateProgressVariant}
+                  onRenameProgressVariant={handleRenameProgressVariant}
+                  onMergeProgressVariants={handleMergeProgressVariants}
+                  onUpdatePersonalRecord={handleUpdatePersonalRecord}
+                  onOpenFullWorkout={() => setIsFullWorkoutOpen(true)}
                   onOpenStats={() => {
                     hapticImpact('light');
                     setIsStatsOpen(true);
@@ -2125,6 +2456,7 @@ export default function App() {
                   user={user}
                   achievements={achievements}
                   personalRecords={personalRecords}
+                  progressVariants={progressVariants}
                   onUpdateUser={updated => setUser(prev => ({ ...prev, ...updated }))}
                   onAddPersonalRecord={handleAddPersonalRecord}
                   onUpdatePersonalRecord={handleUpdatePersonalRecord}
@@ -2226,6 +2558,18 @@ export default function App() {
               />
             </div>
           </div>
+        )}
+
+        {/* Полный ручной ввод тренировки: открывается из «Прогресса» и «Тренировок» */}
+        {isFullWorkoutOpen && suspense(
+          <FullWorkoutModal
+            isOpen={isFullWorkoutOpen}
+            onClose={() => setIsFullWorkoutOpen(false)}
+            user={user}
+            variants={progressVariants}
+            onCreateVariant={handleCreateProgressVariant}
+            onSave={handleAddFullWorkout}
+          />
         )}
 
         {/* Всплывающее уведомление о зарубе (со ссылкой-приглашением, если есть) */}

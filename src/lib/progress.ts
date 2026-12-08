@@ -6,7 +6,12 @@
  */
 import type {
   CompletedSet,
+  ExerciseLog,
+  PerformanceEntry,
   PersonalRecord,
+  PersonalRecordMetric,
+  ProgressVariant,
+  ProgressVariantKind,
   UserProfile,
   WorkoutRecord,
 } from '../types';
@@ -20,6 +25,8 @@ export interface BodyweightInfo {
   kind: BodyweightKind;
   /** Доля веса тела, которая реально участвует в движении. */
   defaultFactor: number;
+  /** Для отжиманий от пола 1ПМ не считается: только повторы и тоннаж. */
+  supportsOneRepMax: boolean;
   label: string;
 }
 
@@ -45,6 +52,11 @@ export interface ProgressPoint {
   bestSetWeight: number;
   bestSetReps: number;
   bestSetLoadKg: number;
+  /** Ключевой подход: первый рабочий, если пользователь не выбрал другой. */
+  keySetId: string;
+  keySetWeight: number;
+  keySetReps: number;
+  keySetLoadKg: number;
   bodyWeightKg: number;
   bodyweightFactor: number;
   usesBodyweight: boolean;
@@ -54,6 +66,8 @@ export interface ProgressPoint {
   repsBestSet: number;
   tonnage: number;
   setCount: number;
+  /** Средний фактический отдых между подходами, секунды. */
+  restSeconds?: number;
   notes?: string;
 }
 
@@ -61,6 +75,12 @@ export interface BuildSeriesOptions {
   user?: UserProfile;
   includeBodyweight?: boolean;
   bodyweightFactor?: number;
+  /** Схлопывать дубли «профиль + тренировка» по варианту, дате и значению. */
+  dedupe?: boolean;
+  /** Старые названия после переименования/объединения варианта. */
+  aliases?: string[];
+  /** Стабильный id варианта: записи с ним находятся даже после переименования. */
+  variantId?: string;
 }
 
 export interface ManualResultInput {
@@ -98,11 +118,24 @@ const BODYWEIGHT_RULES: Array<{
   kind: BodyweightKind;
   pattern: RegExp;
   defaultFactor: number;
+  supportsOneRepMax: boolean;
   label: string;
 }> = [
-  { kind: 'dip', pattern: /брус|dips?/i, defaultFactor: 1, label: 'Брусья' },
-  { kind: 'pullup', pattern: /подтягиван|pull.?up|chin.?up/i, defaultFactor: 1, label: 'Подтягивания' },
-  { kind: 'pushup', pattern: /отжимани|push.?up/i, defaultFactor: 0.65, label: 'Отжимания' },
+  { kind: 'dip', pattern: /брус|dips?/i, defaultFactor: 1, supportsOneRepMax: true, label: 'Брусья' },
+  {
+    kind: 'pullup',
+    pattern: /подтягиван|pull.?up|chin.?up/i,
+    defaultFactor: 1,
+    supportsOneRepMax: true,
+    label: 'Подтягивания',
+  },
+  {
+    kind: 'pushup',
+    pattern: /отжимани|push.?up/i,
+    defaultFactor: 0.65,
+    supportsOneRepMax: false,
+    label: 'Отжимания',
+  },
 ];
 
 /**
@@ -207,7 +240,14 @@ export function bodyweightInfoFor(name: string): BodyweightInfo | null {
   const key = canonicalExerciseKey(name);
   if (!key) return null;
   const rule = BODYWEIGHT_RULES.find((item) => item.pattern.test(key));
-  return rule ? { kind: rule.kind, defaultFactor: rule.defaultFactor, label: rule.label } : null;
+  return rule
+    ? {
+        kind: rule.kind,
+        defaultFactor: rule.defaultFactor,
+        supportsOneRepMax: rule.supportsOneRepMax,
+        label: rule.label,
+      }
+    : null;
 }
 
 const parseTimestamp = (value?: string): number => {
@@ -356,6 +396,9 @@ export function buildExerciseSeries(
 ): ProgressPoint[] {
   const key = canonicalExerciseKey(exerciseKey);
   if (!key) return [];
+  const aliasKeys = new Set(
+    (options.aliases || []).map((alias) => canonicalExerciseKey(alias)).filter(Boolean),
+  );
 
   const points: ProgressPoint[] = [];
   const includeBodyweight = options.includeBodyweight !== false;
@@ -366,8 +409,15 @@ export function buildExerciseSeries(
     if (timestamp <= 0) continue;
 
     for (const exercise of workout.exercises || []) {
-      if (canonicalExerciseKey(exercise.name) !== key) continue;
-      const sets = (exercise.sets || []).filter((set) => Number(set.reps) > 0);
+      const exerciseKey = canonicalExerciseKey(exercise.name);
+      const matches =
+        exerciseKey === key ||
+        aliasKeys.has(exerciseKey) ||
+        (options.variantId ? exercise.variantId === options.variantId : false);
+      if (!matches) continue;
+      const sets = (exercise.sets || [])
+        .filter((set) => Number(set.reps) > 0)
+        .sort((a, b) => (Number(a.setNumber) || 0) - (Number(b.setNumber) || 0));
       if (sets.length === 0) continue;
 
       const bodyweight = bodyweightInfoFor(exercise.name);
@@ -375,17 +425,24 @@ export function buildExerciseSeries(
       const factor = usesBodyweight
         ? Math.max(0, options.bodyweightFactor ?? bodyweight?.defaultFactor ?? 0)
         : 0;
-      const bodyWeightKg = usesBodyweight ? bodyWeightAt(options.user, timestamp) : 0;
+      const bodyWeightKg = usesBodyweight
+        ? Math.max(0, Number(exercise.bodyWeightKg) || bodyWeightAt(options.user, timestamp))
+        : 0;
       const loadFor = (weight: number): number =>
         usesBodyweight ? round1(bodyWeightKg * factor + Number(weight || 0)) : round1(Number(weight || 0));
+      const supportsOneRepMax = bodyweight?.supportsOneRepMax !== false;
 
       let bestSet: CompletedSet | null = null;
       let bestOneRepMax = 0;
       let bestLoad = 0;
+      let keySet: CompletedSet | null = null;
+      let keySetLoad = 0;
       let maxWeight = 0;
       let tonnage = 0;
       let repsTotal = 0;
       let usableSets = 0;
+      let restSum = 0;
+      let restCount = 0;
 
       for (const set of sets) {
         const weight = Math.max(0, Number(set.weight) || 0);
@@ -399,6 +456,15 @@ export function buildExerciseSeries(
         repsTotal += reps;
         maxWeight = Math.max(maxWeight, load);
         usableSets += 1;
+        if (Number(set.actualRestSeconds) > 0) {
+          restSum += Number(set.actualRestSeconds);
+          restCount += 1;
+        }
+
+        if (!keySet || (set.isKey && !keySet.isKey)) {
+          keySet = set;
+          keySetLoad = load;
+        }
 
         if (oneRepMax > bestOneRepMax) {
           bestOneRepMax = oneRepMax;
@@ -407,7 +473,7 @@ export function buildExerciseSeries(
         }
       }
 
-      if (!bestSet || usableSets === 0) continue;
+      if (!bestSet || !keySet || usableSets === 0) continue;
 
       points.push({
         id: workout.id,
@@ -423,21 +489,39 @@ export function buildExerciseSeries(
         bestSetWeight: round1(Number(bestSet.weight) || 0),
         bestSetReps: Math.max(0, Math.round(Number(bestSet.reps) || 0)),
         bestSetLoadKg: round1(bestLoad),
+        keySetId: keySet.id,
+        keySetWeight: round1(Number(keySet.weight) || 0),
+        keySetReps: Math.max(0, Math.round(Number(keySet.reps) || 0)),
+        keySetLoadKg: round1(keySetLoad),
         bodyWeightKg,
         bodyweightFactor: factor,
         usesBodyweight,
-        oneRepMax: round1(bestOneRepMax),
+        oneRepMax: supportsOneRepMax ? round1(bestOneRepMax) : 0,
         maxWeight: round1(maxWeight),
         repsTotal,
         repsBestSet: Math.max(0, Math.round(Number(bestSet.reps) || 0)),
         tonnage: round1(tonnage),
         setCount: usableSets,
+        restSeconds: restCount > 0 ? Math.round(restSum / restCount) : undefined,
         notes: exercise.notes,
       });
     }
   }
 
-  return points.sort((a, b) => a.timestamp - b.timestamp || a.workoutId.localeCompare(b.workoutId));
+  const sorted = points.sort(
+    (a, b) => a.timestamp - b.timestamp || a.workoutId.localeCompare(b.workoutId),
+  );
+  if (options.dedupe === false) return sorted;
+
+  // Дубли «рекорд профиля + ручная тренировка» склеиваем по дате и значению.
+  const deduped = new Map<string, ProgressPoint>();
+  for (const point of sorted) {
+    const signature = `${point.dateKey}|${point.bestSetWeight}|${point.bestSetReps}|${point.setCount}|${point.tonnage}`;
+    deduped.set(signature, point);
+  }
+  return Array.from(deduped.values()).sort(
+    (a, b) => a.timestamp - b.timestamp || a.workoutId.localeCompare(b.workoutId),
+  );
 }
 
 export function filterSeriesByPeriod(
@@ -554,7 +638,10 @@ export function buildManualWorkoutRecord(input: ManualResultInput): WorkoutRecor
   const weight = Math.max(0, round1(Number(input.weight) || 0));
   const reps = Math.max(1, Math.round(Number(input.reps) || 1));
   const load = round1(includeBodyweight ? bodyWeightKg * factor + weight : weight);
-  const oneRepMax = calculateOneRepMax(load, reps).honestConsensus;
+  const supportsOneRepMax = info?.supportsOneRepMax !== false;
+  const oneRepMax = supportsOneRepMax
+    ? calculateOneRepMax(load, reps).honestConsensus
+    : 0;
   const timestamp = manualTimestamp(input.dateKey || todayKey());
   const iso = new Date(timestamp).toISOString();
   const id = `manual_${timestamp}_${slugify(name)}`;
@@ -581,7 +668,8 @@ export function buildManualWorkoutRecord(input: ManualResultInput): WorkoutRecor
         exerciseId: `manual_${slugify(name)}`,
         name,
         notes: input.note?.trim() || undefined,
-        best1RM: oneRepMax,
+        best1RM: supportsOneRepMax ? oneRepMax : undefined,
+        bodyWeightKg: bodyWeightKg > 0 ? bodyWeightKg : undefined,
         sets: [set],
       },
     ],
@@ -648,8 +736,817 @@ export function parseRecordNumericValue(record: PersonalRecord | undefined): num
   if (typeof record.numericValue === 'number' && Number.isFinite(record.numericValue)) {
     return Math.max(0, record.numericValue);
   }
-  const match = String(record.currentBest || '')
-    .replace(',', '.')
-    .match(/\d+(?:\.\d+)?/);
+  const text = String(record.currentBest || '').replace(',', '.');
+  const duration = text.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (duration) {
+    return duration[3]
+      ? Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3])
+      : Number(duration[1]) * 60 + Number(duration[2]);
+  }
+  const match = text.match(/\d+(?:\.\d+)?/);
   return match ? Number(match[0]) : 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Реестр вариантов                                                    */
+/* ------------------------------------------------------------------ */
+
+export function progressVariantId(
+  name: string,
+  kind: ProgressVariantKind = 'strength',
+): string {
+  const slug = canonicalExerciseKey(name).replace(/\s+/g, '_').slice(0, 46) || 'variant';
+  return `var_${kind}_${slug}`;
+}
+
+export function createProgressVariant(
+  name: string,
+  kind: ProgressVariantKind = 'strength',
+  extras: Partial<ProgressVariant> = {},
+): ProgressVariant {
+  const cleanName = exerciseDisplayName(name) || 'Новый вариант';
+  const info = kind === 'strength' || kind === 'bodyweight' ? bodyweightInfoFor(cleanName) : null;
+  const resolvedKind =
+    kind === 'strength' && info ? 'bodyweight' : kind;
+  const isCardioLike = resolvedKind === 'cardio' || resolvedKind === 'complex';
+  const isSwimming = /плав|swim|бассейн/i.test(cleanName);
+  const isRunning = /бег|run|кросс/i.test(cleanName);
+  const activity: ProgressVariant['activity'] = isCardioLike
+    ? isSwimming
+      ? 'swimming'
+      : isRunning
+        ? 'running'
+        : undefined
+    : undefined;
+  const now = new Date().toISOString();
+  return {
+    id: progressVariantId(cleanName, resolvedKind),
+    name: cleanName,
+    kind: resolvedKind,
+    aliases: [],
+    activity,
+    paceUnit: resolvedKind === 'cardio' ? (isSwimming ? 'min_100m' : 'min_km') : undefined,
+    isLowerBetter: extras.isLowerBetter ?? isCardioLike,
+    isCustom: true,
+    createdAt: now,
+    updatedAt: now,
+    ...extras,
+  };
+}
+
+export function variantKindForExercise(name: string): ProgressVariantKind {
+  return bodyweightInfoFor(name) ? 'bodyweight' : 'strength';
+}
+
+export function progressVariantKeys(variant: ProgressVariant): string[] {
+  return Array.from(
+    new Set(
+      [variant.name, ...(variant.aliases || [])]
+        .map((name) => canonicalExerciseKey(name))
+        .filter(Boolean),
+    ),
+  );
+}
+
+export function progressVariantMatchesName(variant: ProgressVariant, name: string): boolean {
+  const key = canonicalExerciseKey(name);
+  if (!key) return false;
+  return progressVariantKeys(variant).includes(key);
+}
+
+export function resolveProgressVariant(
+  variants: ProgressVariant[] | undefined,
+  idOrName: string | undefined,
+): ProgressVariant | undefined {
+  const value = String(idOrName || '').trim();
+  if (!value) return undefined;
+  const list = variants || [];
+  return (
+    list.find((variant) => variant.id === value) ||
+    list.find((variant) => progressVariantMatchesName(variant, value))
+  );
+}
+
+/** Добавляет варианты из истории, не перетирая пользовательские переименования. */
+export function collectHistoryVariants(
+  variants: ProgressVariant[],
+  workouts: WorkoutRecord[],
+  entries: PerformanceEntry[] = [],
+): ProgressVariant[] {
+  const result = [...variants];
+  const add = (name: string, kind: ProgressVariantKind) => {
+    if (!name.trim()) return;
+    if (resolveProgressVariant(result, name)) return;
+    result.push(createProgressVariant(name, kind));
+  };
+  for (const workout of workouts || []) {
+    if (!isCompletedWorkout(workout)) continue;
+    for (const exercise of workout.exercises || []) add(exercise.name, variantKindForExercise(exercise.name));
+  }
+  for (const entry of entries || []) {
+    if (!entry.variantId && !entry.variantName) continue;
+    const exists = result.some(
+      (variant) =>
+        variant.id === entry.variantId ||
+        progressVariantMatchesName(variant, entry.variantName),
+    );
+    if (!exists) {
+      result.push(
+        createProgressVariant(entry.variantName || entry.variantId, entry.kind, {
+          id: entry.variantId,
+        }),
+      );
+    }
+  }
+  return result;
+}
+
+/** Сливает реестры без потери алиасов: одинаковые названия становятся алиасами. */
+export function mergeProgressVariantRegistry(
+  base: ProgressVariant[],
+  incoming: ProgressVariant[],
+): ProgressVariant[] {
+  const result = [...base];
+  for (const candidate of incoming || []) {
+    const existing = result.find(
+      (variant) =>
+        variant.id === candidate.id ||
+        (variant.kind === candidate.kind &&
+          progressVariantKeys(variant).some((key) => progressVariantKeys(candidate).includes(key))),
+    );
+    if (!existing) {
+      result.push(candidate);
+      continue;
+    }
+    const aliases = Array.from(
+      new Set([...(existing.aliases || []), candidate.name, ...(candidate.aliases || [])]),
+    ).filter((alias) => canonicalExerciseKey(alias) !== canonicalExerciseKey(existing.name));
+    existing.aliases = aliases;
+  }
+  return result;
+}
+
+/** Объединение двух вариантов: история остаётся, записи перепривязываются по id. */
+export function mergeProgressVariants(
+  variants: ProgressVariant[],
+  targetId: string,
+  sourceId: string,
+): ProgressVariant[] {
+  const target = variants.find((variant) => variant.id === targetId);
+  const source = variants.find((variant) => variant.id === sourceId);
+  if (!target || !source || target.id === source.id) return variants;
+  const aliases = Array.from(
+    new Set([
+      ...(target.aliases || []),
+      source.name,
+      ...(source.aliases || []),
+    ]),
+  ).filter((alias) => canonicalExerciseKey(alias) !== canonicalExerciseKey(target.name));
+  return variants
+    .filter((variant) => variant.id !== source.id)
+    .map((variant) =>
+      variant.id === target.id
+        ? { ...variant, aliases, updatedAt: new Date().toISOString() }
+        : variant,
+    );
+}
+
+/* ------------------------------------------------------------------ */
+/* Матрица рекордов                                                    */
+/* ------------------------------------------------------------------ */
+
+export type RecordEventType =
+  | 'weight_for_reps'
+  | 'reps_at_weight'
+  | 'one_rep_max'
+  | 'tonnage'
+  | 'max_load';
+
+export interface RecordEvent {
+  id: string;
+  type: RecordEventType;
+  /** Числовое значение для сравнения: кг, повторы, кг·повторы. */
+  value: number;
+  reps?: number;
+  weight?: number;
+  dateKey: string;
+  timestamp: number;
+  workoutId: string;
+  workoutTitle: string;
+  setId?: string;
+  isKey?: boolean;
+}
+
+export interface RecordMatrix {
+  variantId: string;
+  variantName: string;
+  weightForReps: Record<number, RecordEvent>;
+  repsAtWeight: Record<number, RecordEvent>;
+  oneRepMax?: RecordEvent;
+  tonnage?: RecordEvent;
+  maxLoad?: RecordEvent;
+  usesBodyweight: boolean;
+  lastUpdatedAt: number;
+}
+
+/**
+ * Один подход обновляет сразу несколько рекордов:
+ * вес на N повторов, повторы на X кг, 1ПМ. Тоннаж считается за тренировку.
+ * Для своего веса «вес» — это доп. отягощение, а 1ПМ — полная нагрузка.
+ */
+export function buildRecordMatrix(
+  workouts: WorkoutRecord[],
+  variantIdOrName: string,
+  options: BuildSeriesOptions = {},
+): RecordMatrix {
+  const key = canonicalExerciseKey(variantIdOrName);
+  const aliasKeys = new Set(
+    (options.aliases || []).map((alias) => canonicalExerciseKey(alias)).filter(Boolean),
+  );
+  const matrix: RecordMatrix = {
+    variantId: options.variantId || variantIdOrName,
+    variantName: exerciseDisplayName(variantIdOrName) || variantIdOrName,
+    weightForReps: {},
+    repsAtWeight: {},
+    oneRepMax: undefined,
+    tonnage: undefined,
+    maxLoad: undefined,
+    usesBodyweight: false,
+    lastUpdatedAt: 0,
+  };
+  if (!key) return matrix;
+  const includeBodyweight = options.includeBodyweight !== false;
+
+  for (const workout of workouts || []) {
+    if (!isCompletedWorkout(workout)) continue;
+    const timestamp = workoutTimestamp(workout);
+    if (timestamp <= 0) continue;
+    const dateKey = localDateKey(timestamp);
+
+    for (const exercise of workout.exercises || []) {
+      const exerciseKey = canonicalExerciseKey(exercise.name);
+      const matches =
+        exerciseKey === key ||
+        aliasKeys.has(exerciseKey) ||
+        (options.variantId ? exercise.variantId === options.variantId : false);
+      if (!matches) continue;
+      const info = bodyweightInfoFor(exercise.name);
+      const usesBodyweight = Boolean(info) && includeBodyweight;
+      if (usesBodyweight) matrix.usesBodyweight = true;
+      const factor = usesBodyweight ? Math.max(0, info?.defaultFactor ?? 0) : 0;
+      const bodyWeightKg = usesBodyweight
+        ? Math.max(0, Number(exercise.bodyWeightKg) || bodyWeightAt(options.user, timestamp))
+        : 0;
+      let workoutTonnage = 0;
+
+      for (const set of exercise.sets || []) {
+        const reps = Math.max(0, Math.round(Number(set.reps) || 0));
+        const weight = Math.max(0, Number(set.weight) || 0);
+        if (reps <= 0 || (weight <= 0 && !usesBodyweight)) continue;
+        const fullLoad = round1(usesBodyweight ? bodyWeightKg * factor + weight : weight);
+        if (fullLoad <= 0) continue;
+        const recordWeight = usesBodyweight ? round1(weight) : round1(weight);
+        workoutTonnage += fullLoad * reps;
+        matrix.variantName = exerciseDisplayName(exercise.name);
+
+        const base = {
+          timestamp,
+          dateKey,
+          workoutId: workout.id,
+          workoutTitle: workout.title || 'Тренировка',
+          setId: set.id,
+          isKey: Boolean(set.isKey),
+        };
+
+        const weightEvent = matrix.weightForReps[reps];
+        if (!weightEvent || recordWeight > weightEvent.value) {
+          matrix.weightForReps[reps] = {
+            ...base,
+            id: `${workout.id}_${set.id}_weight_${reps}`,
+            type: 'weight_for_reps',
+            value: recordWeight,
+            reps,
+            weight: recordWeight,
+          };
+        }
+
+        const repsEvent = matrix.repsAtWeight[recordWeight];
+        if (!repsEvent || reps > repsEvent.value) {
+          matrix.repsAtWeight[recordWeight] = {
+            ...base,
+            id: `${workout.id}_${set.id}_reps_${recordWeight}`,
+            type: 'reps_at_weight',
+            value: reps,
+            reps,
+            weight: recordWeight,
+          };
+        }
+
+        if (info?.supportsOneRepMax !== false) {
+          const oneRepMax = round1(calculateOneRepMax(fullLoad, reps).honestConsensus);
+          if (!matrix.oneRepMax || oneRepMax > matrix.oneRepMax.value) {
+            matrix.oneRepMax = {
+              ...base,
+              id: `${workout.id}_${set.id}_1rm`,
+              type: 'one_rep_max',
+              value: oneRepMax,
+              reps,
+              weight: round1(fullLoad),
+            };
+          }
+        }
+
+        if (!matrix.maxLoad || fullLoad > matrix.maxLoad.value) {
+          matrix.maxLoad = {
+            ...base,
+            id: `${workout.id}_${set.id}_max_load`,
+            type: 'max_load',
+            value: fullLoad,
+            reps,
+            weight: round1(fullLoad),
+          };
+        }
+      }
+
+      if (workoutTonnage > 0) {
+        const tonnage = round1(workoutTonnage);
+        if (!matrix.tonnage || tonnage > matrix.tonnage.value) {
+          matrix.tonnage = {
+            timestamp,
+            dateKey,
+            workoutId: workout.id,
+            workoutTitle: workout.title || 'Тренировка',
+            id: `${workout.id}_tonnage`,
+            type: 'tonnage',
+            value: tonnage,
+          };
+        }
+      }
+    }
+  }
+
+  matrix.lastUpdatedAt = Math.max(
+    matrix.lastUpdatedAt,
+    matrix.oneRepMax?.timestamp || 0,
+    matrix.tonnage?.timestamp || 0,
+    ...Object.values(matrix.weightForReps).map((event) => event.timestamp),
+  );
+  return matrix;
+}
+
+export function formatRecordEvent(event: RecordEvent | undefined): string {
+  if (!event) return '—';
+  switch (event.type) {
+    case 'weight_for_reps':
+      return `${formatProgressNumber(event.value)} кг × ${event.reps} повт.`;
+    case 'reps_at_weight':
+      return `${event.value} повт. × ${formatProgressNumber(event.weight || 0)} кг`;
+    case 'one_rep_max':
+      return `${formatProgressNumber(event.value)} кг (1ПМ)`;
+    case 'tonnage':
+      return event.value >= 1000
+        ? `${formatProgressNumber(event.value / 1000, 2)} т`
+        : `${formatProgressNumber(event.value, 0)} кг`;
+    case 'max_load':
+      return `${formatProgressNumber(event.value)} кг`;
+    default:
+      return formatProgressNumber(event.value);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Кардио и комплексы                                                  */
+/* ------------------------------------------------------------------ */
+
+export function dateKeyToTimestamp(dateKey: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (!match) return Date.now();
+  const local = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0, 0);
+  return Number.isFinite(local.getTime()) ? local.getTime() : Date.now();
+}
+
+export function formatDuration(seconds: number | undefined): string {
+  if (!Number.isFinite(Number(seconds)) || Number(seconds) < 0) return '—';
+  const total = Math.round(Number(seconds));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hours > 0) return `${hours}:${pad(minutes)}:${pad(secs)}`;
+  return `${minutes}:${pad(secs)}`;
+}
+
+/** Принимает «24:10», «1:02:03» или число минут. */
+export function parseDuration(value: string): number {
+  const text = String(value || '').trim();
+  if (!text) return 0;
+  const parts = text.split(':').map((part) => Number(part.replace(',', '.')));
+  if (parts.length === 3 && parts.every((part) => Number.isFinite(part))) {
+    return Math.max(0, Math.round(parts[0] * 3600 + parts[1] * 60 + parts[2]));
+  }
+  if (parts.length === 2 && parts.every((part) => Number.isFinite(part))) {
+    return Math.max(0, Math.round(parts[0] * 60 + parts[1]));
+  }
+  const numeric = Number(text.replace(',', '.'));
+  return Number.isFinite(numeric) ? Math.max(0, Math.round(numeric * 60)) : 0;
+}
+
+export function paceSecPerKm(
+  timeSeconds: number | undefined,
+  distanceM: number | undefined,
+): number | undefined {
+  const time = Number(timeSeconds);
+  const distance = Number(distanceM);
+  if (!Number.isFinite(time) || !Number.isFinite(distance) || time <= 0 || distance <= 0) return undefined;
+  return Math.round((time / (distance / 1000)) * 10) / 10;
+}
+
+export function performancePace(
+  entry: PerformanceEntry | undefined,
+  variant?: ProgressVariant,
+): number | undefined {
+  if (!entry) return undefined;
+  const perKm = entry.paceSecPerKm || paceSecPerKm(entry.timeSeconds, entry.distanceM);
+  if (!perKm) return undefined;
+  return variant?.paceUnit === 'min_100m' ? Math.round((perKm / 10) * 10) / 10 : perKm;
+}
+
+export function formatPace(seconds: number | undefined, unit: 'min_km' | 'min_100m' = 'min_km'): string {
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return '—';
+  const minutes = Math.floor(seconds / 60);
+  const secs = Math.round(seconds % 60);
+  return `${minutes}:${pad(secs)} ${unit === 'min_100m' ? '/100 м' : '/км'}`;
+}
+
+export function performanceTimestamp(entry: PerformanceEntry): number {
+  return parseTimestamp(entry.date) || dateKeyToTimestamp(entry.date) || parseTimestamp(entry.createdAt);
+}
+
+export interface PerformancePoint {
+  id: string;
+  entry: PerformanceEntry;
+  timestamp: number;
+  dateKey: string;
+  dateLabel: string;
+  fullDateLabel: string;
+  timeSeconds?: number;
+  distanceM?: number;
+  pace?: number;
+  rounds?: number;
+}
+
+export function buildPerformanceSeries(
+  entries: PerformanceEntry[],
+  variantId: string,
+  variant?: ProgressVariant,
+  dedupe = true,
+): PerformancePoint[] {
+  const filtered = (entries || []).filter(
+    (entry) => entry.variantId === variantId || (!entry.variantId && entry.variantName === variant?.name),
+  );
+  const seen = new Set<string>();
+  const points: PerformancePoint[] = [];
+  for (const entry of filtered) {
+    if (dedupe) {
+      const signature = `${entry.date}|${entry.timeSeconds || 0}|${entry.distanceM || 0}|${entry.rounds || 0}`;
+      if (seen.has(signature)) continue;
+      seen.add(signature);
+    }
+    const timestamp = performanceTimestamp(entry);
+    points.push({
+      id: entry.id,
+      entry,
+      timestamp,
+      dateKey: entry.date || localDateKey(timestamp),
+      dateLabel: formatDateLabel(timestamp),
+      fullDateLabel: formatFullDateLabel(timestamp),
+      timeSeconds: entry.timeSeconds,
+      distanceM: entry.distanceM,
+      pace: performancePace(entry, variant),
+      rounds: entry.rounds,
+    });
+  }
+  return points.sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id));
+}
+
+export function performanceMetricValue(
+  point: PerformancePoint,
+  metric: PersonalRecordMetric,
+  variant?: ProgressVariant,
+): number {
+  switch (metric) {
+    case 'time':
+    case 'complex_time':
+      return point.timeSeconds || 0;
+    case 'distance':
+      return point.distanceM ? Math.round((point.distanceM / 1000) * 100) / 100 : 0;
+    case 'pace':
+      return point.pace || 0;
+    case 'rounds':
+      return point.rounds || 0;
+    default:
+      return point.timeSeconds || point.distanceM || point.rounds || 0;
+  }
+}
+
+export function defaultRecordMetric(record: PersonalRecord): PersonalRecordMetric {
+  if (record.metric) return record.metric;
+  if (record.category === 'cardio') return 'time';
+  if (record.category === 'complex') return 'complex_time';
+  if (record.category === 'strength') return 'one_rep_max';
+  return 'best_value';
+}
+
+export function isLowerBetterMetric(metric: PersonalRecordMetric, record?: PersonalRecord): boolean {
+  if (typeof record?.isLowerBetter === 'boolean') return record.isLowerBetter;
+  return metric === 'time' || metric === 'pace' || metric === 'complex_time';
+}
+
+export function recordMetricLabel(metric: PersonalRecordMetric): string {
+  switch (metric) {
+    case 'weight_for_reps':
+      return 'Вес на N повторов';
+    case 'reps_at_weight':
+      return 'Повторы на X кг';
+    case 'one_rep_max':
+      return '1ПМ';
+    case 'tonnage':
+      return 'Тоннаж за тренировку';
+    case 'time':
+      return 'Время';
+    case 'distance':
+      return 'Дистанция';
+    case 'pace':
+      return 'Темп';
+    case 'rounds':
+      return 'Раунды';
+    case 'complex_time':
+      return 'Время комплекса';
+    default:
+      return 'Лучшее значение';
+  }
+}
+
+export interface AutoRecordContext {
+  variantId: string;
+  variantName: string;
+  dateKey: string;
+  matrix?: RecordMatrix;
+  tonnage?: number;
+  performance?: PerformanceEntry;
+  /** Для плавания темп хранится в мин/100 м, для остальных — мин/км. */
+  paceUnit?: 'min_km' | 'min_100m';
+  entryId?: string;
+  note?: string;
+}
+
+export interface AutoRecordResult {
+  records: PersonalRecord[];
+  updatedIds: string[];
+}
+
+function pickBestWeightEvent(matrix: RecordMatrix, targetReps?: number): RecordEvent | undefined {
+  if (targetReps && matrix.weightForReps[targetReps]) return matrix.weightForReps[targetReps];
+  return Object.values(matrix.weightForReps).sort((a, b) => b.value - a.value)[0];
+}
+
+function pickBestRepsEvent(matrix: RecordMatrix, targetWeight?: number): RecordEvent | undefined {
+  if (targetWeight && matrix.repsAtWeight[targetWeight]) return matrix.repsAtWeight[targetWeight];
+  return Object.values(matrix.repsAtWeight).sort((a, b) => b.value - a.value)[0];
+}
+
+/**
+ * Обновляет только те рекорды, которые уже есть в профиле.
+ * Новые рекорды из прогресса автоматически не создаются.
+ */
+export function applyAutoRecordUpdates(
+  records: PersonalRecord[],
+  context: AutoRecordContext,
+): AutoRecordResult {
+  const updatedIds: string[] = [];
+  const next = (records || []).map((record) => {
+    if (record.autoUpdate === false) return record;
+    if (context.entryId && (record.linkedEntryIds || []).includes(context.entryId)) return record;
+    const matches =
+      record.variantId === context.variantId ||
+      progressVariantMatchesName(
+        {
+          id: context.variantId,
+          name: context.variantName,
+          kind: 'strength',
+          aliases: [],
+          createdAt: '',
+        },
+        record.title,
+      ) ||
+      canonicalExerciseKey(record.title) === canonicalExerciseKey(context.variantName);
+    if (!matches) return record;
+
+    if (context.performance && record.category === 'strength') return record;
+    if (context.matrix && (record.category === 'cardio' || record.category === 'complex')) return record;
+
+    const metric = defaultRecordMetric(record);
+    let candidate = 0;
+    let valueText = '';
+    let entryId = context.entryId;
+    let entryDateKey = context.dateKey;
+
+    if (context.performance) {
+      const entry = context.performance;
+      entryId = entryId || entry.id;
+      entryDateKey = entry.date || context.dateKey;
+      if (metric === 'time' || metric === 'complex_time') {
+        candidate = entry.timeSeconds || 0;
+        valueText = candidate > 0 ? formatDuration(candidate) : '';
+      } else if (metric === 'distance') {
+        candidate = entry.distanceM ? Math.round((entry.distanceM / 1000) * 100) / 100 : 0;
+        valueText = candidate > 0 ? `${formatProgressNumber(candidate, 2)} км` : '';
+      } else if (metric === 'pace') {
+        const perKm = performancePace(entry);
+        candidate =
+          perKm && context.paceUnit === 'min_100m'
+            ? Math.round((perKm / 10) * 10) / 10
+            : perKm || 0;
+        valueText = candidate > 0 ? formatPace(candidate, context.paceUnit || 'min_km') : '';
+      } else if (metric === 'rounds') {
+        candidate = entry.rounds || 0;
+        valueText = candidate > 0 ? `${candidate} раундов` : '';
+      } else {
+        candidate = performanceMetricValue(
+          {
+            id: entry.id,
+            entry,
+            timestamp: 0,
+            dateKey: entry.date,
+            dateLabel: '',
+            fullDateLabel: '',
+            timeSeconds: entry.timeSeconds,
+            distanceM: entry.distanceM,
+            pace: performancePace(entry),
+            rounds: entry.rounds,
+          },
+          metric,
+        );
+        valueText = formatProgressNumber(candidate);
+      }
+    } else if (context.matrix) {
+      const matrix = context.matrix;
+      let event: RecordEvent | undefined;
+      if (metric === 'one_rep_max') event = matrix.oneRepMax;
+      else if (metric === 'weight_for_reps') event = pickBestWeightEvent(matrix, record.targetReps);
+      else if (metric === 'reps_at_weight') event = pickBestRepsEvent(matrix, record.targetWeightKg);
+      else if (metric === 'tonnage') event = matrix.tonnage;
+      else if (metric === 'best_value') event = matrix.oneRepMax || matrix.maxLoad;
+      if (!event) return record;
+      candidate = event.value;
+      valueText =
+        metric === 'tonnage'
+          ? event.value >= 1000
+            ? `${formatProgressNumber(event.value / 1000, 2)} т`
+            : `${formatProgressNumber(event.value, 0)} кг`
+          : metric === 'reps_at_weight'
+            ? `${event.value} повт. × ${formatProgressNumber(event.weight || 0)} кг`
+            : metric === 'weight_for_reps'
+              ? `${formatProgressNumber(event.value)} кг × ${event.reps} повт.`
+              : `${formatProgressNumber(event.value)} кг (1ПМ)`;
+      entryId = entryId || event.workoutId;
+      entryDateKey = event.dateKey || context.dateKey;
+    }
+
+    if (!candidate || candidate <= 0 || !valueText) return record;
+    const existing = parseRecordNumericValue(record);
+    const lowerBetter = isLowerBetterMetric(metric, record);
+    const improved = existing <= 0 || (lowerBetter ? candidate < existing : candidate > existing);
+    if (!improved) return record;
+
+    updatedIds.push(record.id);
+    return {
+      ...record,
+      currentBest: valueText,
+      numericValue: candidate,
+      recordDate: entryDateKey,
+      linkedEntryIds: entryId
+        ? Array.from(new Set([...(record.linkedEntryIds || []), entryId]))
+        : record.linkedEntryIds,
+      history: [
+        {
+          id: `hist_${Date.now()}_${record.id}`,
+          date: formatFullDateLabel(dateKeyToTimestamp(entryDateKey)),
+          value: valueText,
+          numericValue: candidate,
+          notes: context.note,
+        },
+        ...(record.history || []),
+      ],
+      updatedAt: new Date().toISOString(),
+    };
+  });
+  return { records: next, updatedIds };
+}
+
+/* ------------------------------------------------------------------ */
+/* Создание записей из рекорда профиля                                 */
+/* ------------------------------------------------------------------ */
+
+export interface ParsedRecordPerformance {
+  timeSeconds?: number;
+  distanceM?: number;
+  rounds?: number;
+}
+
+export function parsePerformanceFromRecord(record: PersonalRecord): ParsedRecordPerformance {
+  const text = String(record.currentBest || '').replace(',', '.');
+  const duration = text.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  const timeSeconds = duration
+    ? duration[3]
+      ? Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3])
+      : Number(duration[1]) * 60 + Number(duration[2])
+    : undefined;
+  const distance = text.match(/(\d+(?:\.\d+)?)\s*(км|km|м|m)(?![а-яa-z])/i);
+  const distanceM = distance
+    ? /км|km/i.test(distance[2])
+      ? Math.round(Number(distance[1]) * 1000)
+      : Math.round(Number(distance[1]))
+    : undefined;
+  const rounds = text.match(/(\d+)\s*(раунд|круг)/i);
+  return {
+    timeSeconds,
+    distanceM,
+    rounds: rounds ? Number(rounds[1]) : undefined,
+  };
+}
+
+export function buildPerformanceEntryFromRecord(
+  record: PersonalRecord,
+  variant: ProgressVariant,
+): PerformanceEntry | null {
+  const parsed = parsePerformanceFromRecord(record);
+  if (!parsed.timeSeconds && !parsed.distanceM && !parsed.rounds) return null;
+  const dateKey = record.recordDate || localDateKey(Date.now());
+  return {
+    id: `perf_record_${record.id}_${Date.now()}`,
+    variantId: variant.id,
+    variantName: variant.name,
+    kind: variant.kind === 'complex' ? 'complex' : 'cardio',
+    date: dateKey,
+    timeSeconds: parsed.timeSeconds,
+    distanceM: parsed.distanceM,
+    paceSecPerKm: paceSecPerKm(parsed.timeSeconds, parsed.distanceM),
+    rounds: parsed.rounds,
+    note: record.history?.[0]?.notes,
+    source: 'record',
+    linkedRecordId: record.id,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/** Силовой рекорд профиля превращается в одно-подходную запись прогресса. */
+export function buildWorkoutFromPersonalRecord(
+  record: PersonalRecord,
+  variant: ProgressVariant,
+  user?: UserProfile,
+): WorkoutRecord | null {
+  if (record.category !== 'strength') return null;
+  const text = String(record.currentBest || '').replace(',', '.').trim();
+  const info = bodyweightInfoFor(variant.name);
+  const dateKey = record.recordDate || todayKey();
+  const pair = text.match(/(\d+(?:\.\d+)?)\s*(?:кг|kg)?\s*(?:×|x|\*|на)\s*(\d+)/i);
+  let weight = pair ? Number(pair[1]) : 0;
+  let reps = pair ? Number(pair[2]) : 1;
+
+  if (!pair) {
+    const single = text.match(/(\d+(?:\.\d+)?)\s*(?:кг|kg)/i);
+    if (single) {
+      weight = Number(single[1]);
+      const repsMatch = text.match(/(\d+)\s*(?:повт|раз)/i);
+      reps = repsMatch ? Number(repsMatch[1]) : 1;
+    } else if (info) {
+      // Свой вес: «15 повторов» — это доп. отягощение 0 кг.
+      const repsOnly = text.match(/(\d+)\s*(?:повт|раз)?/);
+      if (!repsOnly) return null;
+      reps = Number(repsOnly[1]);
+      weight = Math.max(0, Number(record.targetWeightKg) || 0);
+    } else if (record.metric === 'reps_at_weight' && record.targetWeightKg) {
+      weight = record.targetWeightKg;
+      reps = parseRecordNumericValue(record) || 1;
+    } else {
+      return null;
+    }
+  }
+
+  if ((!info && weight <= 0) || reps <= 0) return null;
+  const bodyWeightKg = info ? bodyWeightAt(user, dateKeyToTimestamp(dateKey)) : undefined;
+  const workout = buildManualWorkoutRecord({
+    exerciseName: variant.name,
+    dateKey,
+    weight,
+    reps,
+    bodyWeightKg,
+    bodyweightFactor: info?.defaultFactor ?? 0,
+    includeBodyweight: Boolean(info),
+    note: record.history?.[0]?.notes || 'Внесено из личного рекорда',
+    title: `Рекорд профиля: ${variant.name}`,
+  });
+  workout.source = 'record';
+  workout.exercises[0].variantId = variant.id;
+  return workout;
 }

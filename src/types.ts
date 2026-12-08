@@ -292,6 +292,8 @@ export interface CompletedSet {
   actualRestSeconds?: number;
   calculated1RM: number;
   normalizedRepsAt100kg: number;
+  /** Ключевой подход: по умолчанию первый рабочий. В матрицу попадают все. */
+  isKey?: boolean;
 }
 
 export interface ExerciseLog {
@@ -300,6 +302,10 @@ export interface ExerciseLog {
   sets: CompletedSet[];
   notes?: string;
   best1RM?: number;
+  /** Ссылка на реестр вариантов прогресса. */
+  variantId?: string;
+  /** Зафиксированный в записи вес тела для упражнений со своим весом. */
+  bodyWeightKg?: number;
 }
 
 export interface ExerciseComparison {
@@ -323,6 +329,61 @@ export interface WorkoutRecord {
   totalTonnageKg: number;
   status: 'in_progress' | 'completed' | 'abandoned';
   comparisons?: ExerciseComparison[];
+  /** Откуда запись: живая тренировка, ручной ввод, рекорд профиля или ИИ. */
+  source?: 'live' | 'manual' | 'record' | 'full_manual' | 'ai' | 'plan';
+  notes?: string;
+  templateId?: string;
+}
+
+/** Виды вариантов в реестре прогресса. */
+export type ProgressVariantKind = 'strength' | 'bodyweight' | 'cardio' | 'complex';
+
+export type ProgressCardioActivity =
+  | 'running'
+  | 'walking'
+  | 'cycling'
+  | 'swimming'
+  | 'rowing'
+  | 'other';
+
+/**
+ * Вариант прогресса — стабильная сущность вместо свободного текста.
+ * Переименование меняет только имя, история остаётся привязанной к id.
+ */
+export interface ProgressVariant {
+  id: string;
+  name: string;
+  kind: ProgressVariantKind;
+  aliases: string[];
+  activity?: ProgressCardioActivity;
+  /** Для бега — мин/км, для плавания — мин/100 м. */
+  paceUnit?: 'min_km' | 'min_100m';
+  /** Для кардио/комплексов, где меньшее значение лучше (время, темп). */
+  isLowerBetter?: boolean;
+  isCustom?: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+/**
+ * Отдельная запись кардио или комплекса. Силовые живут в WorkoutRecord,
+ * чтобы не дублировать подходы и тоннаж.
+ */
+export interface PerformanceEntry {
+  id: string;
+  variantId: string;
+  variantName: string;
+  kind: 'cardio' | 'complex';
+  /** Локальная дата YYYY-MM-DD. */
+  date: string;
+  timeSeconds?: number;
+  distanceM?: number;
+  paceSecPerKm?: number;
+  rounds?: number;
+  note?: string;
+  source: 'manual' | 'record';
+  linkedRecordId?: string;
+  createdAt: string;
 }
 
 export interface PlannedExercise {
@@ -641,6 +702,18 @@ export interface RecordHistoryItem {
   notes?: string;
 }
 
+export type PersonalRecordMetric =
+  | 'weight_for_reps'
+  | 'reps_at_weight'
+  | 'one_rep_max'
+  | 'tonnage'
+  | 'time'
+  | 'distance'
+  | 'pace'
+  | 'rounds'
+  | 'complex_time'
+  | 'best_value';
+
 export interface PersonalRecord {
   id: string;
   title: string; // "Жим штанги лежа", "Забег 5 км", "Комплекс: 100 отжиманий + 50 подтягиваний"
@@ -650,6 +723,21 @@ export interface PersonalRecord {
   /** Числовая оценка лучшего результата (расчётный максимум или повторы). */
   numericValue?: number;
   history: RecordHistoryItem[];
+  /** Что именно измеряет рекорд: вес на N, повторы на X, 1ПМ, тоннаж, время и т.д. */
+  metric?: PersonalRecordMetric;
+  /** Связь с реестром вариантов прогресса. */
+  variantId?: string;
+  /** Целевые повторения для веса на N и целевой вес для повторов на X. */
+  targetReps?: number;
+  targetWeightKg?: number;
+  /** Дата установления текущего рекорда: YYYY-MM-DD. */
+  recordDate?: string;
+  /** Автоматически обновлять из новых тренировок. */
+  autoUpdate?: boolean;
+  /** Меньше — лучше (время, темп). */
+  isLowerBetter?: boolean;
+  /** Записи прогресса, из которых собран рекорд: защита от дублей. */
+  linkedEntryIds?: string[];
   isPublic?: boolean;
   authorName?: string;
   authorUsername?: string;

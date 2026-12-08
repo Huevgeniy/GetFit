@@ -231,6 +231,27 @@ const manualPull = progress.buildManualWorkoutRecord({
 check('ручная запись с весом тела', manualPull.totalTonnageKg === 450, String(manualPull.totalTonnageKg));
 check('ручная запись с весом тела даёт 1ПМ', manualPull.exercises[0].best1RM > 90);
 
+const manualPushup = progress.buildManualWorkoutRecord({
+  exerciseName: 'Отжимания от пола',
+  dateKey: '2026-01-20',
+  weight: 0,
+  reps: 20,
+  bodyWeightKg: 80,
+  bodyweightFactor: 0.65,
+  includeBodyweight: true,
+});
+check(
+  'ручная запись отжиманий не считает 1ПМ',
+  manualPushup.exercises[0].sets[0].calculated1RM === 0 &&
+    manualPushup.exercises[0].best1RM === undefined,
+  String(manualPushup.exercises[0].best1RM),
+);
+check(
+  'ручная запись отжиманий считает тоннаж по 65% веса',
+  manualPushup.totalTonnageKg === 1040,
+  String(manualPushup.totalTonnageKg),
+);
+
 const rmRecord = progress.buildOneRepMaxWorkoutRecord({
   exerciseName: 'Подтягивания',
   oneRepMaxKg: 120,
@@ -303,6 +324,517 @@ check(
   'дата берётся из date, если нет ISO-полей',
   progress.workoutTimestamp(dateOnly) === Date.parse('2026-03-01'),
   String(progress.workoutTimestamp(dateOnly)),
+);
+
+/* 8. Матрица рекордов и ключевой подход */
+const matrixWorkout = workout({
+  id: 'matrix',
+  date: '2026-02-10T10:00:00.000Z',
+  exercises: [
+    exercise('Жим лёжа', [set('m1', 100, 5), set('m2', 90, 8), set('m3', 110, 3)]),
+  ],
+});
+const benchMatrix = progress.buildRecordMatrix([matrixWorkout], 'Жим лёжа', {
+  user: { currentWeight: 80 },
+});
+check(
+  'матрица: вес на 5 повторов',
+  benchMatrix.weightForReps[5]?.value === 100,
+  String(benchMatrix.weightForReps[5]?.value),
+);
+check('матрица: вес на 8 повторов', benchMatrix.weightForReps[8]?.value === 90);
+check('матрица: вес на 3 повтора — лучший', benchMatrix.weightForReps[3]?.value === 110);
+check('матрица: повторы на 100 кг', benchMatrix.repsAtWeight[100]?.value === 5);
+check(
+  'матрица: 1ПМ рассчитан и выше рабочего веса',
+  benchMatrix.oneRepMax?.value > 110,
+  String(benchMatrix.oneRepMax?.value),
+);
+check(
+  'матрица: тоннаж за тренировку',
+  benchMatrix.tonnage?.value === 100 * 5 + 90 * 8 + 110 * 3,
+  String(benchMatrix.tonnage?.value),
+);
+check('матрица: максимальная нагрузка', benchMatrix.maxLoad?.value === 110);
+
+const singleSetWorkout = workout({
+  id: 'single',
+  date: '2026-02-11T10:00:00.000Z',
+  exercises: [exercise('Жим лёжа', [set('s1', 100, 5)])],
+});
+const singleSetMatrix = progress.buildRecordMatrix([singleSetWorkout], 'Жим лёжа');
+check(
+  'один подход обновляет вес, повторы, 1ПМ и максимум',
+  singleSetMatrix.weightForReps[5]?.setId === 's1' &&
+    singleSetMatrix.repsAtWeight[100]?.setId === 's1' &&
+    singleSetMatrix.oneRepMax?.setId === 's1' &&
+    singleSetMatrix.maxLoad?.setId === 's1',
+);
+
+const keyWorkout = workout({
+  id: 'key',
+  date: '2026-02-12T10:00:00.000Z',
+  exercises: [
+    exercise('Жим лёжа', [{ ...set('k1', 100, 5), isKey: true }, set('k2', 90, 8)]),
+  ],
+});
+const keyPoint = progress.buildExerciseSeries([keyWorkout], 'Жим лёжа', {
+  user: { currentWeight: 80 },
+})[0];
+check('ключевой подход — первый рабочий по умолчанию', keyPoint.keySetId === 'k1');
+const keyMatrix = progress.buildRecordMatrix([keyWorkout], 'Жим лёжа');
+check(
+  'в матрицу попадают все рабочие подходы',
+  keyMatrix.weightForReps[5]?.value === 100 && keyMatrix.weightForReps[8]?.value === 90,
+);
+check(
+  'серия отмечает ключевой подход отдельно',
+  keyPoint.keySetWeight === 100 && keyPoint.keySetLoadKg === 100,
+);
+
+const bodyweightMatrix = progress.buildRecordMatrix([pullWorkout], 'Подтягивания', {
+  user: bodyUser,
+});
+check(
+  'свой вес: рекорд по весу — доп. отягощение',
+  bodyweightMatrix.weightForReps[5]?.value === 10,
+  String(bodyweightMatrix.weightForReps[5]?.value),
+);
+check('свой вес: повторы считаются по добавке', bodyweightMatrix.repsAtWeight[10]?.value === 5);
+check(
+  'свой вес: 1ПМ — полная нагрузка',
+  bodyweightMatrix.oneRepMax?.value > 90,
+  String(bodyweightMatrix.oneRepMax?.value),
+);
+check('свой вес: матрица помечена usesBodyweight', bodyweightMatrix.usesBodyweight === true);
+check(
+  'свой вес: тоннаж по полной нагрузке',
+  bodyweightMatrix.tonnage?.value === 810,
+  String(bodyweightMatrix.tonnage?.value),
+);
+
+const pushupWorkout = workout({
+  id: 'push',
+  date: '2026-02-13T10:00:00.000Z',
+  exercises: [exercise('Отжимания от пола', [set('u1', 10, 20)])],
+});
+const pushupMatrix = progress.buildRecordMatrix([pushupWorkout], 'Отжимания от пола', {
+  user: { currentWeight: 80 },
+});
+check('отжимания: 1ПМ не считается', pushupMatrix.oneRepMax === undefined);
+check('отжимания: вес на 20 повторов — доп. вес', pushupMatrix.weightForReps[20]?.value === 10);
+
+/* 9. Реестр вариантов: переименование и объединение */
+const renamedWorkout = workout({
+  id: 'renamed',
+  date: '2026-03-05T10:00:00.000Z',
+  exercises: [exercise('Жим гантелей лёжа', [set('r1', 40, 10)])],
+});
+const renamedVariant = {
+  ...progress.createProgressVariant('Жим гантелей лёжа', 'strength'),
+  name: 'Жим штанги лёжа',
+  aliases: ['Жим гантелей лёжа'],
+};
+check(
+  'переименование сохраняет историю по алиасу',
+  progress.buildExerciseSeries([renamedWorkout], renamedVariant.name, {
+    aliases: renamedVariant.aliases,
+  }).length === 1,
+);
+check(
+  'вариант находится по старому названию',
+  progress.resolveProgressVariant([renamedVariant], 'Жим гантелей лёжа')?.id ===
+    renamedVariant.id,
+);
+
+const orphanWorkout = workout({
+  id: 'orphan',
+  date: '2026-03-06T10:00:00.000Z',
+  exercises: [
+    { ...exercise('Совсем другое имя', [set('o1', 50, 6)]), variantId: renamedVariant.id },
+  ],
+});
+check(
+  'старые записи находятся по variantId даже без совпадения имени',
+  progress.buildExerciseSeries([orphanWorkout], renamedVariant.name, {
+    variantId: renamedVariant.id,
+  }).length === 1,
+);
+
+const mergeTarget = progress.createProgressVariant('Жим штанги лёжа', 'strength');
+const mergeSource = progress.createProgressVariant('Жим гантелей лёжа', 'strength');
+const mergedVariants = progress.mergeProgressVariants(
+  [mergeTarget, mergeSource],
+  mergeTarget.id,
+  mergeSource.id,
+);
+check(
+  'объединение убирает исходный вариант',
+  mergedVariants.length === 1 && mergedVariants[0].id === mergeTarget.id,
+  String(mergedVariants.length),
+);
+check(
+  'объединение добавляет имя источника в алиасы',
+  mergedVariants[0].aliases.includes('Жим гантелей лёжа'),
+);
+const mergedMatrix = progress.buildRecordMatrix([renamedWorkout], mergedVariants[0].name, {
+  aliases: mergedVariants[0].aliases,
+  variantId: mergedVariants[0].id,
+});
+check(
+  'объединение сохраняет записи источника',
+  mergedMatrix.weightForReps[10]?.value === 40,
+  String(mergedMatrix.weightForReps[10]?.value),
+);
+
+const registry = progress.mergeProgressVariantRegistry(
+  [mergeTarget],
+  [progress.createProgressVariant('Жим лёжа', 'strength')],
+);
+check('реестр склеивает дубли по названию', registry.length === 1, String(registry.length));
+check(
+  'вариант находится по id',
+  progress.resolveProgressVariant(registry, mergeTarget.id)?.id === mergeTarget.id,
+);
+
+/* 10. Кардио и комплексы */
+check('темп 5 км за 25 минут — 5:00/км', progress.paceSecPerKm(1500, 5000) === 300);
+check('длительность форматируется', progress.formatDuration(3723) === '1:02:03');
+check('длительность разбирается из строки', progress.parseDuration('1:02:03') === 3723);
+check('минуты и секунды разбираются', progress.parseDuration('24:10') === 1450);
+check('минуты без секунд разбираются', progress.parseDuration('5') === 300);
+
+const defaultSwimVariant = progress.createProgressVariant('Плавание', 'cardio');
+check(
+  'новое плавание получает темп на 100 м и «меньше = лучше»',
+  defaultSwimVariant.paceUnit === 'min_100m' && defaultSwimVariant.isLowerBetter === true,
+  `${defaultSwimVariant.paceUnit}/${defaultSwimVariant.isLowerBetter}`,
+);
+
+const swimVariant = progress.createProgressVariant('Плавание 1 км', 'cardio', {
+  activity: 'swimming',
+  paceUnit: 'min_100m',
+  isLowerBetter: true,
+});
+const swimEntry = {
+  id: 'swim1',
+  variantId: swimVariant.id,
+  variantName: swimVariant.name,
+  kind: 'cardio',
+  date: '2026-02-02',
+  timeSeconds: 1200,
+  distanceM: 1000,
+  source: 'manual',
+  createdAt: '',
+};
+check(
+  'плавание: темп пересчитывается на 100 м',
+  progress.performancePace(swimEntry, swimVariant) === 120,
+  String(progress.performancePace(swimEntry, swimVariant)),
+);
+check('темп форматируется с единицей', progress.formatPace(120, 'min_100m') === '2:00 /100 м');
+
+const runVariant = progress.createProgressVariant('Бег 5 км', 'cardio', {
+  activity: 'running',
+  paceUnit: 'min_km',
+  isLowerBetter: true,
+});
+const performanceSeries = progress.buildPerformanceSeries(
+  [
+    swimEntry,
+    { ...swimEntry, id: 'swim-dup' },
+    { ...swimEntry, id: 'swim2', date: '2026-03-02', timeSeconds: 1500 },
+  ],
+  swimVariant.id,
+  swimVariant,
+);
+check(
+  'кардио-серия сортируется и склеивает дубли',
+  performanceSeries.length === 2 &&
+    performanceSeries[0].id === 'swim1' &&
+    performanceSeries[1].id === 'swim2',
+  performanceSeries.map((point) => point.id).join(','),
+);
+check(
+  'кардио-метрика дистанции — в километрах',
+  progress.performanceMetricValue(performanceSeries[0], 'distance') === 1,
+);
+
+/* 11. Автообновление рекордов профиля */
+const strengthRecord = (overrides) => ({
+  id: 'rec_strength',
+  title: 'Жим лёжа',
+  category: 'strength',
+  currentBest: '90 кг × 5',
+  numericValue: 90,
+  history: [],
+  createdAt: '',
+  updatedAt: '',
+  ...overrides,
+});
+const autoContext = {
+  variantId: 'var_strength_test',
+  variantName: 'Жим лёжа',
+  dateKey: '2026-02-10',
+  matrix: benchMatrix,
+};
+const autoWeight = progress.applyAutoRecordUpdates(
+  [strengthRecord({ metric: 'weight_for_reps', targetReps: 5 })],
+  autoContext,
+);
+check(
+  'автообновление: вес на N повторов',
+  autoWeight.records[0].numericValue === 100 && autoWeight.records[0].currentBest.includes('100'),
+  autoWeight.records[0].currentBest,
+);
+check(
+  'автообновление: дата рекорда обновляется',
+  autoWeight.records[0].recordDate === '2026-02-10',
+);
+check(
+  'автообновление: рекорд связывается с тренировкой',
+  autoWeight.records[0].linkedEntryIds.includes('matrix'),
+);
+
+const autoOlder = progress.applyAutoRecordUpdates(
+  [strengthRecord({ metric: 'weight_for_reps', targetReps: 5 })],
+  { ...autoContext, dateKey: '2026-03-15' },
+);
+check(
+  'автообновление: дата берётся из события, а не из даты новой записи',
+  autoOlder.records[0].recordDate === '2026-02-10',
+  String(autoOlder.records[0].recordDate),
+);
+
+const autoReps = progress.applyAutoRecordUpdates(
+  [
+    strengthRecord({
+      metric: 'reps_at_weight',
+      targetWeightKg: 100,
+      currentBest: '4 повт. × 100 кг',
+      numericValue: 4,
+    }),
+  ],
+  autoContext,
+);
+check(
+  'автообновление: повторы на X кг',
+  autoReps.records[0].numericValue === 5,
+  String(autoReps.records[0].numericValue),
+);
+
+const autoOneRm = progress.applyAutoRecordUpdates(
+  [strengthRecord({ metric: 'one_rep_max', currentBest: '100 кг (1ПМ)', numericValue: 100 })],
+  autoContext,
+);
+check(
+  'автообновление: 1ПМ',
+  autoOneRm.records[0].numericValue > 110,
+  String(autoOneRm.records[0].numericValue),
+);
+
+const autoTonnage = progress.applyAutoRecordUpdates(
+  [strengthRecord({ metric: 'tonnage', currentBest: '400 кг', numericValue: 400 })],
+  autoContext,
+);
+check(
+  'автообновление: тоннаж',
+  autoTonnage.records[0].numericValue === 1550,
+  String(autoTonnage.records[0].numericValue),
+);
+
+const autoDisabled = progress.applyAutoRecordUpdates(
+  [strengthRecord({ metric: 'one_rep_max', numericValue: 100, autoUpdate: false })],
+  autoContext,
+);
+check(
+  'автообновление выключено — рекорд не меняется',
+  autoDisabled.records[0].numericValue === 100 && autoDisabled.updatedIds.length === 0,
+);
+const autoEmpty = progress.applyAutoRecordUpdates([], autoContext);
+check(
+  'новые рекорды автоматически не создаются',
+  autoEmpty.records.length === 0 && autoEmpty.updatedIds.length === 0,
+);
+
+const runPersonalRecord = {
+  id: 'rec_run',
+  title: 'Бег 5 км',
+  category: 'cardio',
+  metric: 'time',
+  currentBest: '25:00',
+  numericValue: 1500,
+  history: [],
+  createdAt: '',
+  updatedAt: '',
+};
+const cardioContext = {
+  variantId: runVariant.id,
+  variantName: runVariant.name,
+  dateKey: '2026-02-01',
+  performance: {
+    id: 'perf1',
+    variantId: runVariant.id,
+    variantName: runVariant.name,
+    kind: 'cardio',
+    date: '2026-02-01',
+    timeSeconds: 1400,
+    distanceM: 5000,
+    source: 'manual',
+    createdAt: '',
+  },
+};
+const autoCardio = progress.applyAutoRecordUpdates([runPersonalRecord], {
+  ...cardioContext,
+  entryId: 'perf1',
+});
+check(
+  'автообновление: меньшее время лучше',
+  autoCardio.records[0].numericValue === 1400 && autoCardio.records[0].currentBest === '23:20',
+  autoCardio.records[0].currentBest,
+);
+check(
+  'автообновление: кардио-рекорд связан с записью',
+  autoCardio.records[0].linkedEntryIds.includes('perf1'),
+);
+const autoCardioSlower = progress.applyAutoRecordUpdates([runPersonalRecord], {
+  ...cardioContext,
+  entryId: 'perf2',
+  performance: { ...cardioContext.performance, id: 'perf2', timeSeconds: 1600 },
+});
+check(
+  'автообновление: большее время не улучшает рекорд',
+  autoCardioSlower.records[0].numericValue === 1500 && autoCardioSlower.updatedIds.length === 0,
+);
+const autoCardioDuplicate = progress.applyAutoRecordUpdates(
+  [{ ...autoCardio.records[0] }],
+  { ...cardioContext, entryId: 'perf1' },
+);
+check(
+  'повторная запись не дублирует историю',
+  autoCardioDuplicate.updatedIds.length === 0 &&
+    autoCardioDuplicate.records[0].history.length === 1,
+);
+const autoCrossCategory = progress.applyAutoRecordUpdates(
+  [strengthRecord({ metric: 'one_rep_max', numericValue: 100 })],
+  { ...cardioContext, performance: cardioContext.performance },
+);
+check(
+  'кардио не обновляет силовой рекорд',
+  autoCrossCategory.records[0].numericValue === 100,
+);
+const autoMatrixOnCardio = progress.applyAutoRecordUpdates(
+  [runPersonalRecord],
+  { ...autoContext, variantId: runVariant.id, variantName: runVariant.name },
+);
+check('силовая тренировка не обновляет кардио-рекорд', autoMatrixOnCardio.updatedIds.length === 0);
+
+/* 12. Создание записей из рекордов профиля */
+const runResultRecord = {
+  id: 'rec_run_result',
+  title: 'Бег 5 км',
+  category: 'cardio',
+  metric: 'time',
+  currentBest: '24:10, 5 км, 2 раунда',
+  numericValue: 1450,
+  recordDate: '2026-03-03',
+  history: [],
+  createdAt: '',
+  updatedAt: '',
+};
+const runEntry = progress.buildPerformanceEntryFromRecord(runResultRecord, runVariant);
+check(
+  'рекорд кардио создаёт запись с временем, дистанцией и раундами',
+  runEntry &&
+    runEntry.timeSeconds === 1450 &&
+    runEntry.distanceM === 5000 &&
+    runEntry.rounds === 2 &&
+    runEntry.paceSecPerKm === 290,
+  JSON.stringify(runEntry),
+);
+check(
+  'рекорд кардио датируется днём внесения',
+  runEntry?.date === '2026-03-03',
+  String(runEntry?.date),
+);
+check('рекорд кардио помечен источником', runEntry?.source === 'record');
+
+const complexVariant = progress.createProgressVariant('Комплекс: 100 отжиманий', 'complex', {
+  isLowerBetter: true,
+});
+const complexEntry = progress.buildPerformanceEntryFromRecord(
+  {
+    ...runResultRecord,
+    id: 'rec_complex',
+    title: complexVariant.name,
+    category: 'complex',
+    currentBest: '12:30',
+  },
+  complexVariant,
+);
+check(
+  'рекорд комплекса создаёт запись комплекса',
+  complexEntry?.kind === 'complex' && complexEntry?.timeSeconds === 750,
+  JSON.stringify(complexEntry),
+);
+
+const strengthFromRecord = progress.buildWorkoutFromPersonalRecord(
+  {
+    ...runPersonalRecord,
+    id: 'rec_bench',
+    title: 'Жим лёжа',
+    category: 'strength',
+    currentBest: '120 кг × 3',
+    recordDate: '2026-01-05',
+  },
+  progress.createProgressVariant('Жим штанги лёжа', 'strength'),
+  { currentWeight: 80 },
+);
+check(
+  'силовой рекорд создаёт одно-подходную запись',
+  strengthFromRecord?.exercises[0].sets[0].weight === 120 &&
+    strengthFromRecord?.exercises[0].sets[0].reps === 3,
+  JSON.stringify(strengthFromRecord?.exercises[0].sets[0]),
+);
+check(
+  'запись из рекорда помечена источником и датой',
+  strengthFromRecord?.source === 'record' &&
+    Boolean(strengthFromRecord) &&
+    progress.localDateKey(Date.parse(strengthFromRecord.startedAt)) === '2026-01-05',
+  strengthFromRecord?.startedAt,
+);
+check(
+  'запись из рекорда помнит вариант',
+  strengthFromRecord?.exercises[0].variantId ===
+    progress.progressVariantId('Жим штанги лёжа', 'strength'),
+);
+
+const bodyweightFromRecord = progress.buildWorkoutFromPersonalRecord(
+  {
+    ...runPersonalRecord,
+    id: 'rec_pull',
+    title: 'Подтягивания',
+    category: 'strength',
+    currentBest: '15 повт.',
+    recordDate: '2026-01-06',
+  },
+  progress.createProgressVariant('Подтягивания', 'strength'),
+  { currentWeight: 80 },
+);
+check(
+  'рекорд своего веса создаёт запись с повторами',
+  bodyweightFromRecord?.exercises[0].sets[0].reps === 15 &&
+    bodyweightFromRecord?.exercises[0].sets[0].weight === 0,
+  JSON.stringify(bodyweightFromRecord?.exercises[0].sets[0]),
+);
+check(
+  'в записи своего веса зафиксирован вес тела',
+  bodyweightFromRecord?.exercises[0].bodyWeightKg === 80,
+  String(bodyweightFromRecord?.exercises[0].bodyWeightKg),
+);
+check(
+  'кардио-рекорд не создаёт силовую тренировку',
+  progress.buildWorkoutFromPersonalRecord(runPersonalRecord, runVariant) === null,
 );
 
 if (failures > 0) {

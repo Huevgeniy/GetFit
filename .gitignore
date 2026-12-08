@@ -29,6 +29,7 @@ bun.lock
 .tmp-body/
 .tmp-features/
 .tmp-micronutrients/
+.tmp-progress/
 
 # Python
 __pycache__/

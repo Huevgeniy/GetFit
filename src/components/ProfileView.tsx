@@ -35,11 +35,20 @@ import {
   RotateCcw,
   Layers
 } from 'lucide-react';
-import { UserProfile, Achievement, InBodyRecord, PersonalRecord, RecordHistoryItem, FriendBattle, AiProvidersInfo } from '../types';
+import { UserProfile, Achievement, InBodyRecord, PersonalRecord, PersonalRecordMetric, ProgressVariant, ProgressVariantKind, RecordHistoryItem, FriendBattle, AiProvidersInfo } from '../types';
 import { InBodyTracker } from './InBodyTracker';
 import { FriendsAndBattlesView } from './FriendsAndBattlesView';
 import { ACTIVITY_LEVELS } from '../lib/nutritionTargets';
 import { hapticImpact, hapticNotify } from '../lib/telegram';
+import {
+  dateKeyToTimestamp,
+  defaultRecordMetric,
+  formatFullDateLabel,
+  parseRecordNumericValue,
+  recordMetricLabel,
+  resolveProgressVariant,
+  todayKey as todayDateKey,
+} from '../lib/progress';
 import { exportDiaryCsv, testNotification } from '../lib/api';
 import { FEATURES, FeatureKey, getFeatureFlags, isAdvancedMode } from '../lib/features';
 import { TourId } from '../lib/tours';
@@ -51,9 +60,14 @@ interface ProfileViewProps {
   user: UserProfile;
   achievements: Achievement[];
   personalRecords: PersonalRecord[];
+  progressVariants?: ProgressVariant[];
   onUpdateUser: (updated: Partial<UserProfile>) => void;
   onAddPersonalRecord: (record: PersonalRecord) => void;
-  onUpdatePersonalRecord: (recordId: string, newValue: string, notes?: string) => void;
+  onUpdatePersonalRecord: (
+    recordId: string,
+    update: string | Partial<PersonalRecord>,
+    notes?: string,
+  ) => void;
   onShareRecordToCommunity: (record: PersonalRecord) => void;
   onResetAllData: () => void;
   onExportData?: () => Promise<{ ok: boolean; size?: number; text?: string; error?: string }> | void;
@@ -77,6 +91,19 @@ interface ProfileViewProps {
   initialTab?: ProfileTab;
 }
 
+const RECORD_METRICS: Array<{ id: PersonalRecordMetric; label: string }> = [
+  { id: 'weight_for_reps', label: 'Вес на N повторов' },
+  { id: 'reps_at_weight', label: 'Повторы на X кг' },
+  { id: 'one_rep_max', label: '1ПМ' },
+  { id: 'tonnage', label: 'Тоннаж' },
+  { id: 'time', label: 'Время' },
+  { id: 'distance', label: 'Дистанция' },
+  { id: 'pace', label: 'Темп' },
+  { id: 'rounds', label: 'Раунды' },
+  { id: 'complex_time', label: 'Время комплекса' },
+  { id: 'best_value', label: 'Лучшее значение' },
+];
+
 const AVAILABLE_DISCIPLINES = [
   { id: 'powerlifting', label: 'Пауэрлифтинг (WRPF)', icon: '🏋️', desc: 'Жим, присед, становая тяга' },
   { id: 'streetlifting', label: 'Стритлифтинг (WSF)', icon: '⛓️', desc: 'Подтягивания и брусья с весом' },
@@ -92,6 +119,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   user,
   achievements,
   personalRecords,
+  progressVariants = [],
   onUpdateUser,
   onAddPersonalRecord,
   onUpdatePersonalRecord,
@@ -333,6 +361,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [showAddRecordModal, setShowAddRecordModal] = useState(false);
   const [recordTitle, setRecordTitle] = useState('');
   const [recordCategory, setRecordCategory] = useState<PersonalRecord['category']>('strength');
+  const [recordMetric, setRecordMetric] = useState<PersonalRecordMetric>('one_rep_max');
+  const [recordTargetReps, setRecordTargetReps] = useState('');
+  const [recordTargetWeight, setRecordTargetWeight] = useState('');
+  const [recordDate, setRecordDate] = useState(todayDateKey());
+  const [recordAutoUpdate, setRecordAutoUpdate] = useState(true);
   const [recordValue, setRecordValue] = useState('');
   const [recordNotes, setRecordNotes] = useState('');
   const [expandedRecordId, setExpandedRecordId] = useState<string | null>(null);
@@ -454,16 +487,32 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   };
 
   const createNewRecordDirectly = () => {
+    const value = recordValue.trim();
+    const variant = resolveProgressVariant(progressVariants, recordTitle.trim());
     const newRec: PersonalRecord = {
       id: `rec_${Date.now()}`,
       title: recordTitle.trim(),
       category: recordCategory,
-      currentBest: recordValue.trim(),
+      currentBest: value,
+      numericValue: parseRecordNumericValue({ currentBest: value } as PersonalRecord),
+      metric: recordMetric,
+      targetReps:
+        recordMetric === 'weight_for_reps' && Number(recordTargetReps) > 0
+          ? Number(recordTargetReps)
+          : undefined,
+      targetWeightKg:
+        recordMetric === 'reps_at_weight' && Number(recordTargetWeight) > 0
+          ? Number(recordTargetWeight)
+          : undefined,
+      recordDate: recordDate || todayDateKey(),
+      autoUpdate: recordAutoUpdate,
+      variantId: variant?.id,
       history: [
         {
           id: `hist_${Date.now()}`,
-          date: new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }),
-          value: recordValue.trim(),
+          date: formatFullDateLabel(dateKeyToTimestamp(recordDate || todayDateKey())),
+          value,
+          numericValue: parseRecordNumericValue({ currentBest: value } as PersonalRecord),
           notes: recordNotes.trim() || undefined,
         },
       ],
@@ -479,16 +528,34 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setRecordTitle('');
     setRecordValue('');
     setRecordNotes('');
+    setRecordDate(todayDateKey());
+    setRecordAutoUpdate(true);
+    setRecordTargetReps('');
+    setRecordTargetWeight('');
   };
 
   const confirmUpdateExistingRecord = () => {
     if (!matchingExistingRecord) return;
-    onUpdatePersonalRecord(matchingExistingRecord.id, recordValue.trim(), recordNotes.trim() || undefined);
+    const value = recordValue.trim();
+    onUpdatePersonalRecord(
+      matchingExistingRecord.id,
+      {
+        currentBest: value,
+        numericValue: parseRecordNumericValue({ currentBest: value } as PersonalRecord),
+        recordDate: recordDate || todayDateKey(),
+        autoUpdate: recordAutoUpdate,
+      },
+      recordNotes.trim() || undefined,
+    );
     setShowAddRecordModal(false);
     setMatchingExistingRecord(null);
     setRecordTitle('');
     setRecordValue('');
     setRecordNotes('');
+    setRecordDate(todayDateKey());
+    setRecordAutoUpdate(true);
+    setRecordTargetReps('');
+    setRecordTargetWeight('');
   };
 
   const isGoalReached = user?.currentWeight > 0 && user?.currentWeight === user?.targetWeight;
@@ -1435,6 +1502,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             (побит: {rec.history[0]?.date || 'сегодня'})
                           </span>
                         </div>
+                        <div className="flex flex-wrap items-center gap-x-2 text-[9px] text-slate-500">
+                          <span>{recordMetricLabel(defaultRecordMetric(rec))}</span>
+                          <span>·</span>
+                          <span>{rec.recordDate || 'дата не указана'}</span>
+                          <span>·</span>
+                          <span
+                            className={
+                              rec.autoUpdate === false ? 'text-rose-300/70' : 'text-emerald-400/70'
+                            }
+                          >
+                            {rec.autoUpdate === false
+                              ? 'автообновление выкл.'
+                              : 'автообновление вкл.'}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-2">
@@ -1459,6 +1541,99 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     {/* Expandable History Drawer */}
                     {isExpanded && (
                       <div className="px-3.5 pb-3.5 pt-1 border-t border-[#1b2532] bg-[#0b1016] space-y-2 text-xs">
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="block">
+                            <span className="text-[9px] uppercase font-bold text-slate-500 block mb-0.5">
+                              Метрика
+                            </span>
+                            <select
+                              value={defaultRecordMetric(rec)}
+                              onChange={event =>
+                                onUpdatePersonalRecord(rec.id, {
+                                  metric: event.target.value as PersonalRecordMetric,
+                                })
+                              }
+                              className="w-full bg-[#121921] border border-[#1d2734] rounded-lg px-2 py-1.5 text-[10px] text-slate-200 focus:outline-none focus:border-emerald-500"
+                            >
+                              {RECORD_METRICS.map(metric => (
+                                <option key={metric.id} value={metric.id}>
+                                  {metric.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="block">
+                            <span className="text-[9px] uppercase font-bold text-slate-500 block mb-0.5">
+                              Дата рекорда
+                            </span>
+                            <input
+                              type="date"
+                              value={rec.recordDate || ''}
+                              onChange={event =>
+                                onUpdatePersonalRecord(rec.id, {
+                                  recordDate: event.target.value || undefined,
+                                })
+                              }
+                              className="w-full bg-[#121921] border border-[#1d2734] rounded-lg px-2 py-1.5 text-[10px] text-slate-200 focus:outline-none focus:border-emerald-500"
+                            />
+                          </label>
+                        </div>
+
+                        {defaultRecordMetric(rec) === 'weight_for_reps' && (
+                          <label className="block">
+                            <span className="text-[9px] uppercase font-bold text-slate-500 block mb-0.5">
+                              Целевые повторения
+                            </span>
+                            <input
+                              type="number"
+                              min={1}
+                              value={rec.targetReps ?? ''}
+                              onChange={event =>
+                                onUpdatePersonalRecord(rec.id, {
+                                  targetReps: Number(event.target.value) || undefined,
+                                })
+                              }
+                              className="w-full bg-[#121921] border border-[#1d2734] rounded-lg px-2 py-1.5 text-[10px] font-mono text-slate-200 focus:outline-none focus:border-emerald-500"
+                            />
+                          </label>
+                        )}
+
+                        {defaultRecordMetric(rec) === 'reps_at_weight' && (
+                          <label className="block">
+                            <span className="text-[9px] uppercase font-bold text-slate-500 block mb-0.5">
+                              Целевой вес, кг
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              step={0.5}
+                              value={rec.targetWeightKg ?? ''}
+                              onChange={event =>
+                                onUpdatePersonalRecord(rec.id, {
+                                  targetWeightKg: Number(event.target.value) || undefined,
+                                })
+                              }
+                              className="w-full bg-[#121921] border border-[#1d2734] rounded-lg px-2 py-1.5 text-[10px] font-mono text-slate-200 focus:outline-none focus:border-emerald-500"
+                            />
+                          </label>
+                        )}
+
+                        <label className="flex items-center justify-between gap-2 rounded-lg bg-[#121921] border border-[#1d2734] px-2 py-1.5 text-[10px] font-semibold text-slate-300">
+                          <span>Обновлять из тренировок</span>
+                          <input
+                            type="checkbox"
+                            checked={rec.autoUpdate !== false}
+                            onChange={event =>
+                              onUpdatePersonalRecord(rec.id, { autoUpdate: event.target.checked })
+                            }
+                            className="h-3.5 w-3.5 accent-emerald-500"
+                          />
+                        </label>
+
+                        <p className="text-[9px] text-slate-500">
+                          Дата и настройки синхронизируются с разделом «Прогресс».
+                        </p>
+
                         <div className="flex items-center gap-1.5 text-[10px] uppercase font-bold text-slate-400 tracking-wider">
                           <History className="w-3.5 h-3.5 text-emerald-400" />
                           <span>История побития рекорда:</span>
@@ -2010,7 +2185,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       <button
                         key={cat.id}
                         type="button"
-                        onClick={() => setRecordCategory(cat.id as any)}
+                        onClick={() => {
+                          setRecordCategory(cat.id as any);
+                          setRecordMetric(
+                            cat.id === 'cardio'
+                              ? 'time'
+                              : cat.id === 'complex'
+                                ? 'complex_time'
+                                : cat.id === 'strength'
+                                  ? 'one_rep_max'
+                                  : 'best_value',
+                          );
+                        }}
                         className={`p-2 rounded-xl text-center font-semibold transition-all ${
                           recordCategory === cat.id
                             ? 'bg-emerald-500 text-slate-950'
@@ -2020,6 +2206,68 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         {cat.label}
                       </button>
                     ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-[10px] text-slate-400 uppercase font-bold block mb-1">
+                    Что измеряем:
+                  </label>
+                  <select
+                    value={recordMetric}
+                    onChange={e => setRecordMetric(e.target.value as PersonalRecordMetric)}
+                    className="w-full bg-[#18232f] border border-[#263546] rounded-xl px-3 py-2 text-slate-100 focus:outline-none focus:border-emerald-500"
+                  >
+                    {RECORD_METRICS.map(metric => (
+                      <option key={metric.id} value={metric.id}>
+                        {metric.label}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="grid grid-cols-2 gap-2 mt-2">
+                    {recordMetric === 'weight_for_reps' && (
+                      <label className="block">
+                        <span className="text-[9px] text-slate-500 uppercase font-bold block mb-0.5">
+                          На повторения
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={recordTargetReps}
+                          onChange={e => setRecordTargetReps(e.target.value)}
+                          placeholder="5"
+                          className="w-full bg-[#18232f] border border-[#263546] rounded-xl px-2 py-1.5 text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
+                        />
+                      </label>
+                    )}
+                    {recordMetric === 'reps_at_weight' && (
+                      <label className="block">
+                        <span className="text-[9px] text-slate-500 uppercase font-bold block mb-0.5">
+                          На вес, кг
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.5}
+                          value={recordTargetWeight}
+                          onChange={e => setRecordTargetWeight(e.target.value)}
+                          placeholder="100"
+                          className="w-full bg-[#18232f] border border-[#263546] rounded-xl px-2 py-1.5 text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
+                        />
+                      </label>
+                    )}
+                    <label className="block">
+                      <span className="text-[9px] text-slate-500 uppercase font-bold block mb-0.5">
+                        Дата рекорда
+                      </span>
+                      <input
+                        type="date"
+                        max={todayDateKey()}
+                        value={recordDate}
+                        onChange={e => setRecordDate(e.target.value)}
+                        className="w-full bg-[#18232f] border border-[#263546] rounded-xl px-2 py-1.5 text-slate-100 focus:outline-none focus:border-emerald-500"
+                      />
+                    </label>
                   </div>
                 </div>
 
@@ -2049,6 +2297,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     className="w-full bg-[#18232f] border border-[#263546] rounded-xl px-3 py-2 text-slate-100 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
+
+                <label className="flex items-center justify-between gap-2 rounded-xl border border-[#263546] bg-[#141d26] px-3 py-2 text-[10px] font-semibold text-slate-300">
+                  <span>Обновлять из тренировок</span>
+                  <input
+                    type="checkbox"
+                    checked={recordAutoUpdate}
+                    onChange={e => setRecordAutoUpdate(e.target.checked)}
+                    className="h-4 w-4 accent-emerald-500"
+                  />
+                </label>
+                <p className="text-[9px] leading-relaxed text-slate-500">
+                  Новый рекорд сразу появится в «Прогрессе» с выбранной датой. Автообновление
+                  затрагивает только этот рекорд.
+                </p>
 
                 <div className="pt-2 flex gap-2">
                   <button
