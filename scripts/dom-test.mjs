@@ -353,7 +353,8 @@ check(
 const openStats = container.querySelector('#open-period-stats');
 check('в «Прогрессе» есть кнопка отчёта за период', Boolean(openStats), text().slice(0, 120));
 check('в «Прогрессе» есть калькулятор 1ПМ', text().includes('Калькулятор 1ПМ'));
-check('в «Прогрессе» есть ручной результат', text().includes('Добавить результат вручную'));
+check('в «Прогрессе» есть «Лучшие результаты»', text().includes('Лучшие результаты'));
+check('в «Прогрессе» есть ИИ-ввод текстом', text().includes('Записать текстом'));
 
 const calculatorTab = container.querySelector('#progress-calculator-tab');
 if (calculatorTab) {
@@ -388,13 +389,21 @@ if (chartTab) {
   });
 }
 
-// Кнопки полного ручного ввода и реестра доступны из «Прогресса».
+// Кнопки полного ручного ввода, кардио и ИИ доступны из «Прогресса».
 const addWorkoutButton = container.querySelector('#progress-add-workout');
 const addPerformanceButton = container.querySelector('#progress-add-performance');
-const variantManagerButton = container.querySelector('#progress-variant-manager-open');
+const aiEntryButton = container.querySelector('#progress-ai-entry');
 check(
-  'в «Прогрессе» есть тренировка, кардио и реестр',
-  Boolean(addWorkoutButton) && Boolean(addPerformanceButton) && Boolean(variantManagerButton),
+  'в «Прогрессе» есть тренировка, кардио и ИИ-ввод',
+  Boolean(addWorkoutButton) && Boolean(addPerformanceButton) && Boolean(aiEntryButton),
+);
+check(
+  'в «Прогрессе» нет реестра вариантов',
+  !container.querySelector('#progress-variant-manager-open'),
+);
+check(
+  'в «Прогрессе» нет вкладки рекордов',
+  !container.querySelector('#progress-records-tab'),
 );
 
 if (addPerformanceButton) {
@@ -448,71 +457,62 @@ if (addWorkoutButton) {
   }
 }
 
-// Ручной результат: форма, сохранение, график и переход в историю.
-const addManual = container.querySelector('#progress-add-manual');
-check('кнопка ручного результата открывает форму', Boolean(addManual));
-if (addManual) {
+// Лучшие результаты: поиск по реальным записям и режим «Своё тело».
+check(
+  'в «Динамике» есть блок «Лучшие результаты»',
+  Boolean(container.querySelector('#progress-best-results')),
+);
+check(
+  'в «Лучших результатах» есть поиск',
+  Boolean(container.querySelector('#progress-best-search')),
+);
+const bestSearch = container.querySelector('#progress-best-search');
+if (bestSearch) {
+  const setter = Object.getOwnPropertyDescriptor(
+    window.HTMLInputElement.prototype,
+    'value',
+  )?.set;
   await act(async () => {
-    addManual.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    setter?.call(bestSearch, 'жим');
+    bestSearch.dispatchEvent(new window.Event('input', { bubbles: true }));
   });
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await new Promise((resolve) => setTimeout(resolve, 80));
   });
-  check('форма ручного результата открыта', Boolean(container.querySelector('#manual-result-modal')));
-  const manualModal = container.querySelector('#manual-result-modal');
   check(
-    'в ручной форме нет доли веса тела и расчётного 1ПМ',
-    !String(manualModal?.textContent || '').includes('доля веса') &&
-      !String(manualModal?.textContent || '').includes('Расчётный 1ПМ'),
+    'поиск по лучшим результатам фильтрует список',
+    text().includes('Жим'),
+    text().slice(0, 200),
   );
+}
 
-  const exerciseInput = container.querySelector('#manual-result-exercise');
-  const weightInput = container.querySelector('#manual-result-weight');
-  const repsInput = container.querySelector('#manual-result-reps');
-  if (exerciseInput && weightInput && repsInput) {
-    const setter = Object.getOwnPropertyDescriptor(
-      window.HTMLInputElement.prototype,
-      'value',
-    )?.set;
+const bodyModeButton = container.querySelector('#progress-mode-body');
+check('есть переключатель «Своё тело»', Boolean(bodyModeButton));
+if (bodyModeButton) {
+  await act(async () => {
+    bodyModeButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+  check(
+    'режим «Своё тело» показывает состав, замеры и свои метрики',
+    Boolean(container.querySelector('#progress-body-group-composition')) &&
+      Boolean(container.querySelector('#progress-body-group-measurements')) &&
+      Boolean(container.querySelector('#progress-body-group-custom')),
+  );
+  const customGroup = container.querySelector('#progress-body-group-custom');
+  if (customGroup) {
     await act(async () => {
-      setter?.call(exerciseInput, 'Жим лёжа');
-      exerciseInput.dispatchEvent(new window.Event('input', { bubbles: true }));
-    });
-    await act(async () => {
-      setter?.call(weightInput, '100');
-      weightInput.dispatchEvent(new window.Event('input', { bubbles: true }));
-    });
-    await act(async () => {
-      setter?.call(repsInput, '5');
-      repsInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+      customGroup.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     });
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 80));
     });
-    const saveManual = container.querySelector('#manual-result-save');
-    check('ручной результат можно сохранить', Boolean(saveManual) && !saveManual.disabled);
-    if (saveManual) {
-      await act(async () => {
-        saveManual.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-      });
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 220));
-      });
-      check(
-        'форма ручного результата закрывается',
-        !container.querySelector('#manual-result-modal'),
-      );
-      check(
-        'ручной результат попал в историю и localStorage',
-        String(window.localStorage.getItem('getfit_history') || '').includes('Ручной результат'),
-      );
-      check(
-        'ручной результат появился на графике',
-        text().includes('Ручной результат: Жим лёжа'),
-        text().slice(0, 200),
-      );
-      check('у ручной точки есть переход в историю', text().includes('Открыть в истории'));
-    }
+    check(
+      'в «Своём теле» можно завести свою метрику',
+      Boolean(container.querySelector('#progress-body-add-metric')),
+    );
   }
 }
 
@@ -536,25 +536,6 @@ if (openStats) {
     });
     check('отчёт закрывается', !text().includes('Отчёты и статистика'));
   }
-}
-
-// «Открыть в истории» переключает на историю и раскрывает запись.
-const openInHistory = buttons().find((el) =>
-  (el.textContent || '').includes('Открыть в истории'),
-);
-check('кнопка «Открыть в истории» доступна', Boolean(openInHistory));
-if (openInHistory) {
-  await act(async () => {
-    openInHistory.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 220));
-  });
-  check(
-    'переход в историю показывает ручную запись',
-    text().includes('История тренировок') && text().includes('Ручной результат: Жим лёжа'),
-    text().slice(0, 180),
-  );
 }
 
 const profileSwitched = await clickNav('Профиль');

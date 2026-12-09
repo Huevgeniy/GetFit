@@ -57,6 +57,11 @@ export const ProgressVariantPicker: React.FC<ProgressVariantPickerProps> = ({
   const [filter, setFilter] = useState<ProgressVariantKind | 'all'>('all');
   const [pendingCreate, setPendingCreate] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const kindFilterKey = (kindFilter || []).join('|');
+
+  useEffect(() => {
+    setFilter('all');
+  }, [kindFilterKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -100,9 +105,15 @@ export const ProgressVariantPicker: React.FC<ProgressVariantPickerProps> = ({
     Boolean(value.trim()) &&
     !exact;
 
-  const createKind: ProgressVariantKind = bodyweightInfoFor(value)
-    ? 'bodyweight'
-    : kinds?.[0] || 'strength';
+  const createKind: ProgressVariantKind = kinds
+    ? kinds.length === 1
+      ? kinds[0]
+      : bodyweightInfoFor(value) && kinds.includes('bodyweight')
+        ? 'bodyweight'
+        : kinds[0]
+    : bodyweightInfoFor(value)
+      ? 'bodyweight'
+      : 'strength';
 
   const handleCreate = () => {
     if (!onCreate || !value.trim()) return;

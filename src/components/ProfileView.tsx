@@ -38,6 +38,8 @@ import {
 import { UserProfile, Achievement, InBodyRecord, PersonalRecord, PersonalRecordMetric, ProgressVariant, ProgressVariantKind, RecordHistoryItem, FriendBattle, AiProvidersInfo } from '../types';
 import { InBodyTracker } from './InBodyTracker';
 import { FriendsAndBattlesView } from './FriendsAndBattlesView';
+import { AiEntryModal } from './AiEntryModal';
+import type { ParsedEntryDraft } from '../lib/entryParser';
 import { ACTIVITY_LEVELS } from '../lib/nutritionTargets';
 import { hapticImpact, hapticNotify } from '../lib/telegram';
 import {
@@ -71,6 +73,8 @@ interface ProfileViewProps {
     notes?: string,
   ) => void;
   onShareRecordToCommunity: (record: PersonalRecord) => void;
+  /** Переход в «Динамику» к графику рекорда. */
+  onOpenProgressRecord?: (recordId: string, variantId?: string) => void;
   onResetAllData: () => void;
   onExportData?: () => Promise<{ ok: boolean; size?: number; text?: string; error?: string }> | void;
   onImportData?: (jsonStr: string) => { success: boolean; error?: string };
@@ -126,6 +130,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onAddPersonalRecord,
   onUpdatePersonalRecord,
   onShareRecordToCommunity,
+  onOpenProgressRecord,
   onResetAllData,
   onExportData,
   onImportData,
@@ -371,6 +376,33 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [recordValue, setRecordValue] = useState('');
   const [recordNotes, setRecordNotes] = useState('');
   const [expandedRecordId, setExpandedRecordId] = useState<string | null>(null);
+  const [recordAiOpen, setRecordAiOpen] = useState(false);
+
+  const applyRecordDraft = (draft: ParsedEntryDraft) => {
+    const title = draft.title || draft.variantName || '';
+    if (title) setRecordTitle(title);
+    const category: PersonalRecord['category'] =
+      draft.category === 'cardio' ||
+      draft.category === 'complex' ||
+      draft.category === 'other' ||
+      draft.category === 'strength'
+        ? draft.category
+        : recordCategory;
+    setRecordCategory(category);
+    const allowedMetrics = recordMetricsForCategory(category);
+    const metric =
+      draft.metric && allowedMetrics.includes(draft.metric as PersonalRecordMetric)
+        ? (draft.metric as PersonalRecordMetric)
+        : defaultRecordMetricForCategory(category);
+    setRecordMetric(metric);
+    if (draft.valueText) setRecordValue(draft.valueText);
+    if (draft.targetReps) setRecordTargetReps(String(draft.targetReps));
+    if (draft.targetWeightKg) setRecordTargetWeight(String(draft.targetWeightKg));
+    if (draft.date) setRecordDate(draft.date);
+    if (draft.note) setRecordNotes(draft.note);
+    setMatchingExistingRecord(null);
+    setShowAddRecordModal(true);
+  };
 
   // Smart Matching Dialog State
   const [matchingExistingRecord, setMatchingExistingRecord] = useState<PersonalRecord | null>(null);
@@ -1525,6 +1557,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                               : 'автообновление вкл.'}
                           </span>
                         </div>
+                        {rec.history.length > 1 && onOpenProgressRecord && (
+                          <button
+                            type="button"
+                            id={`record-progress-${rec.id}`}
+                            onClick={() => onOpenProgressRecord(rec.id, rec.variantId)}
+                            className="mt-1 inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[9px] font-bold text-emerald-300 hover:bg-emerald-500/15"
+                          >
+                            <TrendingUp className="h-3 w-3" />
+                            Посмотреть прогресс
+                          </button>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-2">
@@ -2170,6 +2213,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
             ) : (
               <form onSubmit={handleRecordFormSubmit} className="space-y-3 text-xs">
+                <button
+                  type="button"
+                  id="profile-record-ai"
+                  onClick={() => setRecordAiOpen(true)}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl border border-violet-500/30 bg-violet-500/8 px-3 py-2 text-left text-[11px] font-bold text-violet-200 hover:bg-violet-500/12"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Записать рекорд текстом
+                  </span>
+                  <span className="text-[9px] font-normal text-violet-300/70">
+                    «жим 120 на 3»
+                  </span>
+                </button>
                 <div>
                   <label className="text-[10px] text-slate-400 uppercase font-bold block mb-1">
                     Название упражнения или комплекса:
@@ -2343,6 +2400,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
       )}
+
+      <AiEntryModal
+        isOpen={recordAiOpen}
+        onClose={() => setRecordAiOpen(false)}
+        context="record"
+        user={user}
+        title="Личный рекорд текстом"
+        placeholder="Рекорд: жим штанги лёжа 120 кг на 3, 15 марта"
+        applyLabel="Заполнить форму"
+        onApply={applyRecordDraft}
+      />
     </div>
   );
 };

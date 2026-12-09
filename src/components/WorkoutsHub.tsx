@@ -32,9 +32,11 @@ import {
   KnowledgeReminder,
   PersonalRecord,
   PerformanceEntry,
+  ProgressOpenTarget,
   ProgressVariant,
   ProgressVariantKind,
 } from '../types';
+import type { ParsedEntryDraft } from '../lib/entryParser';
 import { FeatureFlags } from '../lib/features';
 import { workoutChecklist } from '../lib/knowledgeBase';
 import { scheduledDayMatches } from '../lib/date';
@@ -107,7 +109,11 @@ interface WorkoutsHubProps {
   onMergeProgressVariants?: (targetId: string, sourceId: string) => void;
   onUpdatePersonalRecord?: (id: string, update: Partial<PersonalRecord>) => void;
   /** Полный ручной ввод тренировки открывается общим мастером приложения. */
-  onOpenFullWorkout?: () => void;
+  onOpenFullWorkout?: (draft?: ParsedEntryDraft) => void;
+  /** Deep-link к конкретному графику в «Прогрессе». */
+  progressTarget?: ProgressOpenTarget;
+  onOpenBody?: () => void;
+  onOpenProfileRecords?: () => void;
 }
 
 export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
@@ -142,6 +148,9 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
   onMergeProgressVariants,
   onUpdatePersonalRecord,
   onOpenFullWorkout,
+  progressTarget,
+  onOpenBody,
+  onOpenProfileRecords,
 }) => {
   const [subTab, setSubTab] = useState<'workouts' | 'progress' | 'marathons'>('workouts');
   const [checkedKnowledge, setCheckedKnowledge] = useState<Set<string>>(() => new Set());
@@ -431,7 +440,11 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
             onRenameVariant={onRenameProgressVariant}
             onMergeVariants={onMergeProgressVariants}
             onUpdatePersonalRecord={onUpdatePersonalRecord}
+            onUpdateUser={onUpdateUser}
             onOpenFullWorkout={onOpenFullWorkout}
+            initialTarget={progressTarget}
+            onOpenBody={onOpenBody}
+            onOpenProfileRecords={onOpenProfileRecords}
             onOpenWorkout={(workoutId) => {
               setExpandedRecordId(workoutId);
               setHistorySearch('');
@@ -854,7 +867,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
               <button
                 id="workouts-add-full-workout"
                 type="button"
-                onClick={onOpenFullWorkout}
+                onClick={() => onOpenFullWorkout()}
                 className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/15"
               >
                 <Plus className="w-3 h-3" />

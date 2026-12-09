@@ -1,6 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Calendar, HeartPulse, Layers, Timer, X } from 'lucide-react';
+import {
+  Calendar,
+  Dumbbell,
+  HeartPulse,
+  Layers,
+  Plus,
+  Sparkles,
+  Timer,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type {
+  ComplexComponent,
+  ComplexComponentKind,
   PerformanceEntry,
   ProgressVariant,
   ProgressVariantKind,
@@ -14,6 +26,8 @@ import {
   resolveProgressVariantForKinds,
   todayKey,
 } from '../lib/progress';
+import type { ParsedEntryDraft } from '../lib/entryParser';
+import { AiEntryModal } from './AiEntryModal';
 import { ProgressNumberStepper } from './ProgressNumberStepper';
 import { ProgressVariantPicker } from './ProgressVariantPicker';
 
@@ -23,8 +37,24 @@ interface PerformanceEntryModalProps {
   user?: UserProfile;
   variants: ProgressVariant[];
   initialVariantId?: string;
+  initialDraft?: ParsedEntryDraft;
   onCreateVariant?: (name: string, kind: ProgressVariantKind) => ProgressVariant | undefined;
   onSave: (entry: PerformanceEntry, variant: ProgressVariant) => void;
+}
+
+interface ComponentDraft {
+  id: string;
+  kind: ComplexComponentKind;
+  name: string;
+  volumeMode: 'sets' | 'total';
+  sets: string;
+  reps: string;
+  totalReps: string;
+  weight: string;
+  addedWeight: string;
+  distance: string;
+  time: string;
+  note: string;
 }
 
 const parseClock = (value: string): number => {
@@ -37,18 +67,57 @@ const parseClock = (value: string): number => {
   return Math.max(0, Math.round(Number(text.replace(',', '.')) * 60));
 };
 
+const makeComponentDraft = (kind: ComplexComponentKind = 'strength'): ComponentDraft => ({
+  id: `cmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+  kind,
+  name: '',
+  volumeMode: 'sets',
+  sets: '3',
+  reps: '10',
+  totalReps: '50',
+  weight: '',
+  addedWeight: '',
+  distance: '',
+  time: '',
+  note: '',
+});
+
+const componentSummary = (component: ComplexComponent): string => {
+  if (component.kind === 'cardio') {
+    const distance = component.distanceM ? `${component.distanceM} м` : '';
+    const time = component.timeSeconds ? formatDuration(component.timeSeconds) : '';
+    return [distance, time].filter(Boolean).join(' · ') || 'кардио';
+  }
+  const volume = component.sets
+    ? `${component.sets} × ${component.reps || 1}`
+    : `${component.totalReps || component.reps || 1} повт.`;
+  const weight =
+    component.kind === 'bodyweight'
+      ? component.addedWeightKg
+        ? ` + ${component.addedWeightKg} кг`
+        : ''
+      : component.weightKg
+        ? ` · ${component.weightKg} кг`
+        : '';
+  return `${volume}${weight}`;
+};
+
+const COMPONENT_LABELS: Record<ComplexComponentKind, string> = {
+  strength: 'Силовое',
+  bodyweight: 'Своё тело',
+  cardio: 'Кардио',
+};
+
 export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
   isOpen,
   onClose,
+  user,
   variants,
   initialVariantId,
+  initialDraft,
   onCreateVariant,
   onSave,
 }) => {
-  const cardioVariants = useMemo(
-    () => variants.filter((variant) => variant.kind === 'cardio' || variant.kind === 'complex'),
-    [variants],
-  );
   const [kind, setKind] = useState<'cardio' | 'complex'>('cardio');
   const [variantId, setVariantId] = useState<string | undefined>();
   const [name, setName] = useState('');
@@ -57,12 +126,21 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
   const [distanceText, setDistanceText] = useState('');
   const [rounds, setRounds] = useState(1);
   const [note, setNote] = useState('');
+  const [components, setComponents] = useState<ComplexComponent[]>([]);
+  const [componentDraft, setComponentDraft] = useState<ComponentDraft>(() =>
+    makeComponentDraft('strength'),
+  );
   const [error, setError] = useState('');
   const [pendingCreateName, setPendingCreateName] = useState<string | null>(null);
+  const [aiOpen, setAiOpen] = useState(false);
+
+  const kindVariants = useMemo(
+    () => variants.filter((variant) => variant.kind === kind),
+    [variants, kind],
+  );
 
   const selectedVariant = resolveProgressVariantForKinds(variants, variantId || name, [
-    'cardio',
-    'complex',
+    kind,
   ]);
   const paceUnit = selectedVariant?.paceUnit || 'min_km';
 
@@ -72,8 +150,10 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
       'cardio',
       'complex',
     ]);
-    const start = initial || cardioVariants[0];
-    setKind(start?.kind === 'complex' ? 'complex' : 'cardio');
+    const startKind: 'cardio' | 'complex' = initial?.kind === 'complex' ? 'complex' : 'cardio';
+    const first = variants.find((variant) => variant.kind === startKind);
+    const start = initial || first;
+    setKind(startKind);
     setVariantId(start?.id);
     setName(start?.name || '');
     setDateKey(todayKey());
@@ -81,36 +161,124 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
     setDistanceText('');
     setRounds(1);
     setNote('');
+    setComponents([]);
+    setComponentDraft(makeComponentDraft('strength'));
     setError('');
     setPendingCreateName(null);
+    setAiOpen(false);
   }, [isOpen]); // форма сбрасывается только при открытии
+
+  // Черновик из ИИ применяем после сброса формы, чтобы поля не перетёрлись.
+  useEffect(() => {
+    if (!isOpen || !initialDraft) return;
+    applyAiDraft(initialDraft);
+  }, [isOpen, initialDraft]);
 
   const timeSeconds = parseClock(timeText);
   const distanceM = Math.max(0, Number(distanceText.replace(',', '.')) || 0) * 1000;
-  const pace = kind === 'cardio' ? paceSecPerKm(timeSeconds, distanceM) : undefined;
+  const pace = kind === 'cardio' && timeSeconds > 0 && distanceM > 0
+    ? paceSecPerKm(timeSeconds, distanceM)
+    : undefined;
   const paceLabel = pace
     ? formatPace(
-        paceUnit === 'min_100m'
-          ? Math.round((pace / 10) * 10) / 10
-          : pace,
+        paceUnit === 'min_100m' ? Math.round((pace / 10) * 10) / 10 : pace,
         paceUnit,
       )
     : '—';
 
-  const valid = Boolean(name.trim()) && Boolean(dateKey) && (kind === 'complex' ? timeSeconds > 0 : timeSeconds > 0 || distanceM > 0 || rounds > 1);
+  const valid =
+    Boolean(name.trim()) &&
+    Boolean(dateKey) &&
+    (kind === 'complex'
+      ? timeSeconds > 0 || components.length > 0 || rounds > 1
+      : timeSeconds > 0 || distanceM > 0 || rounds > 1);
 
   if (!isOpen) return null;
+
+  const switchKind = (next: 'cardio' | 'complex') => {
+    setKind(next);
+    setError('');
+    setPendingCreateName(null);
+    const first = variants.find((variant) => variant.kind === next);
+    setVariantId(first?.id);
+    setName(first?.name || '');
+    if (next === 'cardio') setComponents([]);
+    setComponentDraft(makeComponentDraft(next === 'complex' ? 'strength' : 'cardio'));
+  };
+
+  const addComponent = () => {
+    const draftName = componentDraft.name.trim();
+    if (!draftName) {
+      setError('Укажите название упражнения в блоке комплекса.');
+      return;
+    }
+    const sets = Math.max(0, Math.round(Number(componentDraft.sets) || 0));
+    const reps = Math.max(0, Math.round(Number(componentDraft.reps) || 0));
+    const totalReps = Math.max(0, Math.round(Number(componentDraft.totalReps) || 0));
+    const weight = Math.max(0, Number(componentDraft.weight.replace(',', '.')) || 0);
+    const addedWeight = Math.max(0, Number(componentDraft.addedWeight.replace(',', '.')) || 0);
+    const distance = Math.max(0, Number(componentDraft.distance.replace(',', '.')) || 0);
+    const componentTime = parseClock(componentDraft.time);
+
+    if (
+      componentDraft.kind !== 'cardio' &&
+      componentDraft.volumeMode === 'sets' &&
+      (sets <= 0 || reps <= 0)
+    ) {
+      setError('Для силового блока укажите подходы и повторения.');
+      return;
+    }
+    if (
+      componentDraft.kind !== 'cardio' &&
+      componentDraft.volumeMode === 'total' &&
+      totalReps <= 0
+    ) {
+      setError('Укажите общее количество повторений.');
+      return;
+    }
+    if (componentDraft.kind === 'cardio' && distance <= 0 && componentTime <= 0) {
+      setError('Для кардио-блока укажите дистанцию или время.');
+      return;
+    }
+
+    const component: ComplexComponent = {
+      id: componentDraft.id,
+      kind: componentDraft.kind,
+      name: draftName,
+      note: componentDraft.note.trim() || undefined,
+    };
+    if (componentDraft.kind === 'cardio') {
+      if (distance > 0) component.distanceM = Math.round(distance * (distance < 100 ? 1000 : 1));
+      if (componentTime > 0) component.timeSeconds = componentTime;
+    } else {
+      if (componentDraft.volumeMode === 'sets') {
+        component.sets = sets;
+        component.reps = reps;
+      } else {
+        component.totalReps = totalReps;
+      }
+      if (componentDraft.kind === 'bodyweight') {
+        if (addedWeight > 0) component.addedWeightKg = addedWeight;
+      } else if (weight > 0) {
+        component.weightKg = weight;
+      }
+    }
+    setComponents((prev) => [...prev, component]);
+    setComponentDraft(makeComponentDraft(componentDraft.kind));
+    setError('');
+  };
 
   const handleSave = (event: React.FormEvent) => {
     event.preventDefault();
     if (!valid) {
-      setError('Укажите название и хотя бы одну метрику: время, дистанцию или раунды.');
+      setError(
+        kind === 'complex'
+          ? 'Укажите название и добавьте хотя бы один блок или общее время.'
+          : 'Укажите название и хотя бы одну метрику: время, дистанцию или раунды.',
+      );
       return;
     }
-    const variant = resolveProgressVariantForKinds(variants, variantId || name, [
-      'cardio',
-      'complex',
-    ]);
+    const variant = resolveProgressVariantForKinds(variants, variantId || name, [kind]);
     if (!variant) {
       setError('');
       setPendingCreateName(name.trim());
@@ -133,6 +301,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
       distanceM: entryKind === 'cardio' && distanceM > 0 ? distanceM : undefined,
       paceSecPerKm: entryKind === 'cardio' ? paceSecPerKm(timeSeconds, distanceM) : undefined,
       rounds: rounds > 1 ? rounds : undefined,
+      components: entryKind === 'complex' && components.length > 0 ? components : undefined,
       note: note.trim() || undefined,
       source: 'manual',
       createdAt: new Date().toISOString(),
@@ -155,6 +324,46 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
     setPendingCreateName(null);
     saveWithVariant(created);
   };
+
+  const applyAiDraft = (draft: ParsedEntryDraft) => {
+    const nextKind: 'cardio' | 'complex' =
+      draft.kind === 'complex' || (draft.components || []).length > 0 ? 'complex' : 'cardio';
+    setKind(nextKind);
+    const suggestedName =
+      draft.variantName ||
+      draft.title ||
+      (draft.components || [])
+        .map((component) => component.name)
+        .filter(Boolean)
+        .slice(0, 3)
+        .join(' + ') ||
+      (nextKind === 'complex' ? 'Комплекс' : 'Кардио');
+    setName(suggestedName);
+    setVariantId(undefined);
+    if (draft.date) setDateKey(draft.date);
+    setTimeText(draft.timeSeconds ? formatDuration(draft.timeSeconds) : '');
+    setDistanceText(draft.distanceM ? String(Math.round((draft.distanceM / 1000) * 100) / 100) : '');
+    setRounds(draft.rounds && draft.rounds > 0 ? draft.rounds : 1);
+    setComponents(
+      (draft.components || []).map((component, index) => ({
+        id: `cmp_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 6)}`,
+        kind: component.kind,
+        name: component.name,
+        sets: component.sets,
+        reps: component.reps,
+        totalReps: component.totalReps,
+        weightKg: component.weightKg,
+        addedWeightKg: component.addedWeightKg,
+        distanceM: component.distanceM,
+        timeSeconds: component.timeSeconds,
+        note: component.note,
+      })),
+    );
+    setNote(draft.note || '');
+    setError('');
+  };
+
+  const componentFields = componentDraft.kind === 'cardio';
 
   return (
     <div
@@ -184,14 +393,25 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
           </button>
         </div>
 
+        <button
+          type="button"
+          id="performance-ai-open"
+          onClick={() => setAiOpen(true)}
+          className="mb-3 flex w-full items-center justify-between gap-2 rounded-xl border border-violet-500/30 bg-violet-500/8 px-3 py-2 text-left text-[11px] font-bold text-violet-200 hover:bg-violet-500/12"
+        >
+          <span className="flex items-center gap-1.5">
+            <Sparkles className="h-3.5 w-3.5" />
+            Записать текстом
+          </span>
+          <span className="text-[9px] font-normal text-violet-300/70">
+            «50 подтягиваний, 3 круга, 12:30»
+          </span>
+        </button>
+
         <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl border border-[#1e293b] bg-[#0d151c] p-1">
           <button
             type="button"
-            onClick={() => {
-              setKind('cardio');
-              setVariantId(undefined);
-              setName('');
-            }}
+            onClick={() => switchKind('cardio')}
             className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-[11px] font-bold ${
               kind === 'cardio' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'
             }`}
@@ -201,11 +421,8 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => {
-              setKind('complex');
-              setVariantId(undefined);
-              setName('');
-            }}
+            id="performance-kind-complex"
+            onClick={() => switchKind('complex')}
             className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-[11px] font-bold ${
               kind === 'complex' ? 'bg-violet-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'
             }`}
@@ -217,7 +434,8 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
 
         <form onSubmit={handleSave} className="space-y-3">
           <ProgressVariantPicker
-            variants={cardioVariants}
+            key={kind}
+            variants={kindVariants}
             value={name}
             selectedVariantId={variantId}
             onChange={(text) => {
@@ -235,12 +453,24 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
                 : createProgressVariant(createdName, createdKind);
               return created;
             }}
-            kindFilter={['cardio', 'complex']}
+            kindFilter={[kind]}
             inputId="performance-variant-search"
             listId="performance-variant-list"
             label={kind === 'cardio' ? 'Вид кардио' : 'Название комплекса'}
-            placeholder={kind === 'cardio' ? 'Бег, плавание, велосипед…' : 'Комплекс на время'}
+            placeholder={
+              kind === 'cardio'
+                ? 'Бег, плавание, велосипед…'
+                : 'Начните вводить название комплекса'
+            }
           />
+
+          {kindVariants.length === 0 && (
+            <div className="rounded-xl border border-dashed border-violet-500/30 bg-violet-500/5 px-3 py-2 text-[10px] leading-relaxed text-violet-200">
+              {kind === 'complex'
+                ? 'Комплексов пока нет. Введите название выше — оно создастся после сохранения. Ниже можно собрать состав из силовых, своего веса и кардио.'
+                : 'Своих видов кардио пока нет. Введите название выше, чтобы добавить первый.'}
+            </div>
+          )}
 
           <label className="block">
             <span className="mb-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -260,7 +490,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <label className="block">
               <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                {kind === 'complex' ? 'Время комплекса' : 'Время'}
+                {kind === 'complex' ? 'Общее время' : 'Время'}
               </span>
               <input
                 id="performance-time"
@@ -320,7 +550,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
                     {paceLabel}
                   </div>
                   <span className="mt-0.5 block text-[9px] text-slate-500">
-                    Считается автоматически из времени и дистанции
+                    Считается автоматически
                   </span>
                 </div>
               </div>
@@ -334,9 +564,256 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
           )}
 
           {kind === 'complex' && (
-            <div className="rounded-xl border border-violet-500/25 bg-violet-500/8 px-3 py-2 text-[10px] leading-snug text-violet-200">
-              Комплекс пока без конструктора: название, общее время и заметка. Упражнения можно
-              описать в заметке.
+            <div className="space-y-2 rounded-xl border border-violet-500/25 bg-violet-500/5 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-violet-300">
+                  <Layers className="h-3.5 w-3.5" />
+                  Состав комплекса
+                </span>
+                <span className="text-[9px] text-violet-300/70">{components.length} бл.</span>
+              </div>
+
+              {components.length > 0 && (
+                <div className="space-y-1.5">
+                  {components.map((component) => (
+                    <div
+                      key={component.id}
+                      className="flex items-start justify-between gap-2 rounded-lg border border-[#2a2a45] bg-[#111827] px-2 py-1.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-violet-500/15 px-1 py-0.5 text-[8px] font-bold text-violet-300">
+                            {COMPONENT_LABELS[component.kind]}
+                          </span>
+                          <span className="truncate text-[11px] font-semibold text-slate-200">
+                            {component.name}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                          {componentSummary(component)}
+                          {component.note ? ` · ${component.note}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Удалить ${component.name}`}
+                        onClick={() =>
+                          setComponents((prev) =>
+                            prev.filter((item) => item.id !== component.id),
+                          )
+                        }
+                        className="rounded p-1 text-slate-500 hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="rounded-lg border border-[#263546] bg-[#0d151c] p-2">
+                <div className="mb-1.5 flex items-center gap-1">
+                  {(['strength', 'bodyweight', 'cardio'] as ComplexComponentKind[]).map(
+                    (componentKind) => (
+                      <button
+                        key={componentKind}
+                        type="button"
+                        onClick={() =>
+                          setComponentDraft(makeComponentDraft(componentKind))
+                        }
+                        className={`rounded px-1.5 py-1 text-[9px] font-bold ${
+                          componentDraft.kind === componentKind
+                            ? 'bg-violet-500/20 text-violet-300'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {COMPONENT_LABELS[componentKind]}
+                      </button>
+                    ),
+                  )}
+                </div>
+
+                <input
+                  id="complex-component-name"
+                  type="text"
+                  list="complex-component-suggestions"
+                  value={componentDraft.name}
+                  onChange={(event) =>
+                    setComponentDraft((prev) => ({ ...prev, name: event.target.value }))
+                  }
+                  placeholder={
+                    componentDraft.kind === 'cardio'
+                      ? 'Бег 400 м'
+                      : componentDraft.kind === 'bodyweight'
+                        ? 'Подтягивания'
+                        : 'Жим штанги лёжа'
+                  }
+                  className="w-full rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[11px] text-slate-100 outline-none focus:border-violet-500"
+                />
+                <datalist id="complex-component-suggestions">
+                  {variants
+                    .filter((variant) => variant.kind !== 'complex')
+                    .slice(0, 100)
+                    .map((variant) => (
+                      <option key={variant.id} value={variant.name} />
+                    ))}
+                </datalist>
+
+                {!componentFields && (
+                  <div className="mt-1.5 flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setComponentDraft((prev) => ({ ...prev, volumeMode: 'sets' }))
+                      }
+                      className={`flex-1 rounded px-1.5 py-1 text-[9px] font-bold ${
+                        componentDraft.volumeMode === 'sets'
+                          ? 'bg-[#223040] text-slate-100'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      Подходы × повторы
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setComponentDraft((prev) => ({ ...prev, volumeMode: 'total' }))
+                      }
+                      className={`flex-1 rounded px-1.5 py-1 text-[9px] font-bold ${
+                        componentDraft.volumeMode === 'total'
+                          ? 'bg-[#223040] text-slate-100'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      Всего повторений
+                    </button>
+                  </div>
+                )}
+
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                  {componentFields ? (
+                    <>
+                      <label className="block">
+                        <span className="text-[8px] uppercase text-slate-500">Дистанция, м</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={componentDraft.distance}
+                          onChange={(event) =>
+                            setComponentDraft((prev) => ({
+                              ...prev,
+                              distance: event.target.value,
+                            }))
+                          }
+                          placeholder="400"
+                          className="w-full rounded border border-[#263546] bg-[#18232f] px-1.5 py-1 font-mono text-[11px] text-slate-100 outline-none focus:border-violet-500"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-[8px] uppercase text-slate-500">Время</span>
+                        <input
+                          type="text"
+                          value={componentDraft.time}
+                          onChange={(event) =>
+                            setComponentDraft((prev) => ({ ...prev, time: event.target.value }))
+                          }
+                          placeholder="1:30"
+                          className="w-full rounded border border-[#263546] bg-[#18232f] px-1.5 py-1 font-mono text-[11px] text-slate-100 outline-none focus:border-violet-500"
+                        />
+                      </label>
+                    </>
+                  ) : componentDraft.volumeMode === 'sets' ? (
+                    <>
+                      <label className="block">
+                        <span className="text-[8px] uppercase text-slate-500">Подходы</span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={componentDraft.sets}
+                          onChange={(event) =>
+                            setComponentDraft((prev) => ({ ...prev, sets: event.target.value }))
+                          }
+                          className="w-full rounded border border-[#263546] bg-[#18232f] px-1.5 py-1 font-mono text-[11px] text-slate-100 outline-none focus:border-violet-500"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-[8px] uppercase text-slate-500">Повторы</span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={componentDraft.reps}
+                          onChange={(event) =>
+                            setComponentDraft((prev) => ({ ...prev, reps: event.target.value }))
+                          }
+                          className="w-full rounded border border-[#263546] bg-[#18232f] px-1.5 py-1 font-mono text-[11px] text-slate-100 outline-none focus:border-violet-500"
+                        />
+                      </label>
+                    </>
+                  ) : (
+                    <label className="col-span-2 block">
+                      <span className="text-[8px] uppercase text-slate-500">
+                        Всего повторений
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={componentDraft.totalReps}
+                        onChange={(event) =>
+                          setComponentDraft((prev) => ({
+                            ...prev,
+                            totalReps: event.target.value,
+                          }))
+                        }
+                        className="w-full rounded border border-[#263546] bg-[#18232f] px-1.5 py-1 font-mono text-[11px] text-slate-100 outline-none focus:border-violet-500"
+                      />
+                    </label>
+                  )}
+
+                  {componentDraft.kind === 'strength' && (
+                    <label className="block">
+                      <span className="text-[8px] uppercase text-slate-500">Вес, кг</span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={componentDraft.weight}
+                        onChange={(event) =>
+                          setComponentDraft((prev) => ({ ...prev, weight: event.target.value }))
+                        }
+                        placeholder="80"
+                        className="w-full rounded border border-[#263546] bg-[#18232f] px-1.5 py-1 font-mono text-[11px] text-slate-100 outline-none focus:border-violet-500"
+                      />
+                    </label>
+                  )}
+                  {componentDraft.kind === 'bodyweight' && (
+                    <label className="block">
+                      <span className="text-[8px] uppercase text-slate-500">Доп. вес, кг</span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={componentDraft.addedWeight}
+                        onChange={(event) =>
+                          setComponentDraft((prev) => ({
+                            ...prev,
+                            addedWeight: event.target.value,
+                          }))
+                        }
+                        placeholder="0"
+                        className="w-full rounded border border-[#263546] bg-[#18232f] px-1.5 py-1 font-mono text-[11px] text-slate-100 outline-none focus:border-violet-500"
+                      />
+                    </label>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  id="complex-component-add"
+                  onClick={addComponent}
+                  className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-lg border border-violet-500/30 bg-violet-500/10 py-2 text-[10px] font-bold text-violet-300 hover:bg-violet-500/15"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Добавить блок
+                </button>
+              </div>
             </div>
           )}
 
@@ -349,7 +826,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
               type="text"
               value={note}
               onChange={(event) => setNote(event.target.value)}
-              placeholder={kind === 'complex' ? 'Состав комплекса, условия' : 'Погода, пульс, самочувствие'}
+              placeholder={kind === 'complex' ? 'Условия, отдых между кругами' : 'Погода, пульс, самочувствие'}
               className="w-full rounded-xl border border-[#263546] bg-[#18232f] px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
             />
           </label>
@@ -403,6 +880,17 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
           </div>
         </form>
       </div>
+
+      <AiEntryModal
+        isOpen={aiOpen}
+        onClose={() => setAiOpen(false)}
+        context="performance"
+        user={user}
+        title="Кардио или комплекс текстом"
+        placeholder="Комплекс: 50 подтягиваний, 100 брусьев, 3 круга, общее время 12:30"
+        applyLabel="Заполнить форму"
+        onApply={applyAiDraft}
+      />
     </div>
   );
 };

@@ -6,6 +6,7 @@ import {
   Dumbbell,
   Plus,
   Save,
+  Sparkles,
   Star,
   Trash2,
   X,
@@ -19,6 +20,7 @@ import type {
   WorkoutPlan,
   WorkoutRecord,
 } from '../types';
+import type { ParsedEntryDraft } from '../lib/entryParser';
 import { calculateNormalizedReps, calculateOneRepMax } from '../utils/oneRepMax';
 import {
   bodyWeightAt,
@@ -29,12 +31,14 @@ import {
 } from '../lib/progress';
 import { ProgressNumberStepper } from './ProgressNumberStepper';
 import { ProgressVariantPicker } from './ProgressVariantPicker';
+import { AiEntryModal } from './AiEntryModal';
 
 interface FullWorkoutModalProps {
   isOpen: boolean;
   onClose: () => void;
   user?: UserProfile;
   variants: ProgressVariant[];
+  initialDraft?: ParsedEntryDraft;
   onCreateVariant?: (name: string, kind: ProgressVariantKind) => ProgressVariant | undefined;
   onSave: (record: WorkoutRecord, template?: WorkoutPlan) => void;
 }
@@ -98,6 +102,7 @@ export const FullWorkoutModal: React.FC<FullWorkoutModalProps> = ({
   onClose,
   user,
   variants,
+  initialDraft,
   onCreateVariant,
   onSave,
 }) => {
@@ -108,8 +113,32 @@ export const FullWorkoutModal: React.FC<FullWorkoutModalProps> = ({
   const [saveAsTemplate, setSaveAsTemplate] = useState(false);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  const [isAiOpen, setIsAiOpen] = useState(false);
 
   const defaultBodyweight = useMemo(() => bodyWeightAt(user, Date.now()), [user]);
+
+  const applyDraft = (draft: ParsedEntryDraft) => {
+    const draftExercises = draft.exercises || [];
+    if (draftExercises.length > 0) {
+      setExercises(
+        draftExercises.map((exercise) => ({
+          ...makeExercise(exercise.name, defaultBodyweight),
+          sets: exercise.sets.map((set, index) =>
+            makeSet({
+              weight: set.weightKg !== undefined ? String(set.weightKg) : '',
+              reps: String(set.reps || 1),
+              isKey: index === 0,
+            }),
+          ),
+        })),
+      );
+    }
+    if (draft.date) setDateKey(draft.date);
+    if (draft.durationMinutes) setDurationMinutes(draft.durationMinutes);
+    if (draft.note) setNote(draft.note);
+    if (draft.title) setTitle(draft.title);
+    setError('');
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -120,7 +149,14 @@ export const FullWorkoutModal: React.FC<FullWorkoutModalProps> = ({
     setSaveAsTemplate(false);
     setNote('');
     setError('');
+    setIsAiOpen(false);
   }, [isOpen]);
+
+  // Черновик ИИ применяем после сброса, чтобы поля остались заполненными.
+  useEffect(() => {
+    if (!isOpen || !initialDraft) return;
+    applyDraft(initialDraft);
+  }, [isOpen, initialDraft]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -375,6 +411,21 @@ export const FullWorkoutModal: React.FC<FullWorkoutModalProps> = ({
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        <button
+          type="button"
+          id="full-workout-ai-open"
+          onClick={() => setIsAiOpen(true)}
+          className="mb-3 flex w-full items-center justify-between gap-2 rounded-xl border border-violet-500/30 bg-violet-500/8 px-3 py-2 text-left text-[11px] font-bold text-violet-200 hover:bg-violet-500/12"
+        >
+          <span className="flex items-center gap-1.5">
+            <Sparkles className="h-3.5 w-3.5" />
+            Записать тренировку текстом
+          </span>
+          <span className="text-[9px] font-normal text-violet-300/70">
+            «жим 80 на 8, 3 подхода»
+          </span>
+        </button>
 
         <form onSubmit={handleSave} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-[1fr_150px_130px]">
@@ -708,6 +759,17 @@ export const FullWorkoutModal: React.FC<FullWorkoutModalProps> = ({
           </p>
         </form>
       </div>
+
+      <AiEntryModal
+        isOpen={isAiOpen}
+        onClose={() => setIsAiOpen(false)}
+        context="workout"
+        user={user}
+        title="Тренировка текстом"
+        placeholder="Жим лёжа 80 кг на 8, 3 подхода; присед 100 на 5, 4 подхода; вчера"
+        applyLabel="Заполнить тренировку"
+        onApply={(draft) => applyDraft(draft)}
+      />
     </div>
   );
 };

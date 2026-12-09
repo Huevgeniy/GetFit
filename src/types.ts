@@ -73,6 +73,26 @@ export interface InBodyRecord {
   coachNotes?: string;
 }
 
+/** Своя метрика тела: название, единица и значения по датам. */
+export interface BodyCustomMetricPoint {
+  id: string;
+  /** Локальная дата YYYY-MM-DD. */
+  date: string;
+  value: number;
+  note?: string;
+  createdAt: string;
+}
+
+export interface BodyCustomMetric {
+  id: string;
+  name: string;
+  unit: string;
+  /** Для показателей, где меньшее значение лучше (например, процент жира). */
+  isLowerBetter?: boolean;
+  values: BodyCustomMetricPoint[];
+  createdAt: string;
+}
+
 /** Один замер тела. Все обхваты — в сантиметрах, вес — в килограммах. */export interface BodyMeasurementEntry {
   id: string;
   /** Локальная дата YYYY-MM-DD. */
@@ -117,6 +137,8 @@ export interface BodyProfile {
   /** Фото лица: data URL после кадрирования или ссылка из Telegram. */
   avatarUrl?: string;
   measurements: BodyMeasurementEntry[];
+  /** Пользовательские метрики: обхваты, анализы, любые свои показатели. */
+  customMetrics?: BodyCustomMetric[];
   /** Ручная поправка 1ПМ по id упражнения, кг. */
   oneRepMaxKg?: Record<string, number>;
 }
@@ -365,6 +387,30 @@ export interface ProgressVariant {
   updatedAt?: string;
 }
 
+/** Вид упражнения внутри комплекса. */
+export type ComplexComponentKind = 'strength' | 'bodyweight' | 'cardio';
+
+/**
+ * Один блок комплекса. Силовое и своё тело можно задать подходами и
+ * повторами или общим количеством; кардио — дистанцией и временем.
+ */
+export interface ComplexComponent {
+  id: string;
+  kind: ComplexComponentKind;
+  name: string;
+  sets?: number;
+  reps?: number;
+  /** Общее количество повторений, если подходы не указаны. */
+  totalReps?: number;
+  /** Вес снаряда для силового блока. */
+  weightKg?: number;
+  /** Доп. отягощение для упражнения со своим весом. */
+  addedWeightKg?: number;
+  distanceM?: number;
+  timeSeconds?: number;
+  note?: string;
+}
+
 /**
  * Отдельная запись кардио или комплекса. Силовые живут в WorkoutRecord,
  * чтобы не дублировать подходы и тоннаж.
@@ -380,10 +426,23 @@ export interface PerformanceEntry {
   distanceM?: number;
   paceSecPerKm?: number;
   rounds?: number;
+  /** Состав комплекса: силовые, свои вес и кардио-блоки. */
+  components?: ComplexComponent[];
   note?: string;
   source: 'manual' | 'record';
   linkedRecordId?: string;
   createdAt: string;
+}
+
+/** Куда открыть «Динамику» из профиля или «Лучших результатов». */
+export interface ProgressOpenTarget {
+  nonce: number;
+  variantId?: string;
+  variantName?: string;
+  kind?: ProgressVariantKind;
+  /** Ключ метрики тела: body.weight, measure.waistCm, custom.<id>. */
+  bodyMetricKey?: string;
+  recordId?: string;
 }
 
 export interface PlannedExercise {

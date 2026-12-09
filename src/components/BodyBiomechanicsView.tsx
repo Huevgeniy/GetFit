@@ -425,6 +425,7 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
           key={editingEntry?.id || 'new'}
           initial={editingEntry}
           heightCm={profile.heightCm || user.heightCm}
+          user={user}
           onSave={handleSaveMeasurement}
           onClose={() => {
             setFormOpen(false);

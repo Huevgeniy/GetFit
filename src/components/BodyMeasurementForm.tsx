@@ -1,16 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarDays, Info, Ruler, Save, X } from 'lucide-react';
-import type { BodyMeasurementEntry } from '../types';
+import { CalendarDays, Info, Ruler, Save, Sparkles, X } from 'lucide-react';
+import type { BodyMeasurementEntry, UserProfile } from '../types';
 import {
   BODY_METRIC_FIELDS,
   BODY_METRIC_GROUPS,
   BodyMetricKey,
   todayKey,
 } from '../lib/bodyModel';
+import type { ParsedEntryDraft } from '../lib/entryParser';
+import { AiEntryModal } from './AiEntryModal';
 
 interface BodyMeasurementFormProps {
   initial: BodyMeasurementEntry | null;
   heightCm?: number;
+  user?: UserProfile;
   onSave: (entry: BodyMeasurementEntry) => void;
   onClose: () => void;
 }
@@ -27,6 +30,7 @@ const parseNumber = (raw: string): number | undefined => {
 export const BodyMeasurementForm: React.FC<BodyMeasurementFormProps> = ({
   initial,
   heightCm,
+  user,
   onSave,
   onClose,
 }) => {
@@ -44,6 +48,27 @@ export const BodyMeasurementForm: React.FC<BodyMeasurementFormProps> = ({
     return next;
   });
   const [error, setError] = useState<string | null>(null);
+  const [aiOpen, setAiOpen] = useState(false);
+
+  const applyDraft = (draft: ParsedEntryDraft) => {
+    const measurements = draft.measurements || {};
+    if (typeof measurements.weightKg === 'number' && measurements.weightKg > 0) {
+      setWeight(String(measurements.weightKg));
+    }
+    const nextValues: ValueState = {};
+    for (const field of BODY_METRIC_FIELDS) {
+      const value = measurements[field.key];
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        nextValues[field.key] = String(value);
+      }
+    }
+    if (Object.keys(nextValues).length > 0) {
+      setValues((prev) => ({ ...prev, ...nextValues }));
+    }
+    if (draft.date) setDate(draft.date);
+    if (draft.note) setNotes(draft.note);
+    setError(null);
+  };
 
   const filledFields = useMemo(
     () => BODY_METRIC_FIELDS.filter((field) => (values[field.key] || '').trim() !== ''),
@@ -128,6 +153,21 @@ export const BodyMeasurementForm: React.FC<BodyMeasurementFormProps> = ({
         </div>
 
         <div className="space-y-4 px-4 py-4">
+          <button
+            type="button"
+            id="body-measurement-ai"
+            onClick={() => setAiOpen(true)}
+            className="flex w-full items-center justify-between gap-2 rounded-xl border border-violet-500/30 bg-violet-500/8 px-3 py-2 text-left text-[11px] font-bold text-violet-200 transition-colors hover:bg-violet-500/12"
+          >
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5" />
+              Записать замер текстом
+            </span>
+            <span className="text-[9px] font-normal text-violet-300/70">
+              «вес 82, талия 80»
+            </span>
+          </button>
+
           <div className="grid grid-cols-2 gap-3">
             <label className="block">
               <span className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
@@ -247,6 +287,17 @@ export const BodyMeasurementForm: React.FC<BodyMeasurementFormProps> = ({
           </button>
         </div>
       </form>
+
+      <AiEntryModal
+        isOpen={aiOpen}
+        onClose={() => setAiOpen(false)}
+        context="measurement"
+        user={user}
+        title="Замер тела текстом"
+        placeholder="Вес 82,5; талия 80; грудь 105; живот 86"
+        applyLabel="Заполнить замер"
+        onApply={(draft) => applyDraft(draft)}
+      />
     </div>
   );
 };

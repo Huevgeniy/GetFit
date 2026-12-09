@@ -1,4 +1,5 @@
 import type {
+  BodyCustomMetric,
   BodyMeasurementEntry,
   BodyProfile,
   WorkoutRecord,
@@ -133,6 +134,69 @@ export function normalizeBodyProfile(raw: unknown): BodyProfile {
     }
   }
 
+  // Пользовательские метрики тела: свои названия, единицы и точки по датам.
+  const rawCustomMetrics = Array.isArray(source.customMetrics) ? source.customMetrics : [];
+  const customMetrics: BodyCustomMetric[] = [];
+  const seenMetricIds = new Set<string>();
+  rawCustomMetrics.slice(0, 100).forEach((item, index) => {
+    if (!item || typeof item !== 'object') return;
+    const metric = item as Record<string, unknown>;
+    const name = cleanText(metric.name, 80);
+    if (!name) return;
+    let id =
+      typeof metric.id === 'string' && metric.id.trim()
+        ? metric.id.trim().slice(0, 80)
+        : `bm_custom_${index}`;
+    if (seenMetricIds.has(id)) id = `${id}_${index}`;
+    seenMetricIds.add(id);
+
+    const rawValues = Array.isArray(metric.values) ? metric.values : [];
+    const seenDates = new Set<string>();
+    const values = rawValues
+      .slice(0, 500)
+      .map((valueItem, valueIndex) => {
+        if (!valueItem || typeof valueItem !== 'object') return null;
+        const point = valueItem as Record<string, unknown>;
+        const rawDate = typeof point.date === 'string' ? point.date.slice(0, 10) : '';
+        const date = DATE_RE.test(rawDate) ? rawDate : '';
+        const value =
+          typeof point.value === 'number'
+            ? point.value
+            : typeof point.value === 'string'
+              ? Number(point.value.replace(',', '.'))
+              : NaN;
+        if (!date || !Number.isFinite(value) || seenDates.has(date)) return null;
+        seenDates.add(date);
+        return {
+          id:
+            typeof point.id === 'string' && point.id.trim()
+              ? point.id.trim().slice(0, 80)
+              : `bm_custom_value_${index}_${valueIndex}`,
+          date,
+          value: Math.round(value * 100) / 100,
+          note: cleanText(point.note, 300),
+          createdAt:
+            typeof point.createdAt === 'string' && !Number.isNaN(Date.parse(point.createdAt))
+              ? point.createdAt
+              : `${date}T12:00:00.000Z`,
+        };
+      })
+      .filter((point): point is NonNullable<typeof point> => Boolean(point))
+      .sort((a, b) => b.date.localeCompare(a.date));
+
+    customMetrics.push({
+      id,
+      name,
+      unit: cleanText(metric.unit, 20) || '',
+      isLowerBetter: Boolean(metric.isLowerBetter),
+      values,
+      createdAt:
+        typeof metric.createdAt === 'string' && !Number.isNaN(Date.parse(metric.createdAt))
+          ? metric.createdAt
+          : new Date().toISOString(),
+    });
+  });
+
   rawMeasurements.slice(0, 500).forEach((item, index) => {
     if (!item || typeof item !== 'object') return;
     const entry = item as Record<string, unknown>;
@@ -166,7 +230,7 @@ export function normalizeBodyProfile(raw: unknown): BodyProfile {
     }
   });
 
-  return { heightCm: height, sex, avatarUrl, measurements, oneRepMaxKg };
+  return { heightCm: height, sex, avatarUrl, measurements, customMetrics, oneRepMaxKg };
 }
 
 /** Свежие замеры первыми. */

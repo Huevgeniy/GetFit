@@ -291,7 +291,8 @@ const progressHtml = renderToString(
 );
 check('в «Прогрессе» есть кнопка отчёта за период', progressHtml.includes('Отчёт за период'));
 check('в «Прогрессе» есть калькулятор 1ПМ', progressHtml.includes('Калькулятор 1ПМ'));
-check('в «Прогрессе» есть ручной результат', progressHtml.includes('Добавить результат вручную'));
+check('в «Прогрессе» есть «Лучшие результаты»', progressHtml.includes('Лучшие результаты'));
+check('в «Прогрессе» есть ИИ-ввод', progressHtml.includes('Записать текстом'));
 
 const progressWorkouts = [
   {
@@ -356,12 +357,12 @@ const progressDataHtml = renderToString(
   ),
 );
 check(
-  'в «Динамике» видна тренировка выбранной точки',
-  progressDataHtml.includes('Свежая жимовая'),
+  'в «Динамике» виден выбранный вариант',
+  progressDataHtml.includes('Жим штанги лёжа'),
 );
 check(
-  'в «Динамике» есть переход в историю',
-  progressDataHtml.includes('Открыть в истории'),
+  'в «Динамике» есть «Лучшие результаты»',
+  progressDataHtml.includes('Лучшие результаты'),
 );
 check(
   'в «Динамике» нет пересчёта на 100 кг',
@@ -371,6 +372,44 @@ check('в «Динамике» есть метрика повторений', pr
 check(
   'в «Динамике» есть тоннаж упражнения',
   progressDataHtml.includes('Тоннаж упражнения'),
+);
+
+// Deep-link из профиля: график рекорда и его старые/новые значения.
+const progressLib = require_(path.join(outDir, 'lib', 'progress.js'));
+const benchVariant = progressLib.createProgressVariant('Жим штанги лёжа', 'strength');
+const progressRecordHtml = renderToString(
+  React.createElement(
+    ProgressChartsMod.ProgressCharts,
+    propsFor({
+      pastWorkouts: progressWorkouts,
+      variants: [benchVariant],
+      personalRecords: [
+        {
+          id: 'rec_deep',
+          title: 'Жим штанги лёжа',
+          category: 'strength',
+          currentBest: '110 кг × 5',
+          numericValue: 110,
+          metric: 'weight_for_reps',
+          variantId: benchVariant.id,
+          recordDate: '2026-02-10',
+          history: [
+            { id: 'h2', date: '10 февраля 2026', value: '110 кг × 5', numericValue: 110 },
+            { id: 'h1', date: '10 января 2026', value: '100 кг × 5', numericValue: 100 },
+          ],
+          createdAt: '',
+          updatedAt: '',
+        },
+      ],
+      initialTarget: { nonce: 1, recordId: 'rec_deep', variantId: benchVariant.id },
+    }),
+  ),
+);
+check(
+  'deep-link рекорда показывает историю значений',
+  progressRecordHtml.includes('История рекорда') &&
+    progressRecordHtml.includes('100 кг × 5') &&
+    progressRecordHtml.includes('110 кг × 5'),
 );
 
 const progressCalculatorHtml = renderToString(

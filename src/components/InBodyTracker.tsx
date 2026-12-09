@@ -39,6 +39,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
   const [scanError, setScanError] = useState<string | null>(null);
 
   // Manual Form State — пустые значения, без демо-подстановок.
+  const [recordDate, setRecordDate] = useState(localDayKey());
   const [weightKg, setWeightKg] = useState<number>(user?.currentWeight || 0);
   const [smmKg, setSmmKg] = useState<number>(0);
   const [bodyFatPercent, setBodyFatPercent] = useState<number>(0);
@@ -79,7 +80,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
     const fatMass = Math.round((weightKg * (bodyFatPercent / 100)) * 10) / 10;
     const newRecord: InBodyRecord = {
       id: `inbody_${Date.now()}`,
-      date: localDayKey(),
+      date: recordDate || localDayKey(),
       weightKg,
       skeletalMuscleMassKg: smmKg,
       bodyFatMassKg: fatMass,
@@ -128,11 +129,20 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
 
       const data = await response.json();
       if (data.success && data.record) {
-        onAddRecord(data.record);
+        // ИИ только заполняет черновик: сохраняет пользователь после проверки.
+        const parsed = data.record as InBodyRecord;
+        setRecordDate(parsed.date || localDayKey());
+        setWeightKg(Number(parsed.weightKg) || 0);
+        setSmmKg(Number(parsed.skeletalMuscleMassKg) || 0);
+        setBodyFatPercent(Number(parsed.bodyFatPercent) || 0);
+        setTotalWaterL(Number(parsed.totalBodyWaterL) || 0);
+        setProteinKg(Number(parsed.proteinKg) || 0);
+        setMineralsKg(Number(parsed.mineralsKg) || 0);
+        setVisceralFat(Number(parsed.visceralFatLevel) || 0);
+        setBmrKcal(Number(parsed.bmrKcal) || 0);
+        setFormError(null);
         setShowScanModal(false);
-        setScanImageBase64(null);
-        setScanText('');
-        confetti({ particleCount: 70, spread: 70 });
+        setShowManualModal(true);
       } else {
         setScanError(data.error || 'Не удалось распознать скан. Попробуйте еще раз или введите вручную.');
       }
@@ -173,7 +183,11 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
           </button>
 
           <button
-            onClick={() => setShowManualModal(true)}
+            onClick={() => {
+              setRecordDate(localDayKey());
+              setFormError(null);
+              setShowManualModal(true);
+            }}
             className="py-2.5 px-3 bg-[#17222e] hover:bg-[#202e3d] text-emerald-300 border border-emerald-500/30 font-semibold text-xs rounded-xl transition-all flex items-center justify-center gap-1.5"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -388,6 +402,16 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
               )}
               <div className="grid grid-cols-2 gap-2">
                 <div>
+                  <label className="text-[10px] text-slate-400 uppercase font-bold block mb-1">Дата:</label>
+                  <input
+                    type="date"
+                    value={recordDate}
+                    max={localDayKey()}
+                    onChange={e => setRecordDate(e.target.value)}
+                    className="w-full bg-[#18232f] border border-[#263546] rounded-xl px-2.5 py-1.5 text-slate-100 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
                   <label className="text-[10px] text-slate-400 uppercase font-bold block mb-1">Вес (кг):</label>
                   <input
                     type="number"
@@ -398,17 +422,18 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
                     className="w-full bg-[#18232f] border border-[#263546] rounded-xl px-2.5 py-1.5 text-slate-100 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
-                <div>
-                  <label className="text-[10px] text-emerald-400 uppercase font-bold block mb-1">Мышцы SMM (кг):</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={smmKg}
-                    onChange={e => setSmmKg(parseFloat(e.target.value) || 0)}
-                    required
-                    className="w-full bg-[#18232f] border border-[#263546] rounded-xl px-2.5 py-1.5 text-slate-100 focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
+              </div>
+
+              <div>
+                <label className="text-[10px] text-emerald-400 uppercase font-bold block mb-1">Мышцы SMM (кг):</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={smmKg}
+                  onChange={e => setSmmKg(parseFloat(e.target.value) || 0)}
+                  required
+                  className="w-full bg-[#18232f] border border-[#263546] rounded-xl px-2.5 py-1.5 text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -517,7 +542,8 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
             </div>
 
             <p className="text-xs text-slate-300 leading-relaxed">
-              Загрузи фото распечатки теста InBody или вставь скриншот/текст из приложения зала. ИИ моментально считает все параметры и внесет в базу!
+              Загрузи фото распечатки теста InBody или вставь скриншот/текст из приложения зала. ИИ
+              разберёт параметры и заполнит форму — проверьте значения перед сохранением.
             </p>
 
             {/* File upload input */}

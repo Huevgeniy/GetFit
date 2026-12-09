@@ -155,6 +155,7 @@ import {
   PerformanceEntry,
   ProgressVariant,
   ProgressVariantKind,
+  ProgressOpenTarget,
 } from './types';
 import { 
   INITIAL_USER_PROFILE, 
@@ -425,6 +426,12 @@ export default function App() {
   const [progressOpenSignal, setProgressOpenSignal] = useState(0);
   /** Полный ручной ввод тренировки доступен из «Прогресса» и «Тренировок». */
   const [isFullWorkoutOpen, setIsFullWorkoutOpen] = useState(false);
+  /** Черновик ИИ для полной тренировки: форма открывается заполненной. */
+  const [fullWorkoutDraft, setFullWorkoutDraft] = useState<
+    import('./lib/entryParser').ParsedEntryDraft | undefined
+  >();
+  /** Куда открыть «Динамику»: вариант или метрика тела. */
+  const [progressTarget, setProgressTarget] = useState<ProgressOpenTarget | undefined>();
 
   // Сигнал одноразовый: уходя с «Тренировок», сбрасываем его, чтобы при
   // возврате открывался основной список, а не графики.
@@ -1732,74 +1739,141 @@ export default function App() {
     notes?: string,
   ) => {
     const target = personalRecords.find(record => record.id === recordId);
-    // Двигаем связанную точку только при явной правке даты, а не значения.
-    const nextDate = typeof update === 'string' ? undefined : update.recordDate;
+    if (!target) return;
+
+    const patch: Partial<PersonalRecord> =
+      typeof update === 'string' ? { currentBest: update } : update;
+    const value = patch.currentBest ?? target.currentBest;
+    const dateKey = patch.recordDate || target.recordDate || todayKey();
+    const metric = patch.metric || target.metric || defaultRecordMetric(target);
+    const valueChanged = value !== target.currentBest;
+
+    const nextRecord: PersonalRecord = {
+      ...target,
+      ...patch,
+      currentBest: value,
+      recordDate: dateKey,
+      metric,
+      autoUpdate: patch.autoUpdate ?? target.autoUpdate ?? true,
+      history: valueChanged
+        ? [
+            {
+              id: `hist_${Date.now()}`,
+              date: formatFullDateLabel(dateKeyToTimestamp(dateKey)),
+              value,
+              numericValue: patch.numericValue ?? target.numericValue,
+              notes,
+            },
+            ...(target.history || []),
+          ]
+        : target.history,
+      updatedAt: new Date().toISOString(),
+    };
+
+    // Новое значение рекорда — новая точка на графике. Старые точки остаются
+    // на своих датах, поэтому история рекорда не переписывается.
+    let linkedId: string | undefined;
+    if (valueChanged) {
+      const kind: ProgressVariantKind =
+        nextRecord.category === 'cardio'
+          ? 'cardio'
+          : nextRecord.category === 'complex'
+            ? 'complex'
+            : variantKindForExercise(nextRecord.title);
+      const variant =
+        resolveProgressVariant(progressVariants, nextRecord.variantId) ||
+        resolveProgressVariantForKinds(progressVariants, nextRecord.title, [kind, 'bodyweight']) ||
+        createProgressVariant(nextRecord.title, kind);
+      if (!resolveProgressVariant(progressVariants, variant.id)) {
+        setProgressVariants(prev => mergeProgressVariantRegistry(prev, [variant]));
+      }
+      nextRecord.variantId = variant.id;
+
+      if (nextRecord.category === 'strength') {
+        const workout = buildWorkoutFromPersonalRecord(nextRecord, variant, user);
+        if (workout) {
+          linkedId = workout.id;
+          setPastWorkouts(prev => insertWorkoutByDate(prev, workout));
+        }
+      } else if (nextRecord.category === 'cardio' || nextRecord.category === 'complex') {
+        const entry = buildPerformanceEntryFromRecord(nextRecord, variant);
+        if (entry) {
+          linkedId = entry.id;
+          setPerformanceEntries(prev => [entry, ...prev]);
+        }
+      }
+    }
+
+    if (linkedId) {
+      nextRecord.linkedEntryIds = Array.from(
+        new Set([...(target.linkedEntryIds || []), linkedId]),
+      );
+    }
+
     setPersonalRecords(prev =>
-      prev.map(record => {
-        if (record.id !== recordId) return record;
-        const patch: Partial<PersonalRecord> =
-          typeof update === 'string' ? { currentBest: update } : update;
-        const value = patch.currentBest ?? record.currentBest;
-        const dateKey = patch.recordDate || record.recordDate || todayKey();
-        const valueChanged = value !== record.currentBest;
-        return {
-          ...record,
-          ...patch,
-          currentBest: value,
-          recordDate: dateKey,
-          metric: patch.metric || record.metric || defaultRecordMetric(record),
-          autoUpdate: patch.autoUpdate ?? record.autoUpdate ?? true,
-          history: valueChanged
-            ? [
-                {
-                  id: `hist_${Date.now()}`,
-                  date: formatFullDateLabel(dateKeyToTimestamp(dateKey)),
-                  value,
-                  numericValue: patch.numericValue ?? record.numericValue,
-                  notes,
-                },
-                ...(record.history || []),
-              ]
-            : record.history,
-          updatedAt: new Date().toISOString(),
-        };
-      }),
+      prev.map(record => (record.id === recordId ? nextRecord : record)),
     );
 
-    // Дата рекорда правится в профиле — двигаем только синтетическую точку,
-    // созданную из самого рекорда, а не реальную тренировку с другими упражнениями.
-    if (target && nextDate && nextDate !== target.recordDate && (target.linkedEntryIds || []).length) {
+    // Меняется только дата — двигаем последнюю синтетическую точку, а не всю
+    // историю. Реальные тренировки, обновившие рекорд, не трогаем.
+    const nextDate = patch.recordDate;
+    if (!valueChanged && nextDate && nextDate !== target.recordDate && (target.linkedEntryIds || []).length) {
       const linkedIds = new Set(target.linkedEntryIds || []);
       const timestamp = dateKeyToTimestamp(nextDate);
       const iso = new Date(timestamp).toISOString();
-      setPastWorkouts(prev =>
-        prev.map(workout => {
-          if (!linkedIds.has(workout.id)) return workout;
-          const isProfilePoint =
-            workout.source === 'profile_record' ||
-            (workout.source === 'record' && /^Рекорд профиля:/i.test(workout.title || ''));
-          if (!isProfilePoint) return workout;
-          return {
-            ...workout,
-            date: formatDateLabel(timestamp),
-            startedAt: iso,
-            completedAt: iso,
-            exercises: (workout.exercises || []).map(exercise => ({
-              ...exercise,
-              sets: (exercise.sets || []).map(set => ({ ...set, timestamp: iso })),
-            })),
-          };
-        }),
-      );
-      setPerformanceEntries(prev =>
-        prev.map(entry =>
-          linkedIds.has(entry.id) &&
-          entry.source === 'record' &&
-          entry.linkedRecordId === target.id
-            ? { ...entry, date: nextDate }
-            : entry,
-        ),
-      );
+      const workoutTimestamp = (item: WorkoutRecord) => {
+        const parsed = Date.parse(item.startedAt || '');
+        return Number.isFinite(parsed) ? parsed : dateKeyToTimestamp(item.date);
+      };
+      const workoutCandidates = pastWorkouts.filter(workout => {
+        if (!linkedIds.has(workout.id)) return false;
+        return (
+          workout.source === 'profile_record' ||
+          (workout.source === 'record' && /^Рекорд профиля:/i.test(workout.title || ''))
+        );
+      });
+      if (workoutCandidates.length > 0) {
+        const sameDate = workoutCandidates.filter(
+          workout => localDayKey(new Date(workoutTimestamp(workout))) === target.recordDate,
+        );
+        const pool = sameDate.length > 0 ? sameDate : workoutCandidates;
+        const latest = pool.reduce((best, item) =>
+          workoutTimestamp(item) >= workoutTimestamp(best) ? item : best,
+        );
+        setPastWorkouts(prev =>
+          prev.map(workout =>
+            workout.id === latest.id
+              ? {
+                  ...workout,
+                  date: formatDateLabel(timestamp),
+                  startedAt: iso,
+                  completedAt: iso,
+                  exercises: (workout.exercises || []).map(exercise => ({
+                    ...exercise,
+                    sets: (exercise.sets || []).map(set => ({ ...set, timestamp: iso })),
+                  })),
+                }
+              : workout,
+          ),
+        );
+      } else {
+        const entryCandidates = performanceEntries.filter(
+          entry =>
+            linkedIds.has(entry.id) &&
+            entry.source === 'record' &&
+            entry.linkedRecordId === target.id,
+        );
+        if (entryCandidates.length > 0) {
+          const sameDate = entryCandidates.filter(entry => entry.date === target.recordDate);
+          const pool = sameDate.length > 0 ? sameDate : entryCandidates;
+          const latest = pool.reduce((best, item) => (item.date >= best.date ? item : best));
+          setPerformanceEntries(prev =>
+            prev.map(entry =>
+              entry.id === latest.id ? { ...entry, date: nextDate } : entry,
+            ),
+          );
+        }
+      }
     }
   };
 
@@ -1830,6 +1904,21 @@ export default function App() {
     setPastWorkouts(nextWorkouts);
     if (template) handleSaveCustomTemplate(template);
     syncRecordsFromWorkout(nextWorkouts, prepared);
+  };
+
+  /** Открывает полный ввод тренировки, при необходимости с черновиком ИИ. */
+  const handleOpenFullWorkout = (
+    draft?: import('./lib/entryParser').ParsedEntryDraft,
+  ) => {
+    setFullWorkoutDraft(draft);
+    setIsFullWorkoutOpen(true);
+  };
+
+  /** Переход в «Прогресс» сразу к нужному графику. */
+  const openProgressAt = (target?: Omit<ProgressOpenTarget, 'nonce'>) => {
+    setProgressTarget(target ? { ...target, nonce: Date.now() } : undefined);
+    setCurrentTab('workouts');
+    setProgressOpenSignal(signal => signal + 1);
   };
 
   /** Кардио и комплексы: отдельная запись + автообновление существующих рекордов. */
@@ -2348,10 +2437,7 @@ export default function App() {
                   onStartPlan={handleStartPlan}
                   onStartFreeWorkout={handleStartFreeWorkout}
                   onNavigate={tab => setCurrentTab(tab)}
-                  onOpenProgress={() => {
-                    setCurrentTab('workouts');
-                    setProgressOpenSignal(signal => signal + 1);
-                  }}
+                  onOpenProgress={() => openProgressAt()}
                   onOpenDiscipline={features.discipline ? () => setCurrentTab('discipline') : undefined}
                   pendingPenaltiesCount={pendingPenaltiesCount}
                 />
@@ -2388,7 +2474,10 @@ export default function App() {
                   onRenameProgressVariant={handleRenameProgressVariant}
                   onMergeProgressVariants={handleMergeProgressVariants}
                   onUpdatePersonalRecord={handleUpdatePersonalRecord}
-                  onOpenFullWorkout={() => setIsFullWorkoutOpen(true)}
+                  onOpenFullWorkout={handleOpenFullWorkout}
+                  progressTarget={progressTarget}
+                  onOpenBody={() => setCurrentTab('body')}
+                  onOpenProfileRecords={() => setCurrentTab('profile')}
                   onOpenStats={() => {
                     hapticImpact('light');
                     setIsStatsOpen(true);
@@ -2513,6 +2602,9 @@ export default function App() {
                   onAddPersonalRecord={handleAddPersonalRecord}
                   onUpdatePersonalRecord={handleUpdatePersonalRecord}
                   onShareRecordToCommunity={handleShareRecordToCommunity}
+                  onOpenProgressRecord={(recordId, variantId) =>
+                    openProgressAt({ recordId, variantId })
+                  }
                   onResetAllData={handleResetAllData}
                   onExportData={handleExportData}
                   onImportData={handleImportData}
@@ -2616,9 +2708,13 @@ export default function App() {
         {isFullWorkoutOpen && suspense(
           <FullWorkoutModal
             isOpen={isFullWorkoutOpen}
-            onClose={() => setIsFullWorkoutOpen(false)}
+            onClose={() => {
+              setIsFullWorkoutOpen(false);
+              setFullWorkoutDraft(undefined);
+            }}
             user={user}
             variants={progressVariants}
+            initialDraft={fullWorkoutDraft}
             onCreateVariant={handleCreateProgressVariant}
             onSave={handleAddFullWorkout}
           />

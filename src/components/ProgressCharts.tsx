@@ -3,24 +3,27 @@ import {
   BarChart3,
   Calculator,
   Calendar,
+  Check,
   ChevronRight,
   Dumbbell,
-  GitMerge,
   HeartPulse,
   Info,
   LineChart as LineChartIcon,
-  ListChecks,
+  Pencil,
   Plus,
   Scale,
-  Star,
-  Trophy,
+  Search,
+  Sparkles,
+  Trash2,
   TrendingDown,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import type {
   PerformanceEntry,
   PersonalRecord,
   PersonalRecordMetric,
+  ProgressOpenTarget,
   ProgressVariant,
   ProgressVariantKind,
   UserProfile,
@@ -48,10 +51,22 @@ import {
   type ProgressMetric,
   type RepsMode,
 } from '../lib/progress';
+import { normalizeBodyProfile } from '../lib/bodyModel';
+import {
+  addBodyCustomMetric,
+  BODY_CUSTOM_PREFIX,
+  bodyProgressMetricInfo,
+  buildBodyProgressSeries,
+  listBodyProgressMetrics,
+  removeBodyCustomMetric,
+  renameBodyCustomMetric,
+  setBodyCustomMetricValue,
+  type BodyProgressGroup,
+} from '../lib/bodyProgress';
+import type { ParsedEntryDraft } from '../lib/entryParser';
 import { OneRepMaxCalculator } from './OneRepMaxCalculator';
-import { ManualResultModal } from './ManualResultModal';
+import { AiEntryModal } from './AiEntryModal';
 import { PerformanceEntryModal } from './PerformanceEntryModal';
-import { ProgressVariantManager } from './ProgressVariantManager';
 import { ProgressVariantPicker } from './ProgressVariantPicker';
 
 interface ProgressChartsProps {
@@ -72,10 +87,18 @@ interface ProgressChartsProps {
   /** Дата рекорда профиля правится и здесь, и в профиле. */
   onUpdatePersonalRecord?: (id: string, update: Partial<PersonalRecord>) => void;
   /** Полный ручной ввод тренировки — общий мастер с «Тренировками». */
-  onOpenFullWorkout?: () => void;
+  onOpenFullWorkout?: (draft?: ParsedEntryDraft) => void;
   /** Переключает на историю и раскрывает нужную запись. */
   onOpenWorkout?: (workoutId: string) => void;
-  initialTab?: 'chart' | 'records' | 'calculator';
+  /** Правка тела: свои метрики и значения. */
+  onUpdateUser?: (updated: Partial<UserProfile>) => void;
+  /** Переход в раздел «Тело» для замеров и InBody. */
+  onOpenBody?: () => void;
+  /** Переход в профиль к форме рекорда. */
+  onOpenProfileRecords?: () => void;
+  initialTab?: 'chart' | 'calculator';
+  /** Deep-link из профиля или другого экрана сразу к нужному графику. */
+  initialTarget?: ProgressOpenTarget;
 }
 
 const PERIODS = [
@@ -396,59 +419,147 @@ const RecordValueCard: React.FC<{
   );
 };
 
+
+const BODY_GROUPS: Array<{ id: BodyProgressGroup; label: string; hint: string }> = [
+  { id: 'composition', label: 'Масса и состав', hint: 'InBody и вес тела' },
+  { id: 'measurements', label: 'Замеры', hint: 'Обхваты из раздела «Тело»' },
+  { id: 'custom', label: 'Другое', hint: 'Свои показатели' },
+];
+
+const variantKindLabel = (kind: ProgressVariantKind): string => {
+  switch (kind) {
+    case 'bodyweight':
+      return 'Своё тело';
+    case 'cardio':
+      return 'Кардио';
+    case 'complex':
+      return 'Комплекс';
+    default:
+      return 'Силовое';
+  }
+};
+
+const bodySourceLabel = (source: 'inbody' | 'measurement' | 'custom'): string => {
+  if (source === 'inbody') return 'InBody';
+  if (source === 'measurement') return 'Замер';
+  return 'Своя метрика';
+};
+
+const bodyGroupLabel = (group: BodyProgressGroup): string =>
+  BODY_GROUPS.find((item) => item.id === group)?.label || 'Тело';
+
 export const ProgressCharts: React.FC<ProgressChartsProps> = ({
   pastWorkouts,
   user,
-  personalRecords,
+  personalRecords = [],
   variants,
   performanceEntries,
   onOpenStats,
-  onAddManualResult,
   onAddPerformanceEntry,
   onCreateVariant,
   onRenameVariant,
   onMergeVariants,
-  onUpdatePersonalRecord,
   onOpenFullWorkout,
-  onOpenWorkout,
+  onUpdateUser,
+  onOpenBody,
+  onOpenProfileRecords,
   initialTab = 'chart',
+  initialTarget,
 }) => {
-  const userDisciplines = user?.selectedDisciplines || [
-    'powerlifting',
-    'streetlifting',
-    'fitness',
-  ];
-  const hasStrengthDiscipline = userDisciplines.some((discipline) =>
-    ['powerlifting', 'streetlifting', 'bodybuilding', 'weightlifting', 'crossfit'].includes(
-      discipline,
-    ),
-  );
-
   const entries = Array.isArray(performanceEntries) ? performanceEntries : [];
   const incomingVariants = Array.isArray(variants) ? variants : [];
   const availableVariants = useMemo(
     () => collectHistoryVariants(incomingVariants, pastWorkouts, entries),
     [incomingVariants, pastWorkouts, entries],
   );
-  const preferredVariant =
-    resolveProgressVariant(availableVariants, 'Жим штанги лежа') || availableVariants[0];
 
-  const [activeTab, setActiveTab] = useState<'chart' | 'records' | 'calculator'>(initialTab);
+  const bodyProfile = useMemo(() => normalizeBodyProfile(user?.bodyProfile), [user?.bodyProfile]);
+  const bodyMetricList = useMemo(() => listBodyProgressMetrics(bodyProfile), [bodyProfile]);
+
+  const variantCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const variant of availableVariants) {
+      const count =
+        variant.kind === 'cardio' || variant.kind === 'complex'
+          ? buildPerformanceSeries(entries, variant.id, variant).length
+          : buildExerciseSeries(pastWorkouts, variant.name, {
+              user,
+              dedupe: true,
+              aliases: variant.aliases,
+              variantId: variant.id,
+              variant,
+            }).length;
+      counts.set(variant.id, count);
+    }
+    return counts;
+  }, [availableVariants, entries, pastWorkouts, user]);
+
+  const bodyCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const metric of bodyMetricList) {
+      counts.set(metric.key, buildBodyProgressSeries(bodyProfile, user, metric.key).length);
+    }
+    return counts;
+  }, [bodyMetricList, bodyProfile, user]);
+
+  const preferredVariant = useMemo(() => {
+    const named = resolveProgressVariant(availableVariants, 'Жим штанги лежа');
+    if (named && (variantCounts.get(named.id) || 0) > 0) return named;
+    return (
+      availableVariants.find((variant) => (variantCounts.get(variant.id) || 0) > 0) ||
+      named ||
+      availableVariants[0]
+    );
+  }, [availableVariants, variantCounts]);
+
+  const [activeTab, setActiveTab] = useState<'chart' | 'calculator'>(
+    initialTab === 'calculator' ? 'calculator' : 'chart',
+  );
+  const [dataMode, setDataMode] = useState<'training' | 'body'>('training');
   const [selectedVariantId, setSelectedVariantId] = useState(preferredVariant?.id || '');
   const [strengthMetric, setStrengthMetric] = useState<ProgressMetric>('one_rep_max');
   const [performanceMetric, setPerformanceMetric] = useState<PersonalRecordMetric>('time');
   const [repsMode, setRepsMode] = useState<RepsMode>('total');
   const [periodDays, setPeriodDays] = useState(0);
   const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
-  const [isManualOpen, setIsManualOpen] = useState(false);
   const [isPerformanceOpen, setIsPerformanceOpen] = useState(false);
-  const [isManagerOpen, setIsManagerOpen] = useState(false);
-  const [comparableRestOnly, setComparableRestOnly] = useState(false);
+  const [performanceDraft, setPerformanceDraft] = useState<ParsedEntryDraft | undefined>();
+  const [isAiOpen, setIsAiOpen] = useState(false);
+  const [aiNotice, setAiNotice] = useState<{
+    kind: 'record' | 'body' | 'workout';
+    text: string;
+  } | null>(null);
+  const [bestSearch, setBestSearch] = useState('');
+  const [bodyGroup, setBodyGroup] = useState<BodyProgressGroup>('composition');
+  const [bodyMetricKey, setBodyMetricKey] = useState('body.weight');
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeSourceId, setMergeSourceId] = useState('');
+  const [customFormOpen, setCustomFormOpen] = useState(false);
+  const [customName, setCustomName] = useState('');
+  const [customUnit, setCustomUnit] = useState('');
+  const [customLowerBetter, setCustomLowerBetter] = useState(false);
+  const [customRenameOpen, setCustomRenameOpen] = useState(false);
+  const [customRenameValue, setCustomRenameValue] = useState('');
+  const [valueFormOpen, setValueFormOpen] = useState(false);
+  const [valueDate, setValueDate] = useState(todayKey());
+  const [valueText, setValueText] = useState('');
+  const [valueNote, setValueNote] = useState('');
 
   const selectedVariant =
     availableVariants.find((variant) => variant.id === selectedVariantId) || preferredVariant;
   const selectedKind: ProgressVariantKind = selectedVariant?.kind || 'strength';
-  const isPerformance = selectedKind === 'cardio' || selectedKind === 'complex';
+  /** Рекорд, из которого пришли по «Посмотреть прогресс». */
+  const deepLinkRecord = useMemo(
+    () =>
+      initialTarget?.recordId
+        ? personalRecords.find((record) => record.id === initialTarget.recordId)
+        : undefined,
+    [initialTarget?.recordId, personalRecords],
+  );  const isPerformance = selectedKind === 'cardio' || selectedKind === 'complex';
+  const bodyMetricInfo = bodyProgressMetricInfo(bodyProfile, bodyMetricKey);
+  const isCustomMetric = Boolean(bodyMetricInfo?.customMetricId);
 
   useEffect(() => {
     if (!selectedVariantId && preferredVariant) {
@@ -466,10 +577,40 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
 
   useEffect(() => {
     setSelectedPointId(null);
-    setComparableRestOnly(false);
-  }, [selectedVariantId]);
+  }, [selectedVariantId, strengthMetric, performanceMetric, repsMode, periodDays, bodyMetricKey]);
 
-  const allStrengthPoints = useMemo(() => {
+  // Группа тела всегда содержит выбранную метрику; иначе выбираем первую с данными.
+  useEffect(() => {
+    const inGroup = bodyMetricList.filter((metric) => metric.group === bodyGroup);
+    if (inGroup.some((metric) => metric.key === bodyMetricKey)) return;
+    const next = inGroup.find((metric) => (bodyCounts.get(metric.key) || 0) > 0) || inGroup[0];
+    if (next) setBodyMetricKey(next.key);
+  }, [bodyGroup, bodyMetricList, bodyCounts, bodyMetricKey]);
+
+  // Deep-link из профиля или «Лучших результатов» другого экрана.
+  const targetNonce = initialTarget?.nonce;
+  useEffect(() => {
+    if (!initialTarget) return;
+    setActiveTab('chart');
+    setSelectedPointId(null);
+    if (initialTarget.bodyMetricKey) {
+      const info = bodyProgressMetricInfo(bodyProfile, initialTarget.bodyMetricKey);
+      setDataMode('body');
+      setBodyGroup(info?.group || 'composition');
+      setBodyMetricKey(initialTarget.bodyMetricKey);
+      return;
+    }
+    const resolved = resolveProgressVariant(
+      availableVariants,
+      initialTarget.variantId || initialTarget.variantName || '',
+    );
+    if (resolved) {
+      setDataMode('training');
+      setSelectedVariantId(resolved.id);
+    }
+  }, [targetNonce]);
+
+  const strengthPoints = useMemo(() => {
     if (!selectedVariant || isPerformance) return [];
     return buildExerciseSeries(pastWorkouts, selectedVariant.name, {
       user,
@@ -480,44 +621,27 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
     });
   }, [pastWorkouts, selectedVariant, isPerformance, user]);
 
-  const allPerformancePoints = useMemo(() => {
+  const performancePoints = useMemo(() => {
     if (!selectedVariant || !isPerformance) return [];
     return buildPerformanceSeries(entries, selectedVariant.id, selectedVariant);
   }, [entries, selectedVariant, isPerformance]);
 
   const periodStrength = useMemo(
-    () => filterSeriesByPeriod(allStrengthPoints, periodDays),
-    [allStrengthPoints, periodDays],
+    () => filterSeriesByPeriod(strengthPoints, periodDays),
+    [strengthPoints, periodDays],
   );
+
   const periodPerformance = useMemo(
     () =>
       periodDays > 0
-        ? allPerformancePoints.filter(
+        ? performancePoints.filter(
             (point) => point.timestamp >= Date.now() - periodDays * 24 * 60 * 60 * 1000,
           )
-        : allPerformancePoints,
-    [allPerformancePoints, periodDays],
+        : performancePoints,
+    [performancePoints, periodDays],
   );
 
-  const latestRest = periodStrength[periodStrength.length - 1]?.restSeconds;
-  const comparableThreshold = latestRest ? latestRest * 0.3 : 0;
-  const chartStrengthPoints =
-    comparableRestOnly && latestRest
-      ? periodStrength.filter(
-          (point) =>
-            point.restSeconds !== undefined &&
-            Math.abs(point.restSeconds - latestRest) <= comparableThreshold,
-        )
-      : periodStrength;
-
-  const activePoint =
-    chartStrengthPoints.find((point) => point.id === selectedPointId) ||
-    chartStrengthPoints[chartStrengthPoints.length - 1];
-  const activePerformance =
-    periodPerformance.find((point) => point.id === selectedPointId) ||
-    periodPerformance[periodPerformance.length - 1];
-
-  const strengthSeriesPoints: ChartSeriesPoint[] = chartStrengthPoints.map((point) => ({
+  const strengthSeriesPoints: ChartSeriesPoint[] = periodStrength.map((point) => ({
     id: point.id,
     label: point.dateLabel,
     value:
@@ -544,76 +668,242 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
     return { id: point.id, label: point.dateLabel, value };
   });
 
-  const strengthDelta =
-    chartStrengthPoints.length > 1
-      ? round1(
-          strengthSeriesPoints[strengthSeriesPoints.length - 1].value -
-            strengthSeriesPoints[0].value,
-        )
+  const trainingSeries = isPerformance ? performanceSeriesPoints : strengthSeriesPoints;
+  const activeTrainingPoint =
+    trainingSeries.find((point) => point.id === selectedPointId) ||
+    trainingSeries[trainingSeries.length - 1];
+  const trainingValues = trainingSeries.map((point) => point.value);
+  const trainingDelta =
+    trainingValues.length > 1
+      ? round1(trainingValues[trainingValues.length - 1] - trainingValues[0])
       : 0;
-  const performanceDelta =
-    performanceSeriesPoints.length > 1
-      ? round1(
-          performanceSeriesPoints[performanceSeriesPoints.length - 1].value -
-            performanceSeriesPoints[0].value,
-        )
+  const lowerBetter = isPerformance && isLowerBetterMetric(performanceMetric);
+  const trainingBest =
+    trainingValues.length > 0
+      ? lowerBetter
+        ? Math.min(...trainingValues)
+        : Math.max(...trainingValues)
       : 0;
-  const lowerBetter = isLowerBetterMetric(performanceMetric);
-  const activeMetricValue = isPerformance
-    ? performanceSeriesPoints.find((point) => point.id === activePerformance?.id)?.value || 0
-    : strengthSeriesPoints.find((point) => point.id === activePoint?.id)?.value || 0;
 
-  const matrix = useMemo(
-    () =>
-      selectedVariant && !isPerformance
-        ? buildRecordMatrix(pastWorkouts, selectedVariant.name, {
-            user,
-            aliases: selectedVariant.aliases,
-            variantId: selectedVariant.id,
-            variant: selectedVariant,
-          })
-        : undefined,
-    [pastWorkouts, selectedVariant, isPerformance, user],
+  const bodyPointsAll = useMemo(
+    () => buildBodyProgressSeries(bodyProfile, user, bodyMetricKey),
+    [bodyProfile, user, bodyMetricKey],
+  );
+  const bodyPoints = useMemo(() => {
+    if (periodDays <= 0) return bodyPointsAll;
+    const cutoff = Date.now() - periodDays * 24 * 60 * 60 * 1000;
+    return bodyPointsAll.filter((point) => dateKeyToTimestamp(point.date) >= cutoff);
+  }, [bodyPointsAll, periodDays]);
+  const bodySeries: ChartSeriesPoint[] = bodyPoints.map((point) => ({
+    id: point.id,
+    label: point.dateLabel,
+    value: point.value,
+  }));
+  const activeBodyPoint =
+    bodyPoints.find((point) => point.id === selectedPointId) ||
+    bodyPoints[bodyPoints.length - 1];
+  const bodyLatest = bodyPoints[bodyPoints.length - 1];
+  const bodyFirst = bodyPoints[0];
+  const bodyValues = bodyPoints.map((point) => point.value);
+  const bodyBest =
+    bodyValues.length > 0
+      ? bodyMetricInfo?.lowerBetter
+        ? Math.min(...bodyValues)
+        : Math.max(...bodyValues)
+      : 0;
+  const bodyDelta =
+    bodyLatest && bodyFirst ? round1(bodyLatest.value - bodyFirst.value) : 0;
+
+  const formatTrainingValue = (value: number): string => {
+    if (!isPerformance) return formatMetricValue(value, strengthMetric);
+    switch (performanceMetric) {
+      case 'time':
+        return formatDuration(value);
+      case 'distance':
+        return `${formatProgressNumber(value, 2)} км`;
+      case 'pace':
+        return formatPace(value, selectedVariant?.paceUnit || 'min_km');
+      case 'rounds':
+        return `${formatProgressNumber(value, 0)} раунд.`;
+      default:
+        return formatProgressNumber(value);
+    }
+  };
+
+  const formatBodyValue = (value: number): string => {
+    const unit = bodyMetricInfo?.unit || '';
+    const digits = Number.isInteger(value) ? 0 : 1;
+    return `${formatProgressNumber(value, digits)}${unit ? ` ${unit}` : ''}`;
+  };
+
+  const bestEntries = useMemo(() => {
+    type Row = {
+      id: string;
+      name: string;
+      meta: string;
+      count: number;
+      mode: 'training' | 'body';
+      variantId?: string;
+      bodyKey?: string;
+      group?: BodyProgressGroup;
+    };
+    const rows: Row[] = [];
+    for (const variant of availableVariants) {
+      const count = variantCounts.get(variant.id) || 0;
+      if (count <= 0) continue;
+      rows.push({
+        id: `variant_${variant.id}`,
+        name: variant.name,
+        meta: variantKindLabel(variant.kind),
+        count,
+        mode: 'training',
+        variantId: variant.id,
+      });
+    }
+    for (const metric of bodyMetricList) {
+      const count = bodyCounts.get(metric.key) || 0;
+      if (count <= 0) continue;
+      rows.push({
+        id: `body_${metric.key}`,
+        name: metric.label,
+        meta: `Своё тело · ${bodyGroupLabel(metric.group)}`,
+        count,
+        mode: 'body',
+        bodyKey: metric.key,
+        group: metric.group,
+      });
+    }
+    const query = bestSearch.trim().toLowerCase();
+    if (!query) return rows;
+    return rows.filter(
+      (row) =>
+        row.name.toLowerCase().includes(query) || row.meta.toLowerCase().includes(query),
+    );
+  }, [availableVariants, variantCounts, bodyMetricList, bodyCounts, bestSearch]);
+
+  const groupMetrics = bodyMetricList.filter((metric) => metric.group === bodyGroup);
+  const mergeOptions = availableVariants.filter(
+    (variant) => variant.id !== selectedVariant?.id && variant.kind === selectedKind,
   );
 
-  const weightRows = matrix
-    ? Object.values(matrix.weightForReps).sort((a, b) => (a.reps || 0) - (b.reps || 0))
-    : [];
-  const repsRows = matrix
-    ? Object.values(matrix.repsAtWeight).sort((a, b) => (a.weight || 0) - (b.weight || 0))
-    : [];
+  const handleRenameVariant = () => {
+    if (!onRenameVariant || !selectedVariant) return;
+    const next = renameValue.trim();
+    if (!next) return;
+    onRenameVariant(selectedVariant.id, next);
+    setRenameOpen(false);
+  };
 
-  const matchedRecords = useMemo(() => {
-    if (!selectedVariant) return [];
-    return (personalRecords || []).filter(
-      (record) =>
-        record.variantId === selectedVariant.id ||
-        progressVariantMatchesName(selectedVariant, record.title),
-    );
-  }, [personalRecords, selectedVariant]);
+  const handleMergeVariants = () => {
+    if (!onMergeVariants || !selectedVariant || !mergeSourceId) return;
+    onMergeVariants(selectedVariant.id, mergeSourceId);
+    setMergeOpen(false);
+    setMergeSourceId('');
+    setSelectedPointId(null);
+  };
 
-  const bestPerformance = useMemo(() => {
-    if (!selectedVariant) return undefined;
-    const values = periodPerformance.filter((point) => point.timeSeconds);
-    if (values.length === 0) return undefined;
-    return values.reduce((best, point) =>
-      (point.timeSeconds || Infinity) < (best.timeSeconds || Infinity) ? point : best,
-    );
-  }, [periodPerformance, selectedVariant]);
+  const handleCreateCustomMetric = () => {
+    if (!onUpdateUser || !customName.trim()) return;
+    const result = addBodyCustomMetric(bodyProfile, {
+      name: customName,
+      unit: customUnit,
+      isLowerBetter: customLowerBetter,
+    });
+    if (result.profile !== bodyProfile) onUpdateUser({ bodyProfile: result.profile });
+    if (result.metric) {
+      setBodyGroup('custom');
+      setBodyMetricKey(`${BODY_CUSTOM_PREFIX}${result.metric.id}`);
+    }
+    setCustomName('');
+    setCustomUnit('');
+    setCustomLowerBetter(false);
+    setCustomFormOpen(false);
+  };
 
-  const handleManualSave = (record: WorkoutRecord, variant: ProgressVariant) => {
-    onAddManualResult?.(record, variant);
-    setSelectedVariantId(variant.id);
-    setSelectedPointId(record.id);
-    setActiveTab('chart');
+  const handleRenameCustomMetric = () => {
+    if (!onUpdateUser || !bodyMetricInfo?.customMetricId) return;
+    const next = customRenameValue.trim();
+    if (!next) return;
+    onUpdateUser({
+      bodyProfile: renameBodyCustomMetric(bodyProfile, bodyMetricInfo.customMetricId, next),
+    });
+    setCustomRenameOpen(false);
+  };
+
+  const handleDeleteCustomMetric = () => {
+    if (!onUpdateUser || !bodyMetricInfo?.customMetricId) return;
+    if (!window.confirm(`Удалить метрику «${bodyMetricInfo.label}» и всю её историю?`)) return;
+    onUpdateUser({
+      bodyProfile: removeBodyCustomMetric(bodyProfile, bodyMetricInfo.customMetricId),
+    });
+    setCustomRenameOpen(false);
+    setValueFormOpen(false);
+    setBodyGroup('composition');
+    setBodyMetricKey('body.weight');
+  };
+
+  const handleAddCustomValue = () => {
+    if (!onUpdateUser || !bodyMetricInfo?.customMetricId) return;
+    const value = Number(valueText.replace(',', '.'));
+    if (!Number.isFinite(value)) return;
+    onUpdateUser({
+      bodyProfile: setBodyCustomMetricValue(bodyProfile, bodyMetricInfo.customMetricId, {
+        date: valueDate || todayKey(),
+        value,
+        note: valueNote,
+      }),
+    });
+    setValueText('');
+    setValueNote('');
+    setValueFormOpen(false);
   };
 
   const handlePerformanceSave = (entry: PerformanceEntry, variant: ProgressVariant) => {
     onAddPerformanceEntry?.(entry, variant);
     setSelectedVariantId(variant.id);
+    setDataMode('training');
     setSelectedPointId(entry.id);
-    setActiveTab('records');
+    setActiveTab('chart');
   };
+
+  const handleAiApply = (draft: ParsedEntryDraft) => {
+    setAiNotice(null);
+    if (draft.kind === 'cardio' || draft.kind === 'complex') {
+      setPerformanceDraft(draft);
+      setIsPerformanceOpen(true);
+      return;
+    }
+    if (draft.kind === 'workout') {
+      if (onOpenFullWorkout) {
+        onOpenFullWorkout(draft);
+        return;
+      }
+      setAiNotice({
+        kind: 'workout',
+        text: 'Тренировку можно добавить кнопкой «Добавить тренировку» — форма уже рядом.',
+      });
+      return;
+    }
+    if (draft.kind === 'record') {
+      setAiNotice({
+        kind: 'record',
+        text: 'Рекорды создаются только в профиле. Откройте профиль, чтобы проверить черновик и сохранить рекорд.',
+      });
+      return;
+    }
+    setAiNotice({
+      kind: 'body',
+      text: 'Замеры и показатели InBody вносятся в разделе «Тело». Там тоже есть разбор текста и проверка перед сохранением.',
+    });
+  };
+
+  const openPerformance = (draft?: ParsedEntryDraft) => {
+    if (!onAddPerformanceEntry) return;
+    setPerformanceDraft(draft);
+    setIsPerformanceOpen(true);
+  };
+
+  const chosenBodyGroup = BODY_GROUPS.find((group) => group.id === bodyGroup);
 
   return (
     <div className="space-y-4 pb-20">
@@ -654,33 +944,18 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
           <span>Динамика</span>
         </button>
         <button
-          id="progress-records-tab"
+          id="progress-calculator-tab"
           type="button"
-          onClick={() => setActiveTab('records')}
+          onClick={() => setActiveTab('calculator')}
           className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition-all ${
-            activeTab === 'records'
+            activeTab === 'calculator'
               ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          <Trophy className="h-3.5 w-3.5" />
-          <span>Рекорды</span>
+          <Calculator className="h-3.5 w-3.5" />
+          <span>Калькулятор 1ПМ</span>
         </button>
-        {hasStrengthDiscipline && (
-          <button
-            id="progress-calculator-tab"
-            type="button"
-            onClick={() => setActiveTab('calculator')}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition-all ${
-              activeTab === 'calculator'
-                ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Calculator className="h-3.5 w-3.5" />
-            <span>Калькулятор 1ПМ</span>
-          </button>
-        )}
       </div>
 
       {activeTab === 'calculator' ? (
@@ -688,27 +963,11 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
       ) : (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-1.5">
-            {onAddManualResult && (
-              <button
-                id="progress-add-manual"
-                type="button"
-                onClick={() => setIsManualOpen(true)}
-                className="flex flex-col items-start justify-center gap-0.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-2 text-left text-xs font-bold text-emerald-300 transition-colors hover:bg-emerald-500/15"
-              >
-                <span className="flex items-center gap-1.5">
-                  <Plus className="h-4 w-4" />
-                  Добавить рекорд
-                </span>
-                <span className="text-[9px] font-normal text-emerald-200/60">
-                  Добавить результат вручную
-                </span>
-              </button>
-            )}
             {onOpenFullWorkout && (
               <button
                 id="progress-add-workout"
                 type="button"
-                onClick={onOpenFullWorkout}
+                onClick={() => onOpenFullWorkout()}
                 className="flex flex-col items-start justify-center gap-0.5 rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-2 text-left text-xs font-bold text-cyan-300 transition-colors hover:bg-cyan-500/15"
               >
                 <span className="flex items-center gap-1.5">
@@ -716,7 +975,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                   Добавить тренировку
                 </span>
                 <span className="text-[9px] font-normal text-cyan-200/60">
-                  Несколько упражнений и подходов
+                  Упражнения, подходы, вес
                 </span>
               </button>
             )}
@@ -724,7 +983,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
               <button
                 id="progress-add-performance"
                 type="button"
-                onClick={() => setIsPerformanceOpen(true)}
+                onClick={() => openPerformance()}
                 className="flex flex-col items-start justify-center gap-0.5 rounded-xl border border-violet-500/35 bg-violet-500/10 px-2.5 py-2 text-left text-xs font-bold text-violet-300 transition-colors hover:bg-violet-500/15"
               >
                 <span className="flex items-center gap-1.5">
@@ -732,316 +991,436 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                   Кардио / комплекс
                 </span>
                 <span className="text-[9px] font-normal text-violet-200/60">
-                  Время, дистанция, темп, раунды
+                  Время, дистанция, раунды
                 </span>
               </button>
             )}
-            {(onCreateVariant || onRenameVariant || onMergeVariants) && (
-              <button
-                id="progress-variant-manager-open"
-                type="button"
-                onClick={() => setIsManagerOpen(true)}
-                className="flex flex-col items-start justify-center gap-0.5 rounded-xl border border-amber-500/30 bg-amber-500/8 px-2.5 py-2 text-left text-xs font-bold text-amber-300 transition-colors hover:bg-amber-500/12"
-              >
-                <span className="flex items-center gap-1.5">
-                  <GitMerge className="h-4 w-4" />
-                  Реестр вариантов
-                </span>
-                <span className="text-[9px] font-normal text-amber-200/60">
-                  Создать, переименовать, объединить
-                </span>
-              </button>
-            )}
+            <button
+              id="progress-ai-entry"
+              type="button"
+              onClick={() => setIsAiOpen(true)}
+              className="col-span-2 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3 py-2 text-left text-xs font-bold text-emerald-300 transition-colors hover:bg-emerald-500/12"
+            >
+              <span className="flex items-center gap-1.5">
+                <Sparkles className="h-4 w-4" />
+                Записать текстом
+              </span>
+              <span className="text-[9px] font-normal text-emerald-200/60">
+                ИИ разберёт и заполнит форму
+              </span>
+            </button>
           </div>
 
-          <div className="rounded-xl border border-[#1e293b] bg-[#12181f] p-3">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Вариант для анализа
-              </span>
-              <span className="font-mono text-[11px] text-emerald-400">
-                {isPerformance ? periodPerformance.length : periodStrength.length} записей
-              </span>
-            </div>
-            {availableVariants.length > 0 ? (
-              <ProgressVariantPicker
-                variants={availableVariants}
-                value={selectedVariant?.name || ''}
-                selectedVariantId={selectedVariant?.id}
-                onChange={(text) => {
-                  const resolved = resolveProgressVariant(availableVariants, text);
-                  if (resolved) setSelectedVariantId(resolved.id);
-                }}
-                onSelect={(variant) => setSelectedVariantId(variant.id)}
-                onCreate={onCreateVariant}
-                allowCreate={Boolean(onCreateVariant)}
-                inputId="progress-variant-picker"
-                listId="progress-variant-picker-list"
-                label="Упражнение или кардио"
-                placeholder="Найти упражнение, кардио или комплекс"
-              />
-            ) : (
-              <div className="rounded-lg border border-[#223040] bg-[#0d141b] p-3 text-center text-[11px] text-slate-400">
-                Пока нет данных. Добавьте рекорд, тренировку или кардио — вариант появится здесь.
-              </div>
-            )}
-            {selectedVariant && (
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <span className="rounded-lg bg-[#18232f] px-2 py-0.5 text-[9px] font-bold text-slate-300">
-                  {selectedKind === 'bodyweight'
-                    ? 'Своё тело'
-                    : selectedKind === 'cardio'
-                      ? 'Кардио'
-                      : selectedKind === 'complex'
-                        ? 'Комплекс'
-                        : 'Силовое'}
-                </span>
-                {selectedVariant.isLowerBetter && (
-                  <span className="rounded-lg bg-blue-500/15 px-2 py-0.5 text-[9px] font-bold text-blue-300">
-                    меньше = лучше
-                  </span>
-                )}
-                {matchedRecords.length > 0 && (
-                  <span className="rounded-lg bg-amber-500/15 px-2 py-0.5 text-[9px] font-bold text-amber-300">
-                    рекордов профиля: {matchedRecords.length}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="rounded-xl border border-[#1e293b] bg-[#12181f] p-3">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Период
-              </span>
-              <div className="flex gap-1">
-                {PERIODS.map((period) => (
+          {aiNotice && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/8 p-3">
+              <p className="text-[11px] leading-relaxed text-amber-100">{aiNotice.text}</p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {aiNotice.kind === 'record' && onOpenProfileRecords && (
                   <button
-                    key={period.days}
-                    id={`progress-period-${period.days}`}
                     type="button"
-                    onClick={() => setPeriodDays(period.days)}
-                    className={`rounded-lg px-2 py-1 text-[10px] font-bold transition-colors ${
-                      periodDays === period.days
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-[#151c24] text-slate-400 hover:text-slate-200'
-                    }`}
+                    onClick={onOpenProfileRecords}
+                    className="rounded-lg bg-amber-400 px-2.5 py-1.5 text-[10px] font-bold text-slate-950"
                   >
-                    {period.label}
+                    Открыть профиль
                   </button>
-                ))}
+                )}
+                {aiNotice.kind === 'body' && onOpenBody && (
+                  <button
+                    type="button"
+                    onClick={onOpenBody}
+                    className="rounded-lg bg-amber-400 px-2.5 py-1.5 text-[10px] font-bold text-slate-950"
+                  >
+                    Открыть «Тело»
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAiNotice(null)}
+                  className="rounded-lg border border-[#31404f] px-2.5 py-1.5 text-[10px] font-bold text-slate-300"
+                >
+                  Понятно
+                </button>
               </div>
             </div>
+          )}
 
-            {!isPerformance ? (
-              <>
-                <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  Тип графика прогресса
-                </div>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {STRENGTH_METRICS.map((metric) => (
-                    <button
-                      key={metric}
-                      id={`progress-metric-${metric}`}
-                      type="button"
-                      onClick={() => setStrengthMetric(metric)}
-                      className={`rounded-lg p-2 text-left transition-all ${
-                        strengthMetric === metric
-                          ? 'border border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
-                          : 'border border-transparent bg-[#151c24] text-slate-400 hover:text-slate-300'
-                      }`}
-                    >
-                      <div className="text-[10px] font-bold uppercase">{metricTitle(metric)}</div>
-                      <div className="mt-0.5 text-xs font-semibold">
-                        {metricDescription(metric, repsMode)}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-
-                {strengthMetric === 'reps' && (
-                  <div className="mt-2 flex gap-1 rounded-lg border border-[#223040] bg-[#0d141b] p-1">
-                    <button
-                      type="button"
-                      onClick={() => setRepsMode('total')}
-                      className={`flex-1 rounded-md px-2 py-1 text-[10px] font-bold ${
-                        repsMode === 'total'
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Всего за тренировку
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRepsMode('best_set')}
-                      className={`flex-1 rounded-md px-2 py-1 text-[10px] font-bold ${
-                        repsMode === 'best_set'
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Лучший подход
-                    </button>
-                  </div>
-                )}
-
-                {bodyweightInfoForVariant(selectedVariant) && (
-                  <div className="mt-2 rounded-xl border border-[#223442] bg-[#0d151c] p-2.5 text-[10px] leading-relaxed text-cyan-200">
-                    <span className="inline-flex items-center gap-1 font-bold">
-                      <Scale className="h-3 w-3" />
-                      Свой вес
-                    </span>{' '}
-                    подставляется из ближайшего замера или профиля. Для подтягиваний и брусьев
-                    учитывается 100% веса тела, добавляйте только доп. отягощение.
-                  </div>
-                )}
-
-                <label className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-[#223442] bg-[#0d151c] px-2.5 py-2 text-[10px] font-semibold text-slate-300">
-                  <span>
-                    Сопоставимые условия
-                    <span className="ml-1 font-normal text-slate-500">
-                      отдых ±30% от последнего
-                    </span>
-                  </span>
-                  <input
-                    id="progress-comparable-rest"
-                    type="checkbox"
-                    checked={comparableRestOnly}
-                    disabled={!latestRest}
-                    onChange={(event) => setComparableRestOnly(event.target.checked)}
-                    className="h-4 w-4 accent-emerald-500 disabled:opacity-30"
-                  />
-                </label>
-                <p className="mt-1 text-[9px] text-slate-500">
-                  {latestRest
-                    ? `Последний отдых: ${formatRest(latestRest)}. Записи с другим отдыхом не скрываются, пока фильтр выключен.`
-                    : 'Отдых появится, если указать его в полной тренировке.'}
-                </p>
-              </>
-            ) : (
-              <>
-                <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  Метрика
-                </div>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {PERFORMANCE_METRICS.map((metric) => (
-                    <button
-                      key={metric}
-                      type="button"
-                      onClick={() => setPerformanceMetric(metric)}
-                      className={`rounded-lg p-2 text-left transition-all ${
-                        performanceMetric === metric
-                          ? 'border border-cyan-500/50 bg-cyan-500/20 text-cyan-300'
-                          : 'border border-transparent bg-[#151c24] text-slate-400 hover:text-slate-300'
-                      }`}
-                    >
-                      <div className="text-[10px] font-bold uppercase">
-                        {performanceMetricTitle(metric)}
-                      </div>
-                      <div className="mt-0.5 text-xs font-semibold">
-                        {performanceMetricDescription(metric)}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-                {isLowerBetterMetric(performanceMetric) && (
-                  <p className="mt-2 text-[9px] text-blue-300">Для этой метрики меньше = лучше.</p>
-                )}
-              </>
-            )}
+          <div className="grid grid-cols-2 gap-1 rounded-xl border border-[#1e293b] bg-[#0d151c] p-1">
+            <button
+              id="progress-mode-training"
+              type="button"
+              onClick={() => setDataMode('training')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-[11px] font-bold ${
+                dataMode === 'training'
+                  ? 'bg-emerald-500/20 text-emerald-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Dumbbell className="h-3.5 w-3.5" />
+              Тренировки
+            </button>
+            <button
+              id="progress-mode-body"
+              type="button"
+              onClick={() => setDataMode('body')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-[11px] font-bold ${
+                dataMode === 'body'
+                  ? 'bg-cyan-500/20 text-cyan-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Scale className="h-3.5 w-3.5" />
+              Своё тело
+            </button>
           </div>
 
-          {activeTab === 'chart' ? (
+          {dataMode === 'training' ? (
             <>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {isPerformance ? (
+              <div className="rounded-xl border border-[#1e293b] bg-[#12181f] p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Вариант для анализа
+                  </span>
+                  <span className="font-mono text-[11px] text-emerald-400">
+                    {(selectedVariant && variantCounts.get(selectedVariant.id)) || 0} записей
+                  </span>
+                </div>
+                {availableVariants.length > 0 ? (
+                  <ProgressVariantPicker
+                    variants={availableVariants}
+                    value={selectedVariant?.name || ''}
+                    selectedVariantId={selectedVariant?.id}
+                    onChange={(text) => {
+                      const resolved = resolveProgressVariant(availableVariants, text);
+                      if (resolved) setSelectedVariantId(resolved.id);
+                    }}
+                    onSelect={(variant) => setSelectedVariantId(variant.id)}
+                    onCreate={onCreateVariant}
+                    allowCreate={Boolean(onCreateVariant)}
+                    inputId="progress-variant-picker"
+                    listId="progress-variant-picker-list"
+                    label="Упражнение, кардио или комплекс"
+                    placeholder="Начните вводить название"
+                  />
+                ) : (
+                  <div className="rounded-lg border border-[#223040] bg-[#0d141b] p-3 text-center text-[11px] text-slate-400">
+                    Пока нет данных. Добавьте тренировку или кардио — вариант появится здесь.
+                  </div>
+                )}
+
+                {selectedVariant && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <span className="rounded-lg bg-[#18232f] px-2 py-0.5 text-[9px] font-bold text-slate-300">
+                      {variantKindLabel(selectedKind)}
+                    </span>
+                    {selectedVariant.isLowerBetter && (
+                      <span className="rounded-lg bg-blue-500/15 px-2 py-0.5 text-[9px] font-bold text-blue-300">
+                        меньше = лучше
+                      </span>
+                    )}
+                    {onRenameVariant && (
+                      <button
+                        id="progress-rename-variant"
+                        type="button"
+                        onClick={() => {
+                          setRenameValue(selectedVariant.name);
+                          setRenameOpen((open) => !open);
+                          setMergeOpen(false);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#273748] px-2 py-0.5 text-[9px] font-bold text-slate-300 hover:text-white"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        Переименовать
+                      </button>
+                    )}
+                    {onMergeVariants && mergeOptions.length > 0 && (
+                      <button
+                        id="progress-merge-variant"
+                        type="button"
+                        onClick={() => {
+                          setMergeOpen((open) => !open);
+                          setRenameOpen(false);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#273748] px-2 py-0.5 text-[9px] font-bold text-slate-300 hover:text-white"
+                      >
+                        Объединить
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {renameOpen && selectedVariant && (
+                  <div className="mt-2 flex gap-1.5">
+                    <input
+                      id="progress-rename-input"
+                      type="text"
+                      value={renameValue}
+                      onChange={(event) => setRenameValue(event.target.value)}
+                      className="min-w-0 flex-1 rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[11px] text-slate-100 outline-none focus:border-emerald-500"
+                    />
+                    <button
+                      id="progress-rename-save"
+                      type="button"
+                      onClick={handleRenameVariant}
+                      className="rounded-lg bg-emerald-500 px-2 py-1.5 text-[10px] font-bold text-slate-950"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {mergeOpen && selectedVariant && mergeOptions.length > 0 && (
+                  <div className="mt-2 space-y-1.5 rounded-lg border border-amber-500/25 bg-amber-500/5 p-2">
+                    <p className="text-[9px] leading-relaxed text-amber-200/80">
+                      Выберите вариант, который нужно присоединить к «{selectedVariant.name}».
+                      История и записи сохранятся.
+                    </p>
+                    <div className="flex gap-1.5">
+                      <select
+                        id="progress-merge-select"
+                        value={mergeSourceId}
+                        onChange={(event) => setMergeSourceId(event.target.value)}
+                        className="min-w-0 flex-1 rounded-lg border border-[#31404f] bg-[#121921] px-2 py-1.5 text-[10px] text-slate-200 outline-none"
+                      >
+                        <option value="">Выберите вариант</option>
+                        {mergeOptions.map((variant) => (
+                          <option key={variant.id} value={variant.id}>
+                            {variant.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        id="progress-merge-confirm"
+                        type="button"
+                        disabled={!mergeSourceId}
+                        onClick={handleMergeVariants}
+                        className="rounded-lg bg-amber-400 px-2 py-1.5 text-[10px] font-bold text-slate-950 disabled:opacity-40"
+                      >
+                        Объединить
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {deepLinkRecord &&
+                deepLinkRecord.variantId === selectedVariant?.id &&
+                (deepLinkRecord.history || []).length > 1 && (
+                  <div
+                    id="progress-record-history"
+                    className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                        История рекорда
+                      </span>
+                      <span className="text-[9px] text-slate-500">
+                        {(deepLinkRecord.history || []).length} значений
+                      </span>
+                    </div>
+                    <div className="mt-2 max-h-44 space-y-1 overflow-y-auto pr-1">
+                      {(deepLinkRecord.history || []).slice(0, 12).map((item, index) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-[#0d141b] px-2 py-1.5"
+                        >
+                          <span className="min-w-0 truncate text-[10px] text-slate-400">
+                            {item.date}
+                          </span>
+                          <span className="shrink-0 font-mono text-[11px] font-bold text-slate-200">
+                            {item.value}
+                          </span>
+                          {index === 0 && (
+                            <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[8px] font-bold text-emerald-300">
+                              текущий
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+              <div className="rounded-xl border border-[#1e293b] bg-[#12181f] p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Метрика
+                  </span>
+                  <div className="flex gap-1">
+                    {PERIODS.map((period) => (
+                      <button
+                        key={period.days}
+                        id={`progress-period-${period.days}`}
+                        type="button"
+                        onClick={() => setPeriodDays(period.days)}
+                        className={`rounded-lg px-2 py-1 text-[10px] font-bold transition-colors ${
+                          periodDays === period.days
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-[#151c24] text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {period.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {!isPerformance ? (
                   <>
-                    <SummaryCard label="Лучшее время">
-                      {bestPerformance?.timeSeconds ? formatDuration(bestPerformance.timeSeconds) : '—'}
-                    </SummaryCard>
-                    <SummaryCard label="Изменение">
-                      {Math.abs(performanceDelta) > 0.05 ? (
-                        <ChangeBadge
-                          value={lowerBetter ? -performanceDelta : performanceDelta}
-                          unit={performanceMetric === 'rounds' ? 'раунд.' : performanceMetric === 'distance' ? 'км' : performanceMetric === 'pace' ? 'темп' : 'сек'}
-                          lowerBetter={lowerBetter}
-                        />
-                      ) : (
-                        <span className="text-slate-500">—</span>
-                      )}
-                    </SummaryCard>
-                    <SummaryCard label="Записей">{periodPerformance.length}</SummaryCard>
-                    <SummaryCard label="Последняя">
-                      {activePerformance?.dateLabel || '—'}
-                    </SummaryCard>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {STRENGTH_METRICS.map((metric) => (
+                        <button
+                          key={metric}
+                          id={`progress-metric-${metric}`}
+                          type="button"
+                          onClick={() => setStrengthMetric(metric)}
+                          className={`rounded-lg p-2 text-left transition-all ${
+                            strengthMetric === metric
+                              ? 'border border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
+                              : 'border border-transparent bg-[#151c24] text-slate-400 hover:text-slate-300'
+                          }`}
+                        >
+                          <div className="text-[10px] font-bold uppercase">{metricTitle(metric)}</div>
+                          <div className="mt-0.5 text-xs font-semibold">
+                            {metricDescription(metric, repsMode)}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                    {strengthMetric === 'reps' && (
+                      <div className="mt-2 flex gap-1 rounded-lg border border-[#223040] bg-[#0d141b] p-1">
+                        <button
+                          type="button"
+                          onClick={() => setRepsMode('total')}
+                          className={`flex-1 rounded-md px-2 py-1 text-[10px] font-bold ${
+                            repsMode === 'total'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          Всего за тренировку
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRepsMode('best_set')}
+                          className={`flex-1 rounded-md px-2 py-1 text-[10px] font-bold ${
+                            repsMode === 'best_set'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          Лучший подход
+                        </button>
+                      </div>
+                    )}
+                    {bodyweightInfoForVariant(selectedVariant) && (
+                      <div className="mt-2 rounded-xl border border-[#223442] bg-[#0d151c] p-2.5 text-[10px] leading-relaxed text-cyan-200">
+                        <span className="inline-flex items-center gap-1 font-bold">
+                          <Scale className="h-3 w-3" />
+                          Свой вес
+                        </span>{' '}
+                        подставляется из ближайшего замера или профиля. Для подтягиваний и брусьев
+                        учитывается 100% веса тела, добавляйте только доп. отягощение.
+                      </div>
+                    )}
                   </>
                 ) : (
                   <>
-                    <SummaryCard label="Лучший 1ПМ">
-                      {chartStrengthPoints.length > 0
-                        ? `${formatProgressNumber(Math.max(...chartStrengthPoints.map((point) => point.oneRepMax)))} кг`
-                        : '—'}
-                    </SummaryCard>
-                    <SummaryCard label="Изменение">
-                      {Math.abs(strengthDelta) > 0.05 ? (
-                        <ChangeBadge
-                          value={strengthDelta}
-                          unit={strengthMetric === 'reps' ? 'повт.' : strengthMetric === 'tonnage' ? 'кг' : 'кг'}
-                        />
-                      ) : (
-                        <span className="text-slate-500">—</span>
-                      )}
-                    </SummaryCard>
-                    <SummaryCard label="Тренировок">
-                      {chartStrengthPoints.length}
-                      <span className="ml-1 text-[9px] font-normal text-slate-500">
-                        / {allStrengthPoints.length}
-                      </span>
-                    </SummaryCard>
-                    <SummaryCard label="Последняя">
-                      {activePoint?.dateLabel || '—'}
-                    </SummaryCard>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {PERFORMANCE_METRICS.map((metric) => (
+                        <button
+                          key={metric}
+                          type="button"
+                          onClick={() => setPerformanceMetric(metric)}
+                          className={`rounded-lg p-2 text-left transition-all ${
+                            performanceMetric === metric
+                              ? 'border border-cyan-500/50 bg-cyan-500/20 text-cyan-300'
+                              : 'border border-transparent bg-[#151c24] text-slate-400 hover:text-slate-300'
+                          }`}
+                        >
+                          <div className="text-[10px] font-bold uppercase">
+                            {performanceMetricTitle(metric)}
+                          </div>
+                          <div className="mt-0.5 text-xs font-semibold">
+                            {performanceMetricDescription(metric)}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                    {lowerBetter && (
+                      <p className="mt-2 text-[9px] text-blue-300">
+                        Для этой метрики меньше = лучше.
+                      </p>
+                    )}
                   </>
                 )}
               </div>
 
-              <div className="rounded-xl border border-[#1e293b] bg-[#12181f] p-4">
-                <div className="mb-3 flex items-start justify-between gap-2">
+              <div className="rounded-xl border border-[#1e293b] bg-[#12181f] p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                      {isPerformance ? performanceMetricTitle(performanceMetric) : metricTitle(strengthMetric)}
-                      {!isPerformance && strengthMetric === 'reps' && (
-                        <span className="ml-1 text-slate-600">
-                          · {repsMode === 'best_set' ? 'лучший подход' : 'всего'}
-                        </span>
-                      )}
+                    <div className="truncate text-xs font-bold text-slate-100">
+                      {selectedVariant?.name || 'Динамика'}
                     </div>
-                    <div className="mt-0.5 font-mono text-xl font-bold text-emerald-400">
-                      {activeMetricValue > 0
-                        ? isPerformance
-                          ? formatPerformanceValue(
-                              activeMetricValue,
-                              performanceMetric,
-                              selectedVariant?.paceUnit || 'min_km',
-                            )
-                          : formatMetricValue(activeMetricValue, strengthMetric)
-                        : '—'}
-                    </div>
-                    <div className="mt-0.5 truncate text-[10px] text-slate-400">
+                    <div className="text-[9px] text-slate-500">
                       {isPerformance
-                        ? activePerformance
-                          ? `${activePerformance.fullDateLabel}`
-                          : 'Нет записей'
-                        : activePoint
-                          ? `${activePoint.workoutTitle} · ${activePoint.fullDateLabel}${activePoint.timeLabel ? ` · ${activePoint.timeLabel}` : ''}`
-                          : 'Нет записей'}
+                        ? performanceMetricTitle(performanceMetric)
+                        : metricTitle(strengthMetric)}
                     </div>
                   </div>
-                  {Math.abs(isPerformance ? performanceDelta : strengthDelta) > 0.05 && (
+                  <span className="font-mono text-[11px] text-slate-400">
+                    {trainingSeries.length} точек
+                  </span>
+                </div>
+
+                {trainingSeries.length === 0 ? (
+                  <div className="py-8 text-center">
+                    <LineChartIcon className="mx-auto mb-2 h-7 w-7 text-slate-600" />
+                    <p className="text-xs font-semibold text-slate-400">Пока нет данных</p>
+                    <p className="mt-1 text-[10px] text-slate-500">
+                      Добавьте тренировку или кардио — точки появятся автоматически.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <ProgressLineChart
+                      id="progress-line-chart"
+                      points={trainingSeries}
+                      selectedId={activeTrainingPoint?.id || null}
+                      onSelect={setSelectedPointId}
+                      formatValue={formatTrainingValue}
+                    />
+                    {activeTrainingPoint && (
+                      <div className="mt-1 flex items-center justify-between rounded-lg bg-[#0d141b] px-2.5 py-1.5">
+                        <span className="text-[10px] text-slate-400">
+                          {isPerformance
+                            ? (periodPerformance.find((point) => point.id === activeTrainingPoint.id)
+                                ?.fullDateLabel || '')
+                            : (periodStrength.find((point) => point.id === activeTrainingPoint.id)
+                                ?.fullDateLabel || '')}
+                        </span>
+                        <span className="font-mono text-xs font-bold text-emerald-300">
+                          {formatTrainingValue(activeTrainingPoint.value)}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <SummaryCard label={isPerformance ? 'Последняя' : 'Текущий результат'}>
+                  {trainingSeries.length > 0 ? (
+                    <span className="text-emerald-300">
+                      {formatTrainingValue(trainingSeries[trainingSeries.length - 1].value)}
+                    </span>
+                  ) : (
+                    <span className="text-slate-500">—</span>
+                  )}
+                </SummaryCard>
+                <SummaryCard label="Изменение">
+                  {trainingSeries.length > 1 && Math.abs(trainingDelta) > 0.001 ? (
                     <ChangeBadge
-                      value={isPerformance ? (lowerBetter ? -performanceDelta : performanceDelta) : strengthDelta}
+                      value={lowerBetter ? -trainingDelta : trainingDelta}
                       unit={
                         isPerformance
                           ? performanceMetric === 'rounds'
@@ -1053,542 +1432,496 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                                 : 'сек'
                           : strengthMetric === 'reps'
                             ? 'повт.'
-                            : 'кг'
+                            : strengthMetric === 'tonnage'
+                              ? 'кг'
+                              : 'кг'
                       }
-                      lowerBetter={isPerformance && lowerBetter}
+                      lowerBetter={lowerBetter}
                     />
+                  ) : (
+                    <span className="text-slate-500">—</span>
+                  )}
+                </SummaryCard>
+                <SummaryCard label="Лучший">
+                  {trainingSeries.length > 0 ? (
+                    <span className="text-amber-300">{formatTrainingValue(trainingBest)}</span>
+                  ) : (
+                    <span className="text-slate-500">—</span>
+                  )}
+                </SummaryCard>
+                <SummaryCard label="Записей">{trainingSeries.length}</SummaryCard>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="rounded-xl border border-[#1e293b] bg-[#12181f] p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Своё тело
+                  </span>
+                  <div className="flex gap-1">
+                    {PERIODS.map((period) => (
+                      <button
+                        key={period.days}
+                        id={`progress-body-period-${period.days}`}
+                        type="button"
+                        onClick={() => setPeriodDays(period.days)}
+                        className={`rounded-lg px-2 py-1 text-[10px] font-bold transition-colors ${
+                          periodDays === period.days
+                            ? 'bg-cyan-500/20 text-cyan-300'
+                            : 'bg-[#151c24] text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {period.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1 rounded-lg border border-[#223040] bg-[#0d141b] p-1">
+                  {BODY_GROUPS.map((group) => (
+                    <button
+                      key={group.id}
+                      id={`progress-body-group-${group.id}`}
+                      type="button"
+                      onClick={() => setBodyGroup(group.id)}
+                      className={`rounded-md px-1 py-1.5 text-[9px] font-bold ${
+                        bodyGroup === group.id
+                          ? 'bg-cyan-500/20 text-cyan-300'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {group.label}
+                      <span className="ml-1 text-[8px] font-normal opacity-70">
+                        {group.id === 'custom'
+                          ? (bodyProfile.customMetrics || []).length
+                          : bodyMetricList.filter((metric) => metric.group === group.id).length}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-1.5 text-[9px] text-slate-500">{chosenBodyGroup?.hint}</p>
+
+                <div className="mt-2 max-h-36 space-y-1 overflow-y-auto pr-1">
+                  {groupMetrics.map((metric, index) => (
+                    <button
+                      key={metric.key}
+                      id={`progress-body-metric-${index}`}
+                      type="button"
+                      onClick={() => setBodyMetricKey(metric.key)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] ${
+                        bodyMetricKey === metric.key
+                          ? 'bg-cyan-500/15 text-cyan-200'
+                          : 'bg-[#0d141b] text-slate-300 hover:bg-[#16222d]'
+                      }`}
+                    >
+                      <span className="truncate font-semibold">{metric.label}</span>
+                      <span className="shrink-0 font-mono text-[9px] text-slate-500">
+                        {bodyCounts.get(metric.key) || 0} точ.
+                      </span>
+                    </button>
+                  ))}
+                  {groupMetrics.length === 0 && (
+                    <p className="py-2 text-center text-[10px] text-slate-500">
+                      Здесь пока нет метрик.
+                    </p>
                   )}
                 </div>
 
-                {(isPerformance ? periodPerformance.length : chartStrengthPoints.length) > 0 ? (
-                  <ProgressLineChart
-                    id={isPerformance ? 'progress-performance-chart' : 'progress-chart'}
-                    points={isPerformance ? performanceSeriesPoints : strengthSeriesPoints}
-                    selectedId={selectedPointId}
-                    onSelect={setSelectedPointId}
-                    formatValue={(value) =>
-                      isPerformance
-                        ? formatPerformanceValue(
-                            value,
-                            performanceMetric,
-                            selectedVariant?.paceUnit || 'min_km',
-                          )
-                        : formatMetricValue(value, strengthMetric)
-                    }
-                  />
-                ) : (
-                  <div className="flex h-40 flex-col items-center justify-center gap-2 text-center text-xs text-slate-400">
-                    <Dumbbell className="h-6 w-6 text-slate-600" />
-                    <span>
-                      {isPerformance
-                        ? 'Нет кардио или комплексов для этого варианта.'
-                        : allStrengthPoints.length > 0
-                          ? 'За выбранный период нет данных. Попробуйте «Всё».'
-                          : 'Нет данных для выбранного упражнения.'}
-                    </span>
-                  </div>
-                )}
-
-                {!isPerformance && activePoint && (
-                  <div className="mt-4 rounded-xl border border-[#1f2a37] bg-[#0d141b] p-3 text-xs">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 font-semibold text-slate-200">
-                          <Calendar className="h-3.5 w-3.5 text-emerald-400" />
-                          <span className="truncate">{activePoint.workoutTitle}</span>
+                {bodyGroup === 'custom' && (
+                  <div className="mt-2 space-y-1.5">
+                    <button
+                      id="progress-body-add-metric"
+                      type="button"
+                      onClick={() => setCustomFormOpen((open) => !open)}
+                      className="flex w-full items-center justify-center gap-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 py-1.5 text-[10px] font-bold text-cyan-300"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Своя метрика
+                    </button>
+                    {customFormOpen && (
+                      <div className="space-y-1.5 rounded-lg border border-[#263546] bg-[#0d151c] p-2">
+                        <input
+                          id="progress-custom-name"
+                          type="text"
+                          value={customName}
+                          onChange={(event) => setCustomName(event.target.value)}
+                          placeholder="Например, обхват шеи или глюкоза"
+                          className="w-full rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[11px] text-slate-100 outline-none focus:border-cyan-500"
+                        />
+                        <div className="flex gap-1.5">
+                          <input
+                            id="progress-custom-unit"
+                            type="text"
+                            value={customUnit}
+                            onChange={(event) => setCustomUnit(event.target.value)}
+                            placeholder="Единица: см, кг, %"
+                            className="min-w-0 flex-1 rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[11px] text-slate-100 outline-none focus:border-cyan-500"
+                          />
+                          <label className="flex items-center gap-1 rounded-lg bg-[#121921] px-2 text-[9px] text-slate-400">
+                            <input
+                              type="checkbox"
+                              checked={customLowerBetter}
+                              onChange={(event) => setCustomLowerBetter(event.target.checked)}
+                              className="h-3 w-3 accent-cyan-500"
+                            />
+                            меньше = лучше
+                          </label>
                         </div>
-                        <div className="mt-0.5 text-[10px] text-slate-400">
-                          {activePoint.fullDateLabel}
-                          {activePoint.timeLabel ? ` · ${activePoint.timeLabel}` : ''}
-                        </div>
-                      </div>
-                      {onOpenWorkout && (
                         <button
+                          id="progress-custom-create"
                           type="button"
-                          onClick={() => onOpenWorkout(activePoint.workoutId)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-300"
+                          disabled={!customName.trim()}
+                          onClick={handleCreateCustomMetric}
+                          className="w-full rounded-lg bg-cyan-500 py-1.5 text-[10px] font-bold text-slate-950 disabled:opacity-40"
                         >
-                          Открыть в истории
-                          <ChevronRight className="h-3 w-3" />
+                          Создать метрику
                         </button>
-                      )}
-                    </div>
-
-                    <div className="mt-2 grid grid-cols-2 gap-2 font-mono sm:grid-cols-4">
-                      <div className="rounded-lg bg-[#141d27] p-2">
-                        <div className="text-[9px] uppercase text-slate-400">1ПМ</div>
-                        <div className="mt-0.5 text-sm font-bold text-emerald-400">
-                          {activePoint.oneRepMax > 0
-                            ? `${formatProgressNumber(activePoint.oneRepMax)} кг`
-                            : '—'}
-                        </div>
                       </div>
-                      <div className="rounded-lg bg-[#141d27] p-2">
-                        <div className="text-[9px] uppercase text-slate-400">
-                          {activePoint.usesBodyweight ? 'Рабочий вес (итого)' : 'Рабочий вес'}
-                        </div>
-                        <div className="mt-0.5 text-sm font-bold text-cyan-300">
-                          {formatProgressNumber(activePoint.maxWeight)} кг
-                        </div>
-                      </div>
-                      <div className="rounded-lg bg-[#141d27] p-2">
-                        <div className="text-[9px] uppercase text-slate-400">Ключевой подход</div>
-                        <div className="mt-0.5 text-sm font-bold text-amber-300">
-                          {formatProgressNumber(activePoint.keySetWeight)} кг × {activePoint.keySetReps}
-                        </div>
-                      </div>
-                      <div className="rounded-lg bg-[#141d27] p-2">
-                        <div className="text-[9px] uppercase text-slate-400">Тоннаж</div>
-                        <div className="mt-0.5 text-sm font-bold text-slate-100">
-                          {formatTonnage(activePoint.tonnage)}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-slate-400">
-                      <span className="inline-flex items-center gap-1">
-                        <ListChecks className="h-3 w-3" />
-                        Подходов: {activePoint.setCount}
-                      </span>
-                      <span>Всего повторений: {activePoint.repsTotal}</span>
-                      <span className="inline-flex items-center gap-1 text-cyan-300">
-                        <Star className="h-3 w-3" />
-                        Ключевой: первый рабочий по умолчанию
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-violet-300">
-                        Отдых: {formatRest(activePoint.restSeconds)}
-                      </span>
-                    </div>
-
-                    {activePoint.usesBodyweight && (
-                      <div className="mt-1 text-[10px] text-cyan-300">
-                        {formatProgressNumber(activePoint.bodyWeightKg)} кг ×{' '}
-                        {Math.round(activePoint.bodyweightFactor * 100)}% +{' '}
-                        {formatProgressNumber(activePoint.keySetWeight)} кг
-                      </div>
-                    )}
-
-                    {activePoint.notes && (
-                      <p className="mt-2 rounded-lg border border-[#223040] bg-[#101820] px-2 py-1.5 text-[10px] text-slate-400">
-                        {activePoint.notes}
-                      </p>
                     )}
                   </div>
                 )}
 
-                {isPerformance && activePerformance && (
-                  <div className="mt-4 rounded-xl border border-[#1f2a37] bg-[#0d141b] p-3 text-xs">
-                    <div className="flex items-center gap-1.5 font-semibold text-slate-200">
-                      <Calendar className="h-3.5 w-3.5 text-cyan-400" />
-                      {activePerformance.fullDateLabel}
-                    </div>
-                    <div className="mt-2 grid grid-cols-2 gap-2 font-mono sm:grid-cols-4">
-                      <div className="rounded-lg bg-[#141d27] p-2">
-                        <div className="text-[9px] uppercase text-slate-400">Время</div>
-                        <div className="mt-0.5 text-sm font-bold text-cyan-300">
-                          {formatDuration(activePerformance.timeSeconds)}
-                        </div>
-                      </div>
-                      <div className="rounded-lg bg-[#141d27] p-2">
-                        <div className="text-[9px] uppercase text-slate-400">Дистанция</div>
-                        <div className="mt-0.5 text-sm font-bold text-slate-100">
-                          {activePerformance.distanceM
-                            ? `${formatProgressNumber(activePerformance.distanceM / 1000, 2)} км`
-                            : '—'}
-                        </div>
-                      </div>
-                      <div className="rounded-lg bg-[#141d27] p-2">
-                        <div className="text-[9px] uppercase text-slate-400">Темп</div>
-                        <div className="mt-0.5 text-sm font-bold text-emerald-400">
-                          {formatPace(
-                            activePerformance.pace,
-                            selectedVariant?.paceUnit || 'min_km',
-                          )}
-                        </div>
-                      </div>
-                      <div className="rounded-lg bg-[#141d27] p-2">
-                        <div className="text-[9px] uppercase text-slate-400">Раунды</div>
-                        <div className="mt-0.5 text-sm font-bold text-violet-300">
-                          {activePerformance.rounds || '—'}
-                        </div>
-                      </div>
-                    </div>
-                    {activePerformance.entry.note && (
-                      <p className="mt-2 rounded-lg border border-[#223040] bg-[#101820] px-2 py-1.5 text-[10px] text-slate-400">
-                        {activePerformance.entry.note}
-                      </p>
-                    )}
-                  </div>
+                {bodyGroup !== 'custom' && onOpenBody && (
+                  <button
+                    type="button"
+                    onClick={onOpenBody}
+                    className="mt-2 w-full rounded-lg border border-[#273748] py-1.5 text-[10px] font-bold text-slate-300 hover:text-white"
+                  >
+                    {bodyGroup === 'composition' ? 'Добавить InBody или вес' : 'Добавить замер'}
+                  </button>
                 )}
               </div>
 
-              {!isPerformance && chartStrengthPoints.length > 0 && (
-                <div className="rounded-xl border border-[#1e293b] bg-[#12181f] p-3">
-                  <div className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    <Star className="h-3.5 w-3.5 text-amber-400" />
-                    Серия ключевых подходов
-                  </div>
-                  <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
-                    {chartStrengthPoints.map((point) => (
-                      <div
-                        key={`key_${point.id}`}
-                        className="min-w-[108px] shrink-0 rounded-lg border border-amber-500/20 bg-amber-500/5 px-2 py-1.5"
-                      >
-                        <div className="font-mono text-[10px] text-slate-500">{point.dateLabel}</div>
-                        <div className="font-mono text-xs font-bold text-amber-300">
-                          {formatProgressNumber(point.keySetWeight)} × {point.keySetReps}
-                        </div>
-                        <div className="text-[9px] text-slate-500">
-                          {point.setCount} подх. · отдых {formatRest(point.restSeconds)}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="space-y-3">
-              {selectedVariant && isPerformance ? (
-                <>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    <RecordValueCard
-                      label="Лучшее время"
-                      value={
-                        bestPerformance?.timeSeconds
-                          ? formatDuration(bestPerformance.timeSeconds)
-                          : '—'
-                      }
-                      date={bestPerformance?.fullDateLabel}
-                      tone="cyan"
-                      hint="меньше = лучше"
-                    />
-                    <RecordValueCard
-                      label="Макс. дистанция"
-                      value={
-                        periodPerformance.length > 0
-                          ? `${formatProgressNumber(
-                              Math.max(...periodPerformance.map((point) => point.distanceM || 0)) / 1000,
-                              2,
-                            )} км`
-                          : '—'
-                      }
-                      tone="emerald"
-                    />
-                    <RecordValueCard
-                      label="Лучший темп"
-                      value={formatPace(
-                        periodPerformance.reduce(
-                          (best, point) =>
-                            point.pace && (!best || point.pace < best) ? point.pace : best,
-                          0,
-                        ),
-                        selectedVariant.paceUnit || 'min_km',
-                      )}
-                      tone="violet"
-                      hint="меньше = лучше"
-                    />
-                    <RecordValueCard
-                      label="Раунды"
-                      value={
-                        periodPerformance.length > 0
-                          ? String(
-                              Math.max(...periodPerformance.map((point) => point.rounds || 0)),
-                            )
-                          : '—'
-                      }
-                      tone="amber"
-                    />
-                  </div>
-
-                  <div className="rounded-xl border border-[#1e293b] bg-[#12181f] p-3">
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Все метрики и история
-                      </span>
-                      <span className="text-[10px] text-slate-500">
-                        {periodPerformance.length} записей
-                      </span>
+              <div className="rounded-xl border border-[#1e293b] bg-[#12181f] p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-bold text-slate-100">
+                      {bodyMetricInfo?.label || 'Метрика тела'}
                     </div>
-                    {periodPerformance.length === 0 ? (
-                      <p className="py-6 text-center text-xs text-slate-500">
-                        Пока нет записей. Добавьте кардио или комплекс.
-                      </p>
-                    ) : (
-                      <div className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
-                        {[...periodPerformance].reverse().map((point) => (
-                          <div
-                            key={point.id}
-                            className="rounded-lg border border-[#223040] bg-[#0d141b] px-2.5 py-2"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-semibold text-slate-200">
-                                {point.fullDateLabel}
-                              </span>
-                              <span className="font-mono text-xs font-bold text-cyan-300">
-                                {formatDuration(point.timeSeconds)}
-                              </span>
-                            </div>
-                            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[10px] text-slate-400">
-                              <span>
-                                {point.distanceM
-                                  ? `${formatProgressNumber(point.distanceM / 1000, 2)} км`
-                                  : 'без дистанции'}
-                              </span>
-                              <span>
-                                темп{' '}
-                                {formatPace(point.pace, selectedVariant.paceUnit || 'min_km')}
-                              </span>
-                              {point.rounds ? <span>{point.rounds} раунд.</span> : null}
-                            </div>
-                            {point.entry.note && (
-                              <div className="mt-0.5 text-[9px] text-slate-500">
-                                {point.entry.note}
-                              </div>
-                            )}
-                          </div>
-                        ))}
+                    <div className="text-[9px] text-slate-500">
+                      {bodyGroupLabel(bodyMetricInfo?.group || bodyGroup)}
+                      {bodyMetricInfo?.unit ? ` · ${bodyMetricInfo.unit}` : ''}
+                    </div>
+                  </div>
+                  <span className="font-mono text-[11px] text-slate-400">{bodyPoints.length} точек</span>
+                </div>
+
+                {bodySeries.length === 0 ? (
+                  <div className="py-8 text-center">
+                    <Scale className="mx-auto mb-2 h-7 w-7 text-slate-600" />
+                    <p className="text-xs font-semibold text-slate-400">Пока нет данных</p>
+                    <p className="mt-1 text-[10px] text-slate-500">
+                      {isCustomMetric
+                        ? 'Добавьте первое значение — график появится сразу.'
+                        : 'Добавьте замер или InBody — данные подтянутся автоматически.'}
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <ProgressLineChart
+                      id="progress-body-chart"
+                      points={bodySeries}
+                      selectedId={activeBodyPoint?.id || null}
+                      onSelect={setSelectedPointId}
+                      formatValue={formatBodyValue}
+                    />
+                    {activeBodyPoint && (
+                      <div className="mt-1 flex items-center justify-between rounded-lg bg-[#0d141b] px-2.5 py-1.5">
+                        <span className="text-[10px] text-slate-400">
+                          {activeBodyPoint.dateLabel} · {bodySourceLabel(activeBodyPoint.source)}
+                        </span>
+                        <span className="font-mono text-xs font-bold text-cyan-300">
+                          {formatBodyValue(activeBodyPoint.value)}
+                        </span>
                       </div>
                     )}
-                  </div>
-                </>
-              ) : matrix ? (
-                <>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    <RecordValueCard
-                      label="1ПМ"
-                      value={matrix.oneRepMax ? formatRecordEvent(matrix.oneRepMax) : '—'}
-                      date={
-                        matrix.oneRepMax
-                          ? formatFullDateLabel(
-                              dateKeyToTimestamp(matrix.oneRepMax.dateKey),
-                            )
-                          : undefined
-                      }
+                  </>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <SummaryCard label="Последнее">
+                  {bodyLatest ? (
+                    <span className="text-cyan-300">{formatBodyValue(bodyLatest.value)}</span>
+                  ) : (
+                    <span className="text-slate-500">—</span>
+                  )}
+                </SummaryCard>
+                <SummaryCard label="Изменение">
+                  {bodyPoints.length > 1 && Math.abs(bodyDelta) > 0.001 ? (
+                    <ChangeBadge
+                      value={bodyDelta}
+                      unit={bodyMetricInfo?.unit || ''}
+                      lowerBetter={bodyMetricInfo?.lowerBetter}
                     />
-                    <RecordValueCard
-                      label="Макс. нагрузка"
-                      value={matrix.maxLoad ? formatRecordEvent(matrix.maxLoad) : '—'}
-                      tone="cyan"
-                    />
-                    <RecordValueCard
-                      label="Тоннаж за тренировку"
-                      value={matrix.tonnage ? formatRecordEvent(matrix.tonnage) : '—'}
-                      tone="violet"
-                    />
-                    <RecordValueCard
-                      label="Подходов в матрице"
-                      value={`${matrix.setCount}`}
-                      tone="amber"
-                      hint="все рабочие подходы"
-                    />
+                  ) : (
+                    <span className="text-slate-500">—</span>
+                  )}
+                </SummaryCard>
+                <SummaryCard label={bodyMetricInfo?.lowerBetter ? 'Минимум' : 'Максимум'}>
+                  {bodyPoints.length > 0 ? (
+                    <span className="text-amber-300">{formatBodyValue(bodyBest)}</span>
+                  ) : (
+                    <span className="text-slate-500">—</span>
+                  )}
+                </SummaryCard>
+                <SummaryCard label="Записей">{bodyPoints.length}</SummaryCard>
+              </div>
+
+              {isCustomMetric && bodyMetricInfo?.customMetricId && (
+                <div className="rounded-xl border border-[#1e293b] bg-[#12181f] p-3">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Своя метрика
+                    </span>
+                    <div className="flex gap-1.5">
+                      <button
+                        id="progress-body-add-value"
+                        type="button"
+                        onClick={() => {
+                          setValueDate(todayKey());
+                          setValueFormOpen((open) => !open);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2 py-1 text-[9px] font-bold text-slate-950"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Значение
+                      </button>
+                      <button
+                        id="progress-custom-rename"
+                        type="button"
+                        onClick={() => {
+                          setCustomRenameValue(bodyMetricInfo.label);
+                          setCustomRenameOpen((open) => !open);
+                        }}
+                        className="rounded-lg border border-[#273748] p-1.5 text-slate-300"
+                        aria-label="Переименовать метрику"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        id="progress-custom-delete"
+                        type="button"
+                        onClick={handleDeleteCustomMetric}
+                        className="rounded-lg border border-rose-500/30 p-1.5 text-rose-300"
+                        aria-label="Удалить метрику"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
                   </div>
 
-                  {matrix.usesBodyweight && (
-                    <div className="rounded-xl border border-cyan-500/25 bg-cyan-500/5 px-3 py-2 text-[10px] text-cyan-200">
-                      Для своего веса рекорды «по весу» считаются по доп. отягощению, а 1ПМ — по
-                      полной нагрузке с весом тела.
+                  {customRenameOpen && (
+                    <div className="mb-2 flex gap-1.5">
+                      <input
+                        id="progress-custom-rename-input"
+                        type="text"
+                        value={customRenameValue}
+                        onChange={(event) => setCustomRenameValue(event.target.value)}
+                        className="min-w-0 flex-1 rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[11px] text-slate-100 outline-none focus:border-cyan-500"
+                      />
+                      <button
+                        id="progress-custom-rename-save"
+                        type="button"
+                        onClick={handleRenameCustomMetric}
+                        className="rounded-lg bg-cyan-500 px-2 py-1.5 text-[10px] font-bold text-slate-950"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   )}
 
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-xl border border-[#1e293b] bg-[#12181f] p-3">
-                      <div className="mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Вес на N повторов
+                  {valueFormOpen && (
+                    <div className="space-y-1.5 rounded-lg border border-[#263546] bg-[#0d151c] p-2">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <label className="block">
+                          <span className="mb-0.5 flex items-center gap-1 text-[8px] uppercase text-slate-500">
+                            <Calendar className="h-2.5 w-2.5" />
+                            Дата
+                          </span>
+                          <input
+                            id="progress-custom-value-date"
+                            type="date"
+                            value={valueDate}
+                            max={todayKey()}
+                            onChange={(event) => setValueDate(event.target.value)}
+                            className="w-full rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[11px] text-slate-100 outline-none focus:border-cyan-500"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="mb-0.5 block text-[8px] uppercase text-slate-500">
+                            Значение
+                            {bodyMetricInfo.unit ? `, ${bodyMetricInfo.unit}` : ''}
+                          </span>
+                          <input
+                            id="progress-custom-value"
+                            type="text"
+                            inputMode="decimal"
+                            value={valueText}
+                            onChange={(event) => setValueText(event.target.value)}
+                            placeholder="0"
+                            className="w-full rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 font-mono text-[11px] text-slate-100 outline-none focus:border-cyan-500"
+                          />
+                        </label>
                       </div>
-                      {weightRows.length === 0 ? (
-                        <p className="py-4 text-center text-[11px] text-slate-500">Нет данных</p>
-                      ) : (
-                        <div className="space-y-1">
-                          {weightRows.map((event) => (
-                            <div
-                              key={event.id}
-                              className="flex items-center justify-between rounded-lg bg-[#0d141b] px-2 py-1.5"
-                            >
-                              <div>
-                                <div className="font-mono text-xs font-bold text-emerald-300">
-                                  {formatProgressNumber(event.value)} кг × {event.reps}
-                                </div>
-                                <div className="text-[9px] text-slate-500">
-                                  {formatFullDateLabel(dateKeyToTimestamp(event.dateKey))}
-                                </div>
-                              </div>
-                              <span className="rounded bg-[#18232f] px-1.5 py-0.5 text-[9px] text-slate-400">
-                                {event.reps} повт.
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="rounded-xl border border-[#1e293b] bg-[#12181f] p-3">
-                      <div className="mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Повторы на X кг
-                      </div>
-                      {repsRows.length === 0 ? (
-                        <p className="py-4 text-center text-[11px] text-slate-500">Нет данных</p>
-                      ) : (
-                        <div className="space-y-1">
-                          {repsRows.map((event) => (
-                            <div
-                              key={event.id}
-                              className="flex items-center justify-between rounded-lg bg-[#0d141b] px-2 py-1.5"
-                            >
-                              <div>
-                                <div className="font-mono text-xs font-bold text-cyan-300">
-                                  {event.value} повт. × {formatProgressNumber(event.weight || 0)} кг
-                                </div>
-                                <div className="text-[9px] text-slate-500">
-                                  {formatFullDateLabel(dateKeyToTimestamp(event.dateKey))}
-                                </div>
-                              </div>
-                              <span className="rounded bg-[#18232f] px-1.5 py-0.5 text-[9px] text-slate-400">
-                                {formatProgressNumber(event.weight || 0)} кг
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl border border-[#1e293b] bg-[#12181f] p-3">
-                    <div className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      <Star className="h-3.5 w-3.5 text-amber-400" />
-                      Ключевые подходы по тренировкам
-                    </div>
-                    {allStrengthPoints.length === 0 ? (
-                      <p className="py-4 text-center text-[11px] text-slate-500">Нет данных</p>
-                    ) : (
-                      <div className="max-h-60 space-y-1 overflow-y-auto pr-1">
-                        {[...allStrengthPoints].reverse().map((point) => (
-                          <div
-                            key={`records_key_${point.id}`}
-                            className="flex items-center justify-between rounded-lg bg-[#0d141b] px-2 py-1.5"
-                          >
-                            <div>
-                              <div className="font-mono text-xs font-bold text-amber-300">
-                                {formatProgressNumber(point.keySetWeight)} кг × {point.keySetReps}
-                              </div>
-                              <div className="text-[9px] text-slate-500">
-                                {point.fullDateLabel} · {point.workoutTitle}
-                              </div>
-                            </div>
-                            <span className="rounded bg-[#18232f] px-1.5 py-0.5 text-[9px] text-slate-400">
-                              отдых {formatRest(point.restSeconds)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </>
-              ) : null}
-
-              {matchedRecords.length > 0 && selectedVariant && (
-                <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-3">
-                  <div className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                    <Trophy className="h-3.5 w-3.5" />
-                    Рекорды профиля
-                  </div>
-                  <div className="space-y-1.5">
-                    {matchedRecords.map((record) => (
-                      <div
-                        key={record.id}
-                        className="flex items-start justify-between gap-2 rounded-lg bg-[#0d141b] px-2 py-1.5"
+                      <input
+                        type="text"
+                        value={valueNote}
+                        onChange={(event) => setValueNote(event.target.value)}
+                        placeholder="Заметка (необязательно)"
+                        className="w-full rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[11px] text-slate-100 outline-none focus:border-cyan-500"
+                      />
+                      <button
+                        id="progress-custom-value-save"
+                        type="button"
+                        disabled={!valueText.trim()}
+                        onClick={handleAddCustomValue}
+                        className="w-full rounded-lg bg-cyan-500 py-1.5 text-[10px] font-bold text-slate-950 disabled:opacity-40"
                       >
-                        <div className="min-w-0">
-                          <div className="truncate text-[11px] font-semibold text-slate-200">
-                            {record.title}
-                          </div>
-                          <div className="mt-0.5 flex items-center gap-1 text-[9px] text-slate-500">
-                            <span>{recordMetricLabel(defaultRecordMetric(record))} ·</span>
-                            {onUpdatePersonalRecord ? (
-                              <input
-                                type="date"
-                                value={record.recordDate || ''}
-                                max={todayKey()}
-                                onChange={(event) =>
-                                  onUpdatePersonalRecord(record.id, {
-                                    recordDate: event.target.value || undefined,
-                                  })
-                                }
-                                aria-label={`Дата рекорда «${record.title}»`}
-                                className="w-[92px] rounded border border-transparent bg-transparent px-0 py-0 text-[9px] text-slate-500 outline-none hover:border-[#2a3a4b] focus:border-emerald-500/60"
-                              />
-                            ) : (
-                              <span>
-                                {record.recordDate ||
-                                  record.history[0]?.date ||
-                                  'дата не указана'}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        <div className="shrink-0 text-right">
-                          <div className="font-mono text-xs font-bold text-amber-300">
-                            {record.currentBest}
-                          </div>
-                          <div className="text-[9px] text-slate-500">
-                            {record.autoUpdate === false ? 'автообновление выкл.' : 'автообновление вкл.'}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                        Сохранить значение
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
+
+              <div className="rounded-xl border border-[#1e293b] bg-[#12181f] p-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    История метрики
+                  </span>
+                  <span className="text-[9px] text-slate-500">{bodyPoints.length} записей</span>
+                </div>
+                {bodyPoints.length === 0 ? (
+                  <p className="py-4 text-center text-[11px] text-slate-500">Пока нет значений.</p>
+                ) : (
+                  <div className="max-h-64 space-y-1 overflow-y-auto pr-1">
+                    {[...bodyPoints].reverse().map((point) => (
+                      <button
+                        key={point.id}
+                        type="button"
+                        onClick={() => setSelectedPointId(point.id)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left ${
+                          activeBodyPoint?.id === point.id
+                            ? 'bg-cyan-500/12'
+                            : 'bg-[#0d141b] hover:bg-[#16222d]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-semibold text-slate-200">
+                            {point.dateLabel}
+                          </div>
+                          <div className="text-[9px] text-slate-500">
+                            {bodySourceLabel(point.source)}
+                            {point.note ? ` · ${point.note}` : ''}
+                          </div>
+                        </div>
+                        <span className="shrink-0 font-mono text-xs font-bold text-slate-300">
+                          {formatBodyValue(point.value)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
           )}
+
+          <div id="progress-best-results" className="rounded-xl border border-[#1e293b] bg-[#12181f] p-3">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                <Search className="h-3.5 w-3.5 text-emerald-400" />
+                Лучшие результаты
+              </span>
+              <span className="text-[9px] text-slate-500">{bestEntries.length} пунктов</span>
+            </div>
+            <input
+              id="progress-best-search"
+              type="text"
+              value={bestSearch}
+              onChange={(event) => setBestSearch(event.target.value)}
+              placeholder="Найти упражнение, кардио или метрику тела"
+              className="w-full rounded-lg border border-[#263546] bg-[#18232f] px-2.5 py-1.5 text-[11px] text-slate-100 outline-none focus:border-emerald-500"
+            />
+            {bestEntries.length === 0 ? (
+              <p className="py-4 text-center text-[11px] text-slate-500">
+                {bestSearch.trim()
+                  ? 'Ничего не найдено среди ваших записей.'
+                  : 'Пока нет записей. Добавьте тренировку, кардио или замер.'}
+              </p>
+            ) : (
+              <div className="mt-2 max-h-64 space-y-1 overflow-y-auto pr-1">
+                {bestEntries.map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={() => {
+                      if (row.mode === 'training' && row.variantId) {
+                        setDataMode('training');
+                        setSelectedVariantId(row.variantId);
+                      } else if (row.bodyKey) {
+                        setDataMode('body');
+                        setBodyGroup(row.group || 'composition');
+                        setBodyMetricKey(row.bodyKey);
+                      }
+                      setActiveTab('chart');
+                      setSelectedPointId(null);
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg bg-[#0d141b] px-2.5 py-1.5 text-left hover:bg-[#16222d]"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-[11px] font-semibold text-slate-200">
+                        {row.name}
+                      </div>
+                      <div className="text-[9px] text-slate-500">{row.meta}</div>
+                    </div>
+                    <span className="shrink-0 font-mono text-[9px] text-slate-500">
+                      {row.count} зап.
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
           <div className="flex items-start gap-1.5 rounded-xl border border-[#223040] bg-[#0d141b] px-3 py-2 text-[10px] leading-relaxed text-slate-500">
             <Info className="mt-0.5 h-3 w-3 shrink-0 text-slate-500" />
             <span>
-              В график попадают завершённые тренировки из истории, циклов, ИИ-записей и бота.
-              Ручной результат создаёт обычную запись, а кардио и комплексы хранятся отдельно. Все
-              подходы считаются рабочими.
+              В график попадают завершённые тренировки, кардио, комплексы, замеры и InBody. Рекорды
+              профиля создаются только в профиле и обновляются из тренировок, если включено
+              автообновление. При совпадении даты вес из InBody важнее замера.
             </span>
           </div>
         </div>
       )}
 
-      {onAddManualResult && (
-        <ManualResultModal
-          isOpen={isManualOpen}
-          onClose={() => setIsManualOpen(false)}
-          user={user}
-          variants={availableVariants}
-          exerciseNames={availableVariants.map((variant) => variant.name)}
-          personalRecords={personalRecords}
-          initialExerciseName={selectedVariant?.name}
-          onCreateVariant={onCreateVariant}
-          onSave={handleManualSave}
-        />
-      )}
-
       {onAddPerformanceEntry && (
         <PerformanceEntryModal
           isOpen={isPerformanceOpen}
-          onClose={() => setIsPerformanceOpen(false)}
+          onClose={() => {
+            setIsPerformanceOpen(false);
+            setPerformanceDraft(undefined);
+          }}
           user={user}
           variants={availableVariants}
           initialVariantId={selectedVariant?.id}
+          initialDraft={performanceDraft}
           onCreateVariant={onCreateVariant}
           onSave={handlePerformanceSave}
         />
       )}
 
-      {(onCreateVariant || onRenameVariant || onMergeVariants) && (
-        <ProgressVariantManager
-          isOpen={isManagerOpen}
-          onClose={() => setIsManagerOpen(false)}
-          variants={availableVariants}
-          onCreate={onCreateVariant || (() => undefined)}
-          onRename={onRenameVariant || (() => undefined)}
-          onMerge={onMergeVariants || (() => undefined)}
-        />
-      )}
+      <AiEntryModal
+        isOpen={isAiOpen}
+        onClose={() => setIsAiOpen(false)}
+        context="progress"
+        user={user}
+        title="Записать прогресс текстом"
+        placeholder="Жим 80 на 8, три подхода; или пробежал 5 км за 24:10; или вес 82,5, талия 80"
+        applyLabel="Заполнить форму"
+        onApply={handleAiApply}
+      />
     </div>
   );
 };

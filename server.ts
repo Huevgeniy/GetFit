@@ -49,6 +49,11 @@ import {
 } from './server/knowledge.ts';
 import { extractInBodyNumbers } from './server/inbody.ts';
 import {
+  normalizeParsedDraft,
+  parseEntryText,
+  type EntryParseContext,
+} from './src/lib/entryParser.ts';
+import {
   clearPendingActions,
   heuristicMeals,
   ingestBotTurn,
@@ -1757,6 +1762,109 @@ app.post('/api/ai/parse-inbody', async (req, res) => {
       error: 'Ошибка при анализе InBody скана',
       details: error?.message,
     });
+  }
+});
+
+/**
+ * Универсальный разбор свободного текста в черновик записи.
+ * Ничего не сохраняет: клиент показывает форму и ждёт подтверждения.
+ */
+app.post('/api/ai/parse-entry', async (req, res) => {
+  try {
+    const { text, context = 'progress', userProfile } = req.body || {};
+    const rawText = typeof text === 'string' ? text.trim().slice(0, 4000) : '';
+    if (!rawText) {
+      return res.status(400).json({ success: false, error: 'Введите текст записи.' });
+    }
+    const contexts: EntryParseContext[] = [
+      'progress',
+      'workout',
+      'record',
+      'performance',
+      'measurement',
+      'inbody',
+    ];
+    const parseContext: EntryParseContext = contexts.includes(context)
+      ? context
+      : 'progress';
+
+    const localDraft = parseEntryText(rawText, parseContext);
+
+    const systemInstruction = `Ты — тренер приложения GetFit и разбираешь свободный текст атлета в структурированную запись.
+Сегодняшняя дата: ${new Date().toISOString().slice(0, 10)}.
+Контекст экрана: ${parseContext}.
+
+Верни строго JSON без markdown:
+{
+  "kind": "workout" | "record" | "cardio" | "complex" | "measurement" | "inbody",
+  "confidence": 0..1,
+  "date": "YYYY-MM-DD" | null,
+  "title": string | null,
+  "note": string | null,
+  "exercises": [{ "name": string, "sets": [{ "weightKg": number|null, "reps": number }] }],
+  "durationMinutes": number | null,
+  "variantName": string | null,
+  "timeSeconds": number | null,
+  "distanceM": number | null,
+  "rounds": number | null,
+  "components": [{
+    "kind": "strength" | "bodyweight" | "cardio",
+    "name": string,
+    "sets": number|null,
+    "reps": number|null,
+    "totalReps": number|null,
+    "weightKg": number|null,
+    "addedWeightKg": number|null,
+    "distanceM": number|null,
+    "timeSeconds": number|null,
+    "note": string|null
+  }],
+  "category": "strength" | "cardio" | "complex" | "other" | null,
+  "metric": "one_rep_max" | "max_weight" | "reps_at_weight" | "weight_for_reps" | "tonnage" | "time" | "distance" | "pace" | "rounds" | null,
+  "valueText": string | null,
+  "targetReps": number | null,
+  "targetWeightKg": number | null,
+  "measurements": { "weightKg": number, "waistCm": number, ... } | null,
+  "inbody": { "weightKg": number, "skeletalMuscleMassKg": number, "bodyFatPercent": number, ... } | null
+}
+
+Правила:
+- Не выдумывай числа и упражнения, которых нет в тексте.
+- «Комплекс» — это несколько упражнений/блоков, круги или раунды. «Кардио» — бег, ходьба, велосипед, плавание, гребля.
+- Если человек пишет «рекорд» или просит зафиксировать личный максимум, kind = "record".
+- Для рекорда сила: metric = "weight_for_reps" при весе и повторах, иначе "one_rep_max".
+- Для комплекса и кардио время — в секундах, дистанция — в метрах.
+- Для замеров используй ключи weightKg, neckCm, shouldersCm, chestCm, waistCm, hipsCm, bicepLCm, bicepRCm, forearmLCm, forearmRCm, thighLCm, thighRCm, calfLCm, calfRCm.
+- Для InBody: weightKg, skeletalMuscleMassKg, bodyFatMassKg, bodyFatPercent, totalBodyWaterL, proteinKg, mineralsKg, visceralFatLevel, bmrKcal, inBodyScore.
+- Локальный разбор ниже — подсказка, но исправляй его, если текст явно говорит другое.`;
+
+    const unified = await callUnifiedAI({
+      systemInstruction,
+      prompt: `Текст атлета: "${rawText}"\n\nЛокальный черновик: ${JSON.stringify(localDraft)}`,
+      isJson: true,
+      temperature: 0.1,
+      userProfile,
+    });
+
+    const modelDraft = unified.text ? parseJsonLoose(unified.text) : null;
+    const draft = normalizeParsedDraft(modelDraft, localDraft);
+
+    res.json({
+      success: true,
+      provider: unified.provider,
+      fallback: unified.provider === 'heuristic' || !modelDraft,
+      draft,
+    });
+  } catch (error: any) {
+    console.error('Parse Entry Error:', error);
+    // Даже при сбое отдаём локальный разбор: форма не должна остаться пустой.
+    try {
+      const { text, context = 'progress' } = req.body || {};
+      const draft = parseEntryText(String(text || ''), context);
+      return res.json({ success: true, provider: 'heuristic', fallback: true, draft });
+    } catch {
+      return res.status(500).json({ error: 'Не удалось разобрать текст.' });
+    }
   }
 });
 
