@@ -330,7 +330,7 @@ export interface WorkoutRecord {
   status: 'in_progress' | 'completed' | 'abandoned';
   comparisons?: ExerciseComparison[];
   /** Откуда запись: живая тренировка, ручной ввод, рекорд профиля или ИИ. */
-  source?: 'live' | 'manual' | 'record' | 'full_manual' | 'ai' | 'plan';
+  source?: 'live' | 'manual' | 'record' | 'profile_record' | 'full_manual' | 'ai' | 'plan';
   notes?: string;
   templateId?: string;
 }

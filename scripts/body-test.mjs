@@ -97,9 +97,15 @@ check('id дубликата становится уникальным', normali
 check('числа из строки с запятой парсятся', normalized.measurements[0].weightKg === 80.5, String(normalized.measurements[0].weightKg));
 check('заметка обрезается', normalized.measurements[0].notes === 'утро', normalized.measurements[0].notes);
 check('чрезмерный обхват ограничивается', normalized.measurements[1].chestCm === 200, String(normalized.measurements[1].chestCm));
+const localToday = (() => {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${now.getFullYear()}-${month}-${day}`;
+})();
 check(
   'некорректная дата заменяется сегодняшней',
-  normalized.measurements[2].date === new Date().toISOString().slice(0, 10),
+  normalized.measurements[2].date === localToday,
   normalized.measurements[2].date,
 );
 

@@ -11,7 +11,7 @@ import {
   formatDuration,
   formatPace,
   paceSecPerKm,
-  resolveProgressVariant,
+  resolveProgressVariantForKinds,
   todayKey,
 } from '../lib/progress';
 import { ProgressNumberStepper } from './ProgressNumberStepper';
@@ -60,12 +60,18 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
   const [error, setError] = useState('');
   const [pendingCreateName, setPendingCreateName] = useState<string | null>(null);
 
-  const selectedVariant = resolveProgressVariant(variants, variantId || name);
+  const selectedVariant = resolveProgressVariantForKinds(variants, variantId || name, [
+    'cardio',
+    'complex',
+  ]);
   const paceUnit = selectedVariant?.paceUnit || 'min_km';
 
   useEffect(() => {
     if (!isOpen) return;
-    const initial = resolveProgressVariant(variants, initialVariantId);
+    const initial = resolveProgressVariantForKinds(variants, initialVariantId, [
+      'cardio',
+      'complex',
+    ]);
     const start = initial || cardioVariants[0];
     setKind(start?.kind === 'complex' ? 'complex' : 'cardio');
     setVariantId(start?.id);
@@ -101,7 +107,10 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
       setError('Укажите название и хотя бы одну метрику: время, дистанцию или раунды.');
       return;
     }
-    const variant = resolveProgressVariant(variants, variantId || name);
+    const variant = resolveProgressVariantForKinds(variants, variantId || name, [
+      'cardio',
+      'complex',
+    ]);
     if (!variant) {
       setError('');
       setPendingCreateName(name.trim());
@@ -111,15 +120,18 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
   };
 
   const saveWithVariant = (variant: ProgressVariant) => {
+    // Вид записи берём у варианта: пользователь мог ввести точное название
+    // из другого вида, не выбирая его в списке.
+    const entryKind: 'cardio' | 'complex' = variant.kind === 'complex' ? 'complex' : 'cardio';
     const entry: PerformanceEntry = {
       id: `perf_${Date.now()}_${variant.id}`,
       variantId: variant.id,
       variantName: variant.name,
-      kind,
+      kind: entryKind,
       date: dateKey,
       timeSeconds: timeSeconds > 0 ? timeSeconds : undefined,
-      distanceM: kind === 'cardio' && distanceM > 0 ? distanceM : undefined,
-      paceSecPerKm: kind === 'cardio' ? pace : undefined,
+      distanceM: entryKind === 'cardio' && distanceM > 0 ? distanceM : undefined,
+      paceSecPerKm: entryKind === 'cardio' ? paceSecPerKm(timeSeconds, distanceM) : undefined,
       rounds: rounds > 1 ? rounds : undefined,
       note: note.trim() || undefined,
       source: 'manual',

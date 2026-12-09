@@ -22,7 +22,7 @@ import type {
 import { calculateNormalizedReps, calculateOneRepMax } from '../utils/oneRepMax';
 import {
   bodyWeightAt,
-  bodyweightInfoFor,
+  bodyweightInfoForExercise,
   createProgressVariant,
   dateKeyToTimestamp,
   todayKey,
@@ -134,7 +134,15 @@ export const FullWorkoutModal: React.FC<FullWorkoutModalProps> = ({
   const validExercises = exercises.filter(
     (exercise) =>
       exercise.name.trim() &&
-      exercise.sets.some((set) => Number(set.reps) > 0 && (bodyweightInfoFor(exercise.name) || Number(set.weight) > 0)),
+      exercise.sets.some(
+        (set) =>
+          Number(set.reps) > 0 &&
+          (bodyweightInfoForExercise(
+            exercise.name,
+            variants.find((variant) => variant.id === exercise.variantId),
+          ) ||
+            Number(set.weight) > 0),
+      ),
   );
 
   const updateExercise = (id: string, patch: Partial<DraftExercise>) => {
@@ -244,7 +252,10 @@ export const FullWorkoutModal: React.FC<FullWorkoutModalProps> = ({
     let totalTonnageKg = 0;
 
     const exerciseLogs = validExercises.map((exercise) => {
-      const info = bodyweightInfoFor(exercise.name);
+      const info = bodyweightInfoForExercise(
+        exercise.name,
+        variants.find((variant) => variant.id === exercise.variantId),
+      );
       const bodyWeightKg = info ? Math.max(0, exercise.bodyWeightKg || defaultBodyweight) : undefined;
       const factor = info?.defaultFactor ?? 0;
       const supportsOneRepMax = !info || info.supportsOneRepMax !== false;
@@ -413,7 +424,10 @@ export const FullWorkoutModal: React.FC<FullWorkoutModalProps> = ({
 
           <div className="space-y-3">
             {exercises.map((exercise, exerciseIndex) => {
-              const info = bodyweightInfoFor(exercise.name);
+              const info = bodyweightInfoForExercise(
+                exercise.name,
+                variants.find((variant) => variant.id === exercise.variantId),
+              );
               return (
                 <div
                   key={exercise.id}

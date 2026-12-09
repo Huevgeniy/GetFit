@@ -27,7 +27,7 @@ import type {
   WorkoutRecord,
 } from '../types';
 import {
-  bodyweightInfoFor,
+  bodyweightInfoForVariant,
   buildExerciseSeries,
   buildPerformanceSeries,
   buildRecordMatrix,
@@ -476,6 +476,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
       dedupe: true,
       aliases: selectedVariant.aliases,
       variantId: selectedVariant.id,
+      variant: selectedVariant,
     });
   }, [pastWorkouts, selectedVariant, isPerformance, user]);
 
@@ -569,6 +570,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
             user,
             aliases: selectedVariant.aliases,
             variantId: selectedVariant.id,
+            variant: selectedVariant,
           })
         : undefined,
     [pastWorkouts, selectedVariant, isPerformance, user],
@@ -885,7 +887,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                   </div>
                 )}
 
-                {bodyweightInfoFor(selectedVariant?.name || '') && (
+                {bodyweightInfoForVariant(selectedVariant) && (
                   <div className="mt-2 rounded-xl border border-[#223442] bg-[#0d151c] p-2.5 text-[10px] leading-relaxed text-cyan-200">
                     <span className="inline-flex items-center gap-1 font-bold">
                       <Scale className="h-3 w-3" />
@@ -1376,9 +1378,9 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                     />
                     <RecordValueCard
                       label="Подходов в матрице"
-                      value={`${weightRows.length + repsRows.length}`}
+                      value={`${matrix.setCount}`}
                       tone="amber"
-                      hint="вес на N + повторы на X"
+                      hint="все рабочие подходы"
                     />
                   </div>
 

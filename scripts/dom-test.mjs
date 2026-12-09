@@ -388,6 +388,66 @@ if (chartTab) {
   });
 }
 
+// Кнопки полного ручного ввода и реестра доступны из «Прогресса».
+const addWorkoutButton = container.querySelector('#progress-add-workout');
+const addPerformanceButton = container.querySelector('#progress-add-performance');
+const variantManagerButton = container.querySelector('#progress-variant-manager-open');
+check(
+  'в «Прогрессе» есть тренировка, кардио и реестр',
+  Boolean(addWorkoutButton) && Boolean(addPerformanceButton) && Boolean(variantManagerButton),
+);
+
+if (addPerformanceButton) {
+  await act(async () => {
+    addPerformanceButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+  const performanceModal = container.querySelector('#performance-entry-modal');
+  check('форма кардио и комплекса открывается', Boolean(performanceModal));
+  check(
+    'в форме кардио есть время, дистанция и темп',
+    Boolean(container.querySelector('#performance-time')) &&
+      Boolean(container.querySelector('#performance-distance')) &&
+      Boolean(container.querySelector('#performance-pace')),
+  );
+  const closePerformance = performanceModal?.querySelector('[aria-label="Закрыть"]');
+  if (closePerformance) {
+    await act(async () => {
+      closePerformance.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+  }
+}
+
+if (addWorkoutButton) {
+  await act(async () => {
+    addWorkoutButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+  const fullWorkoutModal = container.querySelector('#full-workout-modal');
+  check('полная тренировка открывается из «Прогресса»', Boolean(fullWorkoutModal));
+  check(
+    'в полной тренировке нет разминочных подходов',
+    !String(fullWorkoutModal?.textContent || '').toLowerCase().includes('разминочн'),
+    String(fullWorkoutModal?.textContent || '').slice(0, 160),
+  );
+  const closeFullWorkout = fullWorkoutModal?.querySelector('[aria-label="Закрыть"]');
+  if (closeFullWorkout) {
+    await act(async () => {
+      closeFullWorkout.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+  }
+}
+
 // Ручной результат: форма, сохранение, график и переход в историю.
 const addManual = container.querySelector('#progress-add-manual');
 check('кнопка ручного результата открывает форму', Boolean(addManual));
@@ -399,6 +459,12 @@ if (addManual) {
     await new Promise((resolve) => setTimeout(resolve, 120));
   });
   check('форма ручного результата открыта', Boolean(container.querySelector('#manual-result-modal')));
+  const manualModal = container.querySelector('#manual-result-modal');
+  check(
+    'в ручной форме нет доли веса тела и расчётного 1ПМ',
+    !String(manualModal?.textContent || '').includes('доля веса') &&
+      !String(manualModal?.textContent || '').includes('Расчётный 1ПМ'),
+  );
 
   const exerciseInput = container.querySelector('#manual-result-exercise');
   const weightInput = container.querySelector('#manual-result-weight');

@@ -43,10 +43,12 @@ import { hapticImpact, hapticNotify } from '../lib/telegram';
 import {
   dateKeyToTimestamp,
   defaultRecordMetric,
+  defaultRecordMetricForCategory,
   formatFullDateLabel,
   parseRecordNumericValue,
   recordMetricLabel,
-  resolveProgressVariant,
+  recordMetricsForCategory,
+  resolveProgressVariantForKinds,
   todayKey as todayDateKey,
 } from '../lib/progress';
 import { exportDiaryCsv, testNotification } from '../lib/api';
@@ -488,7 +490,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const createNewRecordDirectly = () => {
     const value = recordValue.trim();
-    const variant = resolveProgressVariant(progressVariants, recordTitle.trim());
+    const kinds: ProgressVariantKind[] =
+      recordCategory === 'cardio'
+        ? ['cardio']
+        : recordCategory === 'complex'
+          ? ['complex']
+          : ['strength', 'bodyweight'];
+    const variant = resolveProgressVariantForKinds(progressVariants, recordTitle.trim(), kinds);
     const newRec: PersonalRecord = {
       id: `rec_${Date.now()}`,
       title: recordTitle.trim(),
@@ -1555,7 +1563,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                               }
                               className="w-full bg-[#121921] border border-[#1d2734] rounded-lg px-2 py-1.5 text-[10px] text-slate-200 focus:outline-none focus:border-emerald-500"
                             >
-                              {RECORD_METRICS.map(metric => (
+                              {RECORD_METRICS.filter(
+                                metric =>
+                                  recordMetricsForCategory(rec.category).includes(metric.id) ||
+                                  metric.id === defaultRecordMetric(rec),
+                              ).map(metric => (
                                 <option key={metric.id} value={metric.id}>
                                   {metric.label}
                                 </option>
@@ -1569,6 +1581,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             <input
                               type="date"
                               value={rec.recordDate || ''}
+                              max={todayDateKey()}
                               onChange={event =>
                                 onUpdatePersonalRecord(rec.id, {
                                   recordDate: event.target.value || undefined,
@@ -2188,13 +2201,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         onClick={() => {
                           setRecordCategory(cat.id as any);
                           setRecordMetric(
-                            cat.id === 'cardio'
-                              ? 'time'
-                              : cat.id === 'complex'
-                                ? 'complex_time'
-                                : cat.id === 'strength'
-                                  ? 'one_rep_max'
-                                  : 'best_value',
+                            defaultRecordMetricForCategory(
+                              cat.id as PersonalRecord['category'],
+                            ),
                           );
                         }}
                         className={`p-2 rounded-xl text-center font-semibold transition-all ${
@@ -2218,7 +2227,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     onChange={e => setRecordMetric(e.target.value as PersonalRecordMetric)}
                     className="w-full bg-[#18232f] border border-[#263546] rounded-xl px-3 py-2 text-slate-100 focus:outline-none focus:border-emerald-500"
                   >
-                    {RECORD_METRICS.map(metric => (
+                    {RECORD_METRICS.filter(metric =>
+                      recordMetricsForCategory(recordCategory).includes(metric.id),
+                    ).map(metric => (
                       <option key={metric.id} value={metric.id}>
                         {metric.label}
                       </option>

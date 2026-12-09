@@ -240,10 +240,7 @@ export const ProgressVariantManager: React.FC<ProgressVariantManagerProps> = ({
                       <option value="">Выберите вариант</option>
                       {variants
                         .filter(
-                          (item) =>
-                            item.id !== variant.id &&
-                            (item.kind === variant.kind ||
-                              (item.kind !== 'cardio' && variant.kind !== 'cardio')),
+                          (item) => item.id !== variant.id && item.kind === variant.kind,
                         )
                         .map((item) => (
                           <option key={item.id} value={item.id}>

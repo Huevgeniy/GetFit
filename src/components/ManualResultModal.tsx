@@ -10,12 +10,13 @@ import type {
 import {
   bodyWeightAt,
   bodyweightInfoFor,
+  bodyweightInfoForVariant,
   buildManualWorkoutRecord,
   createProgressVariant,
   findMatchingPersonalRecord,
   formatProgressNumber,
   progressVariantMatchesName,
-  resolveProgressVariant,
+  resolveProgressVariantForKinds,
   todayKey,
 } from '../lib/progress';
 import { ProgressNumberStepper } from './ProgressNumberStepper';
@@ -50,7 +51,7 @@ export const ManualResultModal: React.FC<ManualResultModalProps> = ({
   );
   const [exerciseName, setExerciseName] = useState(initialExerciseName || fallbackNames[0] || '');
   const [selectedVariantId, setSelectedVariantId] = useState<string | undefined>(
-    resolveProgressVariant(variants, initialExerciseName)?.id,
+    resolveProgressVariantForKinds(variants, initialExerciseName, ['strength', 'bodyweight'])?.id,
   );
   const [dateKey, setDateKey] = useState(todayKey());
   const [weight, setWeight] = useState(0);
@@ -62,8 +63,8 @@ export const ManualResultModal: React.FC<ManualResultModalProps> = ({
 
   const selectedVariant =
     variants.find((variant) => variant.id === selectedVariantId) ||
-    resolveProgressVariant(variants, exerciseName);
-  const info = bodyweightInfoFor(selectedVariant?.name || exerciseName);
+    resolveProgressVariantForKinds(variants, exerciseName, ['strength', 'bodyweight']);
+  const info = bodyweightInfoForVariant(selectedVariant) || bodyweightInfoFor(exerciseName);
   const useBodyweight = Boolean(info);
   const bodyweightShare = Math.max(0, info?.defaultFactor ?? 1);
   const effectiveBodyWeight = bodyWeightKg > 0 ? bodyWeightKg : bodyWeightAt(user, Date.now());
@@ -74,7 +75,10 @@ export const ManualResultModal: React.FC<ManualResultModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const startName = initialExerciseName || fallbackNames[0] || '';
-    const variant = resolveProgressVariant(variants, startName);
+    const variant = resolveProgressVariantForKinds(variants, startName, [
+      'strength',
+      'bodyweight',
+    ]);
     setExerciseName(startName);
     setSelectedVariantId(variant?.id);
     setDateKey(todayKey());
@@ -138,7 +142,10 @@ export const ManualResultModal: React.FC<ManualResultModalProps> = ({
       return;
     }
 
-    const variant = resolveProgressVariant(variants, exerciseName);
+    const variant = resolveProgressVariantForKinds(variants, exerciseName, [
+      'strength',
+      'bodyweight',
+    ]);
     if (!variant) {
       setError('');
       setPendingCreateName(exerciseName.trim());
@@ -148,17 +155,23 @@ export const ManualResultModal: React.FC<ManualResultModalProps> = ({
   };
 
   const saveWithVariant = (variant: ProgressVariant) => {
+    // Информацию о своём весе берём из варианта: после переименования
+    // название уже не содержит «подтягивания» или «отжимания».
+    const variantInfo = bodyweightInfoForVariant(variant) || bodyweightInfoFor(variant.name);
+    const usesBodyweight = Boolean(variantInfo);
+    const share = usesBodyweight ? Math.max(0, variantInfo?.defaultFactor ?? 1) : 0;
     const record = buildManualWorkoutRecord({
-      exerciseName: exerciseName.trim(),
+      exerciseName: variant.name,
       dateKey,
       weight,
       reps,
       note,
-      bodyWeightKg: useBodyweight ? effectiveBodyWeight : undefined,
-      bodyweightFactor: useBodyweight ? bodyweightShare : 0,
-      includeBodyweight: useBodyweight,
+      bodyWeightKg: usesBodyweight ? effectiveBodyWeight : undefined,
+      bodyweightFactor: share,
+      includeBodyweight: usesBodyweight,
+      supportsOneRepMax: variantInfo?.supportsOneRepMax !== false,
     });
-    record.source = 'record';
+    record.source = 'manual';
     record.exercises[0].variantId = variant.id;
     onSave(record, variant);
     onClose();
@@ -295,7 +308,7 @@ export const ManualResultModal: React.FC<ManualResultModalProps> = ({
             <div className="rounded-xl border border-[#223442] bg-[#0d151c] p-3">
               <div className="mb-2 flex items-center gap-1.5 text-[11px] font-bold text-slate-200">
                 <Scale className="h-3.5 w-3.5 text-cyan-400" />
-                Свой вес — {Math.round(bodyweightShare * 100)}%
+                Свой вес
               </div>
               <ProgressNumberStepper
                 id="manual-result-bodyweight"
@@ -308,8 +321,8 @@ export const ManualResultModal: React.FC<ManualResultModalProps> = ({
                 ariaLabel="Собственный вес"
               />
               <p className="mt-1.5 text-[10px] leading-snug text-slate-500">
-                Подставлен ближайший замер. Для подтягиваний и брусьев учитывается 100% веса тела,
-                для отжиманий — 65%. Вес можно поправить.
+                Подставлен ближайший замер или вес из профиля. В поле «Доп. вес» укажите только
+                отягощение сверху.
               </p>
             </div>
           )}
@@ -321,12 +334,6 @@ export const ManualResultModal: React.FC<ManualResultModalProps> = ({
                 {formatProgressNumber(load)} кг × {reps}
               </strong>
             </div>
-            {useBodyweight && (
-              <div className="mt-0.5 text-[10px] text-slate-400">
-                {formatProgressNumber(effectiveBodyWeight)} кг × {Math.round(bodyweightShare * 100)}% +{' '}
-                {formatProgressNumber(weight)} кг доп.
-              </div>
-            )}
           </div>
 
           {pendingCreateName && (

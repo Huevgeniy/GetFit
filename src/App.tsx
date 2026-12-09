@@ -76,6 +76,7 @@ import {
 import { getFeatureFlags } from './lib/features';
 import {
   applyAutoRecordUpdates,
+  backfillProgressFromPersonalRecords,
   bodyWeightAt,
   buildOneRepMaxWorkoutRecord,
   buildPerformanceEntryFromRecord,
@@ -91,6 +92,7 @@ import {
   mergeProgressVariantRegistry,
   mergeProgressVariants,
   resolveProgressVariant,
+  resolveProgressVariantForKinds,
   todayKey,
   variantKindForExercise,
 } from './lib/progress';
@@ -558,6 +560,8 @@ export default function App() {
   const cyclesMigrationRef = useRef(false);
   /** Реестр вариантов и кардио появились позже: переносим локальные данные. */
   const progressMigrationRef = useRef(false);
+  /** Старые рекорды профиля один раз получают связанные точки в прогрессе. */
+  const profileRecordsBackfillRef = useRef(false);
   const syncTimerRef = useRef<number | null>(null);
   /** true, если по deep-link только что приняли зарубу (защита от устаревшего списка) */
   const joinedBattleRef = useRef(false);
@@ -794,6 +798,35 @@ export default function App() {
     window.addEventListener('getfit-cycle-updated', bump);
     return () => window.removeEventListener('getfit-cycle-updated', bump);
   }, []);
+
+  // Одноразовый backfill: старые рекорды профиля получают точку в прогрессе.
+  // linkedEntryIds не даёт создать дубль при повторном запуске.
+  useEffect(() => {
+    if (!isHydrated || profileRecordsBackfillRef.current) return;
+    profileRecordsBackfillRef.current = true;
+    const result = backfillProgressFromPersonalRecords(
+      personalRecords,
+      progressVariants,
+      user,
+    );
+    if (!result.changed) return;
+    progressMigrationRef.current = true;
+    setPersonalRecords(result.records);
+    setProgressVariants(prev => mergeProgressVariantRegistry(prev, result.variants));
+    setPastWorkouts(prev =>
+      result.workouts.reduce(
+        (workouts, workout) =>
+          workouts.some(item => item.id === workout.id)
+            ? workouts
+            : insertWorkoutByDate(workouts, workout),
+        prev,
+      ),
+    );
+    setPerformanceEntries(prev => [
+      ...result.entries.filter(entry => !prev.some(item => item.id === entry.id)),
+      ...prev,
+    ]);
+  }, [isHydrated, personalRecords, progressVariants, user]);
 
   // Deep-link: ?startapp=<код зарубы> либо ?startapp=tpl_<код шаблона>
   useEffect(() => {
@@ -1534,7 +1567,7 @@ export default function App() {
   ): ProgressVariant | undefined => {
     const clean = name.trim();
     if (!clean) return undefined;
-    const existing = resolveProgressVariant(progressVariants, clean);
+    const existing = resolveProgressVariantForKinds(progressVariants, clean, [kind]);
     if (existing) return existing;
     const created = createProgressVariant(clean, kind);
     setProgressVariants(prev => mergeProgressVariantRegistry(prev, [created]));
@@ -1564,7 +1597,9 @@ export default function App() {
   const handleMergeProgressVariants = (targetId: string, sourceId: string) => {
     if (!targetId || !sourceId || targetId === sourceId) return;
     const target = progressVariants.find(variant => variant.id === targetId);
-    if (!target) return;
+    const source = progressVariants.find(variant => variant.id === sourceId);
+    // Нельзя смешивать силовое со своим весом, кардио или комплексом.
+    if (!target || !source || target.kind !== source.kind) return;
     setProgressVariants(prev => mergeProgressVariants(prev, targetId, sourceId));
     setPastWorkouts(prev =>
       prev.map(workout => ({
@@ -1600,11 +1635,13 @@ export default function App() {
 
     for (const exercise of record.exercises) {
       const registry = [...progressVariants, ...created];
+      const kind = variantKindForExercise(exercise.name);
+      const byId = resolveProgressVariant(registry, exercise.variantId);
       const known =
-        resolveProgressVariant(registry, exercise.variantId) ||
-        resolveProgressVariant(registry, exercise.name);
+        byId ||
+        resolveProgressVariantForKinds(registry, exercise.name, [kind, 'bodyweight']);
       const variant =
-        known || createProgressVariant(exercise.name, variantKindForExercise(exercise.name));
+        known || createProgressVariant(exercise.name, kind);
       if (!known && !created.some(item => item.id === variant.id)) created.push(variant);
       exercise.variantId = variant.id;
 
@@ -1612,6 +1649,7 @@ export default function App() {
         user,
         aliases: variant.aliases,
         variantId: variant.id,
+        variant,
       });
       nextRecords = applyAutoRecordUpdates(nextRecords, {
         variantId: variant.id,
@@ -1635,9 +1673,10 @@ export default function App() {
         : record.category === 'complex'
           ? 'complex'
           : variantKindForExercise(record.title);
+    const byId = resolveProgressVariant(progressVariants, record.variantId);
     const variant =
-      resolveProgressVariant(progressVariants, record.variantId) ||
-      resolveProgressVariant(progressVariants, record.title) ||
+      byId ||
+      resolveProgressVariantForKinds(progressVariants, record.title, [kind, 'bodyweight']) ||
       createProgressVariant(record.title, kind);
     if (!resolveProgressVariant(progressVariants, variant.id)) {
       setProgressVariants(prev => mergeProgressVariantRegistry(prev, [variant]));
@@ -1727,31 +1766,39 @@ export default function App() {
       }),
     );
 
-    // Дата рекорда правится в профиле — двигаем связанную точку текущего
-    // лучшего результата, а не всю историю прошлых рекордов.
+    // Дата рекорда правится в профиле — двигаем только синтетическую точку,
+    // созданную из самого рекорда, а не реальную тренировку с другими упражнениями.
     if (target && nextDate && nextDate !== target.recordDate && (target.linkedEntryIds || []).length) {
-      const currentEntryId = (target.linkedEntryIds || []).slice(-1)[0];
-      const linkedIds = new Set([currentEntryId]);
+      const linkedIds = new Set(target.linkedEntryIds || []);
       const timestamp = dateKeyToTimestamp(nextDate);
       const iso = new Date(timestamp).toISOString();
       setPastWorkouts(prev =>
-        prev.map(workout =>
-          linkedIds.has(workout.id)
-            ? {
-                ...workout,
-                date: formatDateLabel(timestamp),
-                startedAt: iso,
-                completedAt: iso,
-                exercises: (workout.exercises || []).map(exercise => ({
-                  ...exercise,
-                  sets: (exercise.sets || []).map(set => ({ ...set, timestamp: iso })),
-                })),
-              }
-            : workout,
-        ),
+        prev.map(workout => {
+          if (!linkedIds.has(workout.id)) return workout;
+          const isProfilePoint =
+            workout.source === 'profile_record' ||
+            (workout.source === 'record' && /^Рекорд профиля:/i.test(workout.title || ''));
+          if (!isProfilePoint) return workout;
+          return {
+            ...workout,
+            date: formatDateLabel(timestamp),
+            startedAt: iso,
+            completedAt: iso,
+            exercises: (workout.exercises || []).map(exercise => ({
+              ...exercise,
+              sets: (exercise.sets || []).map(set => ({ ...set, timestamp: iso })),
+            })),
+          };
+        }),
       );
       setPerformanceEntries(prev =>
-        prev.map(entry => (linkedIds.has(entry.id) ? { ...entry, date: nextDate } : entry)),
+        prev.map(entry =>
+          linkedIds.has(entry.id) &&
+          entry.source === 'record' &&
+          entry.linkedRecordId === target.id
+            ? { ...entry, date: nextDate }
+            : entry,
+        ),
       );
     }
   };
@@ -1787,10 +1834,15 @@ export default function App() {
 
   /** Кардио и комплексы: отдельная запись + автообновление существующих рекордов. */
   const handleAddPerformanceEntry = (entry: PerformanceEntry, variant?: ProgressVariant) => {
+    const byId = resolveProgressVariant(progressVariants, entry.variantId);
     const resolved =
       variant ||
-      resolveProgressVariant(progressVariants, entry.variantId) ||
-      resolveProgressVariant(progressVariants, entry.variantName);
+      (byId && (byId.kind === 'cardio' || byId.kind === 'complex') ? byId : undefined) ||
+      resolveProgressVariantForKinds(progressVariants, entry.variantName, [
+        entry.kind,
+        'cardio',
+        'complex',
+      ]);
     const prepared: PerformanceEntry = { ...entry };
     if (resolved) {
       prepared.variantId = resolved.id;

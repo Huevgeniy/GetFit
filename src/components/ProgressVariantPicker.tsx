@@ -91,13 +91,14 @@ export const ProgressVariantPicker: React.FC<ProgressVariantPickerProps> = ({
       .slice(0, 30);
   }, [variants, search, filter, kinds, value]);
 
-  const exact = variants.find((variant) => progressVariantMatchesName(variant, value));
+  const exact = (kinds ? variants.filter((variant) => kinds.includes(variant.kind)) : variants).find(
+    (variant) => progressVariantMatchesName(variant, value),
+  );
   const selected = variants.find((variant) => variant.id === selectedVariantId) || exact;
   const canCreate =
     allowCreate &&
     Boolean(value.trim()) &&
-    !exact &&
-    !variants.some((variant) => progressVariantMatchesName(variant, value));
+    !exact;
 
   const createKind: ProgressVariantKind = bodyweightInfoFor(value)
     ? 'bodyweight'

@@ -798,7 +798,7 @@ check(
 );
 check(
   'запись из рекорда помечена источником и датой',
-  strengthFromRecord?.source === 'record' &&
+  strengthFromRecord?.source === 'profile_record' &&
     Boolean(strengthFromRecord) &&
     progress.localDateKey(Date.parse(strengthFromRecord.startedAt)) === '2026-01-05',
   strengthFromRecord?.startedAt,
@@ -835,6 +835,246 @@ check(
 check(
   'кардио-рекорд не создаёт силовую тренировку',
   progress.buildWorkoutFromPersonalRecord(runPersonalRecord, runVariant) === null,
+);
+
+/* 13. Повторные упражнения, дедуп и свой вес после переименования */
+const repeatedWorkout = workout({
+  id: 'repeat',
+  date: '2026-04-01T10:00:00.000Z',
+  exercises: [
+    exercise('Жим лёжа', [set('r1', 100, 5)]),
+    exercise('Жим штанги лёжа', [set('r2', 95, 8), set('r3', 90, 10)]),
+  ],
+});
+const repeatedSeries = progress.buildExerciseSeries([repeatedWorkout], 'Жим лёжа');
+check(
+  'повторное упражнение в тренировке даёт одну точку',
+  repeatedSeries.length === 1,
+  String(repeatedSeries.length),
+);
+check(
+  'подходы повторного упражнения суммируются',
+  repeatedSeries[0]?.setCount === 3 && repeatedSeries[0]?.repsTotal === 23,
+  `${repeatedSeries[0]?.setCount}/${repeatedSeries[0]?.repsTotal}`,
+);
+check(
+  'тоннаж повторного упражнения суммируется',
+  repeatedSeries[0]?.tonnage === 100 * 5 + 95 * 8 + 90 * 10,
+  String(repeatedSeries[0]?.tonnage),
+);
+
+const profilePoint = workout({
+  id: 'profile_point',
+  date: '2026-04-02T01:00:00.000Z',
+  title: 'Рекорд профиля: Жим лёжа',
+  exercises: [exercise('Жим лёжа', [set('pp1', 110, 3)])],
+});
+profilePoint.source = 'profile_record';
+const realWorkout = workout({
+  id: 'real_workout',
+  date: '2026-04-02T10:00:00.000Z',
+  title: 'Жим',
+  exercises: [exercise('Жим лёжа', [set('rw1', 110, 3), set('rw2', 100, 5)])],
+});
+realWorkout.source = 'manual';
+const dedupedSeries = progress.buildExerciseSeries([profilePoint, realWorkout], 'Жим лёжа', {
+  dedupe: true,
+});
+check(
+  'профиль + тренировка склеены по дате и значению',
+  dedupedSeries.length === 1,
+  String(dedupedSeries.length),
+);
+check(
+  'из дубля остаётся более полная тренировка',
+  dedupedSeries[0]?.workoutId === 'real_workout' && dedupedSeries[0]?.setCount === 2,
+  `${dedupedSeries[0]?.workoutId}/${dedupedSeries[0]?.setCount}`,
+);
+const undedupedSeries = progress.buildExerciseSeries([profilePoint, realWorkout], 'Жим лёжа', {
+  dedupe: false,
+});
+check('дедуп можно отключить', undedupedSeries.length === 2, String(undedupedSeries.length));
+
+const renamedPull = progress.createProgressVariant('Турник', 'bodyweight');
+check(
+  'переименованный вариант своего веса остаётся своим весом',
+  progress.bodyweightInfoForVariant(renamedPull)?.defaultFactor === 1,
+);
+check(
+  'bodyweightInfoForExercise учитывает вариант',
+  progress.bodyweightInfoForExercise('Турник', renamedPull)?.defaultFactor === 1,
+);
+
+const pushVariant = progress.createProgressVariant('Отжимания от пола', 'bodyweight');
+const renamedPush = {
+  ...pushVariant,
+  name: 'Отжимки',
+  aliases: ['Отжимания от пола'],
+};
+check(
+  'после переименования отжимания остаются без 1ПМ',
+  progress.bodyweightInfoForVariant(renamedPush)?.supportsOneRepMax === false,
+);
+const manualRenamedPush = progress.buildManualWorkoutRecord({
+  exerciseName: 'Отжимки',
+  dateKey: '2026-06-01',
+  weight: 0,
+  reps: 20,
+  bodyWeightKg: 80,
+  bodyweightFactor: 0.65,
+  includeBodyweight: true,
+  supportsOneRepMax: false,
+});
+check(
+  'ручные отжимания после переименования не считают 1ПМ',
+  manualRenamedPush.exercises[0].sets[0].calculated1RM === 0 &&
+    !manualRenamedPush.exercises[0].best1RM,
+  String(manualRenamedPush.exercises[0].best1RM),
+);
+const renamedVariantWorkout = workout({
+  id: 'renamed_variant',
+  date: '2026-04-03T10:00:00.000Z',
+  exercises: [
+    {
+      ...exercise('Турник', [set('rp1', 10, 5)]),
+      variantId: renamedPull.id,
+    },
+  ],
+});
+const renamedSeries = progress.buildExerciseSeries([renamedVariantWorkout], 'Турник', {
+  variantId: renamedPull.id,
+  variant: renamedPull,
+  user: { currentWeight: 80 },
+});
+check(
+  'серия своего веса работает после переименования',
+  renamedSeries[0]?.bestSetLoadKg === 90,
+  String(renamedSeries[0]?.bestSetLoadKg),
+);
+
+/* 14. Уникальные id и metric-aware конвертация рекордов */
+const manualA = progress.buildManualWorkoutRecord({
+  exerciseName: 'Жим лёжа',
+  dateKey: '2026-05-01',
+  weight: 100,
+  reps: 5,
+});
+const manualB = progress.buildManualWorkoutRecord({
+  exerciseName: 'Жим лёжа',
+  dateKey: '2026-05-01',
+  weight: 100,
+  reps: 5,
+});
+check('ручные записи получают уникальные id', manualA.id !== manualB.id, `${manualA.id}/${manualB.id}`);
+const perfA = progress.buildPerformanceEntryFromRecord(runResultRecord, runVariant);
+const perfB = progress.buildPerformanceEntryFromRecord(runResultRecord, runVariant);
+check(
+  'записи кардио из рекорда получают уникальные id',
+  perfA.id !== perfB.id,
+  `${perfA.id}/${perfB.id}`,
+);
+
+const repsAtWeightWorkout = progress.buildWorkoutFromPersonalRecord(
+  {
+    ...runPersonalRecord,
+    id: 'rec_reps_weight',
+    title: 'Жим лёжа',
+    category: 'strength',
+    metric: 'reps_at_weight',
+    currentBest: '100 кг × 8',
+    numericValue: 8,
+    targetWeightKg: 100,
+  },
+  progress.createProgressVariant('Жим штанги лёжа', 'strength'),
+);
+check(
+  'metric reps_at_weight: вес и повторы из рекорда',
+  repsAtWeightWorkout?.exercises[0].sets[0].weight === 100 &&
+    repsAtWeightWorkout?.exercises[0].sets[0].reps === 8,
+  JSON.stringify(repsAtWeightWorkout?.exercises[0].sets[0]),
+);
+const tonnageRecordWorkout = progress.buildWorkoutFromPersonalRecord(
+  {
+    ...runPersonalRecord,
+    id: 'rec_tonnage',
+    title: 'Жим лёжа',
+    category: 'strength',
+    metric: 'tonnage',
+    currentBest: '5000 кг',
+    numericValue: 5000,
+  },
+  progress.createProgressVariant('Жим штанги лёжа', 'strength'),
+);
+check('тоннажный рекорд не превращается в фиктивный подход', tonnageRecordWorkout === null);
+
+check(
+  'метрики силового ограничены силовыми',
+  JSON.stringify(progress.recordMetricsForCategory('strength')) ===
+    JSON.stringify(['weight_for_reps', 'reps_at_weight', 'one_rep_max', 'tonnage']),
+);
+check(
+  'кардио не предлагает тоннаж',
+  !progress.recordMetricsForCategory('cardio').includes('tonnage'),
+);
+
+const scopedCardio = progress.createProgressVariant('Бег 5 км', 'cardio');
+const scopedStrength = progress.createProgressVariant('Бег 5 км', 'strength');
+check(
+  'поиск варианта ограничен видом',
+  progress.resolveProgressVariantForKinds(
+    [scopedCardio, scopedStrength],
+    'Бег 5 км',
+    ['cardio'],
+  )?.id === scopedCardio.id,
+);
+
+/* 15. Backfill старых рекордов профиля */
+const legacyRecords = [
+  {
+    id: 'legacy_strength',
+    title: 'Жим лёжа',
+    category: 'strength',
+    currentBest: '100 кг × 5',
+    history: [],
+    createdAt: '2026-01-02T10:00:00.000Z',
+    updatedAt: '',
+  },
+  {
+    id: 'legacy_cardio',
+    title: 'Бег 5 км',
+    category: 'cardio',
+    currentBest: '25:00, 5 км',
+    history: [],
+    createdAt: '2026-01-03T10:00:00.000Z',
+    updatedAt: '',
+  },
+];
+const backfillFirst = progress.backfillProgressFromPersonalRecords(legacyRecords, [], {
+  currentWeight: 80,
+});
+check(
+  'backfill создаёт точки и связи',
+  backfillFirst.changed &&
+    backfillFirst.workouts.length === 1 &&
+    backfillFirst.entries.length === 1 &&
+    backfillFirst.records.every((record) => (record.linkedEntryIds || []).length > 0),
+);
+check(
+  'backfill датирует рекорд днём внесения',
+  backfillFirst.records[0].recordDate ===
+    progress.localDateKey(Date.parse(legacyRecords[0].createdAt)),
+  String(backfillFirst.records[0].recordDate),
+);
+const backfillSecond = progress.backfillProgressFromPersonalRecords(
+  backfillFirst.records,
+  backfillFirst.variants,
+  { currentWeight: 80 },
+);
+check(
+  'повторный backfill идемпотентен',
+  !backfillSecond.changed &&
+    backfillSecond.workouts.length === 0 &&
+    backfillSecond.entries.length === 0,
 );
 
 if (failures > 0) {
