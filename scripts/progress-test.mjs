@@ -34,6 +34,7 @@ execFileSync(
     '--rootDir', 'src',
     'src/lib/progress.ts',
     'src/lib/bodyProgress.ts',
+    'src/lib/trainingSessions.ts',
   ],
   { stdio: 'inherit' },
 );
@@ -42,6 +43,7 @@ fs.writeFileSync(path.join(outDir, 'package.json'), JSON.stringify({ type: 'comm
 const require_ = createRequire(import.meta.url);
 const progress = require_(path.join(outDir, 'lib', 'progress.js'));
 const bodyProgress = require_(path.join(outDir, 'lib', 'bodyProgress.js'));
+const trainingSessions = require_(path.join(outDir, 'lib', 'trainingSessions.js'));
 const oneRepMax = require_(path.join(outDir, 'utils', 'oneRepMax.js'));
 
 const set = (id, weight, reps) => ({
@@ -1163,6 +1165,156 @@ check(
   'InBody важнее замера за ту же дату',
   weightSeries.length === 1 && weightSeries[0].value === 80.5,
   JSON.stringify(weightSeries),
+);
+
+/* 16. Метрики комплексов, дубли, условия и общий прогресс */
+const pullDipVariant = progress.createProgressVariant('Подтягивания + Брусья', 'complex');
+const pullDipEntry = (id, timeSeconds, rounds, pull, dip, addedPull) => ({
+  id,
+  variantId: pullDipVariant.id,
+  variantName: pullDipVariant.name,
+  kind: 'complex',
+  date: '2026-06-01',
+  timeSeconds,
+  rounds,
+  source: 'manual',
+  createdAt: `2026-06-01T10:0${id.slice(-1)}:00.000Z`,
+  components: [
+    {
+      id: `${id}_p`,
+      kind: 'bodyweight',
+      name: 'Подтягивания',
+      totalReps: pull,
+      ...(addedPull ? { addedWeightKg: addedPull } : {}),
+    },
+    { id: `${id}_d`, kind: 'bodyweight', name: 'Брусья', totalReps: dip },
+  ],
+});
+const pullDipBase = pullDipEntry('e1', 320, 3, 15, 30);
+const pullDipFaster = pullDipEntry('e2', 300, 3, 15, 30);
+const pullDipImproved = pullDipEntry('e3', 300, 3, 20, 40);
+const pullDipWeighted = pullDipEntry('e4', 300, 3, 15, 30, 10);
+const pullDipEntries = [pullDipBase, pullDipFaster, pullDipImproved, pullDipWeighted];
+const pullDipMetrics = progress.performanceChartMetrics(pullDipEntries, pullDipVariant);
+check(
+  'комплекс: нет дистанции и темпа',
+  !pullDipMetrics.some((metric) => metric.kind === 'distance' || metric.kind === 'pace'),
+  pullDipMetrics.map((metric) => metric.id).join(','),
+);
+check(
+  'комплекс: есть время, раунды и повторения по упражнениям',
+  ['time', 'rounds'].every((id) => pullDipMetrics.some((metric) => metric.id === id)) &&
+    pullDipMetrics.some((metric) => metric.id.startsWith('reps:')),
+  pullDipMetrics.map((metric) => metric.id).join(','),
+);
+check(
+  'комплекс: доп. вес появляется только после ввода',
+  pullDipMetrics.some((metric) => metric.id.startsWith('added:')),
+  pullDipMetrics.map((metric) => metric.id).join(','),
+);
+check(
+  'комплекс: есть общий прогресс',
+  pullDipMetrics.some((metric) => metric.id === 'overall'),
+  pullDipMetrics.map((metric) => metric.id).join(','),
+);
+
+const pullKey = progress.canonicalExerciseKey('Подтягивания');
+const pullReps = pullDipMetrics.find((metric) => metric.id === `reps:${pullKey}`);
+check(
+  'повторения подтягиваний растут 15 → 20',
+  progress.performanceChartMetricValue(pullDipBase, pullReps, pullDipVariant) === 15 &&
+    progress.performanceChartMetricValue(pullDipImproved, pullReps, pullDipVariant) === 20,
+);
+const pullAdded = pullDipMetrics.find((metric) => metric.id === `added:${pullKey}`);
+check(
+  'доп. вес 0 → 10 кг не теряется',
+  progress.performanceChartMetricValue(pullDipBase, pullAdded, pullDipVariant) === 0 &&
+    progress.performanceChartMetricValue(pullDipWeighted, pullAdded, pullDipVariant) === 10,
+);
+check(
+  'дубль отличается по составу, а не только по времени',
+  progress.performanceEntrySignature(pullDipFaster) !==
+    progress.performanceEntrySignature(pullDipImproved) &&
+    progress.buildPerformanceSeries(
+      [pullDipFaster, pullDipImproved],
+      pullDipVariant.id,
+      pullDipVariant,
+    ).length === 2,
+  JSON.stringify([
+    progress.performanceEntrySignature(pullDipFaster),
+    progress.performanceEntrySignature(pullDipImproved),
+  ]),
+);
+check(
+  'улучшение повторов и доп. вес не меняют формат комплекса',
+  progress.performanceStructureSignature(pullDipBase) ===
+    progress.performanceStructureSignature(pullDipImproved) &&
+    progress.performanceStructureSignature(pullDipBase) ===
+      progress.performanceStructureSignature(pullDipWeighted),
+);
+const noTimeEntry = { ...pullDipBase, timeSeconds: undefined };
+check(
+  'комплекс без времени — другой формат',
+  progress.performanceStructureSignature(pullDipBase) !==
+    progress.performanceStructureSignature(noTimeEntry),
+);
+
+const overallSeries = progress.buildPerformanceOverallSeries(
+  [pullDipBase, pullDipFaster, pullDipImproved],
+  pullDipVariant,
+);
+check(
+  'общий прогресс: первая точка 100%, улучшение повторов 133,3%',
+  overallSeries[0]?.value === 100 &&
+    overallSeries[1]?.value === 100 &&
+    overallSeries[2]?.value === 133.3,
+  overallSeries.map((point) => point.value).join(','),
+);
+const conditions = progress.performanceEntryConditions(pullDipBase);
+check(
+  'условия показывают круги, упражнения и время',
+  conditions.summary.includes('3 круга') &&
+    conditions.summary.includes('Подтягивания 15') &&
+    conditions.summary.includes('5:20'),
+  conditions.summary,
+);
+check(
+  'название варианта получает суффикс формата',
+  progress
+    .suggestProgressVariantName('Подтягивания + Брусья', 'на время', [pullDipVariant], 'complex')
+    .includes('на время'),
+);
+
+const projected = trainingSessions.performanceEntryToWorkoutRecord(
+  pullDipBase,
+  pullDipVariant,
+  { currentWeight: 80 },
+);
+check(
+  'проекция комплекса создаёт тренировку в истории',
+  projected.source === 'performance' &&
+    projected.exercises.length === 2 &&
+    projected.exercises[0].sets.length === 3 &&
+    projected.exercises[0].sets[0].reps === 15,
+  JSON.stringify({
+    source: projected.source,
+    exercises: projected.exercises.map((exercise) => ({
+      name: exercise.name,
+      sets: exercise.sets.length,
+      reps: exercise.sets[0]?.reps,
+    })),
+  }),
+);
+const mergedSessions = trainingSessions.mergeTrainingSessions(
+  [],
+  pullDipEntries,
+  [pullDipVariant],
+  { currentWeight: 80 },
+);
+check(
+  'единая история включает все записи комплекса',
+  mergedSessions.length === pullDipEntries.length,
+  String(mergedSessions.length),
 );
 
 if (failures > 0) {

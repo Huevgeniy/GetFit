@@ -88,6 +88,56 @@ check(
   JSON.stringify(workout.exercises),
 );
 
+// Живой случай: последовательность подходов, отдых и доп. вес.
+const setSequence = parseEntryText(
+  'сделал 3 подхода подтягиваний с 30 кг, 4мин отдых, 1 подход 10 раз, потом 7 и потом 6',
+  'workout',
+);
+check(
+  'последовательность подходов 10/7/6 разобрана',
+  setSequence.kind === 'workout' &&
+    setSequence.exercises?.[0]?.name === 'Подтягивания' &&
+    setSequence.exercises[0].sets.length === 3 &&
+    setSequence.exercises[0].sets.map((set) => set.reps).join('/') === '10/7/6',
+  JSON.stringify(setSequence.exercises),
+);
+check(
+  'доп. вес 30 кг попал в каждый подход',
+  setSequence.exercises?.[0]?.sets.every((set) => set.weightKg === 30),
+  JSON.stringify(setSequence.exercises?.[0]?.sets),
+);
+check(
+  'отдых 4 мин стал отдыхом, а не длительностью',
+  setSequence.exercises?.[0]?.sets.every((set) => set.restSeconds === 240) &&
+    setSequence.durationMinutes === undefined,
+  JSON.stringify({ duration: setSequence.durationMinutes, sets: setSequence.exercises?.[0]?.sets }),
+);
+
+const setSlash = parseEntryText('подтягивания 3 подхода: 10/8/6', 'workout');
+check(
+  'подходы через слэш не превращаются в дату',
+  setSlash.date === undefined &&
+    setSlash.exercises?.[0]?.sets.map((set) => set.reps).join('/') === '10/8/6',
+  JSON.stringify({ date: setSlash.date, sets: setSlash.exercises?.[0]?.sets }),
+);
+
+const singleComplex = parseEntryText('100 подтягиваний за 5 минут', 'performance');
+check(
+  'одиночное упражнение на время — комплекс',
+  singleComplex.kind === 'complex' &&
+    singleComplex.components?.[0]?.name === 'Подтягивания' &&
+    singleComplex.components[0].totalReps === 100 &&
+    singleComplex.timeSeconds === 300,
+  JSON.stringify(singleComplex),
+);
+
+const cardioOnly = parseEntryText('бег 5 км за 25 минут', 'performance');
+check(
+  'бег остаётся кардио',
+  cardioOnly.kind === 'cardio' && cardioOnly.distanceM === 5000 && cardioOnly.timeSeconds === 1500,
+  JSON.stringify(cardioOnly),
+);
+
 // Замеры: несколько показателей в одной строке.
 const measurement = parseEntryText('вес 82, талия 80, грудь 105, шея 38', 'measurement');
 check(

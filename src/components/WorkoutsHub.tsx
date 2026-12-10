@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState, useEffect } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useMemo } from 'react';
 import { 
   Play, 
   Dumbbell, 
@@ -40,6 +40,7 @@ import type { ParsedEntryDraft } from '../lib/entryParser';
 import { FeatureFlags } from '../lib/features';
 import { workoutChecklist } from '../lib/knowledgeBase';
 import { scheduledDayMatches } from '../lib/date';
+import { mergeTrainingSessions } from '../lib/trainingSessions';
 
 /**
  * Тяжёлые модалки и марафоны грузим только при открытии: в первый экран
@@ -160,6 +161,11 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
   const [expandedRecordId, setExpandedRecordId] = useState<string | null>(null);
   const [historySearch, setHistorySearch] = useState('');
   const [historyMonthFilter, setHistoryMonthFilter] = useState('all');
+
+  const historySessions = useMemo(
+    () => mergeTrainingSessions(pastWorkouts, performanceEntries, progressVariants, user),
+    [pastWorkouts, performanceEntries, progressVariants, user],
+  );
 
   // Daily readiness state
   const [todayReadiness, setTodayReadiness] = useState<DailyReadiness | null>(() => {
@@ -423,6 +429,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
             onUpdateUser={onUpdateUser}
             marathons={marathons}
             onUpdateMarathons={onUpdateMarathons || (() => {})}
+            trainingSessions={historySessions}
           />
         </Suspense>
       ) : subTab === 'progress' ? (
@@ -860,7 +867,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
       <div className="space-y-3 pt-2">
         <div className="flex items-center justify-between px-1">
           <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-            История тренировок ({pastWorkouts.length})
+            История тренировок ({historySessions.length})
           </span>
           <div className="flex items-center gap-2">
             {onOpenFullWorkout && (
@@ -882,7 +889,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
         </div>
 
         {/* Filter & Search Bar */}
-        {pastWorkouts.length > 0 && (
+        {historySessions.length > 0 && (
           <div className="flex flex-col sm:flex-row gap-2 bg-[#101720] p-2.5 rounded-xl border border-[#1d2938]">
             <div className="relative flex-1">
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -904,7 +911,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
                 className="bg-[#16212d] border border-[#233345] rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
               >
                 <option value="all">Все месяцы</option>
-                {Array.from(new Set(pastWorkouts.map(w => new Date(w.startedAt).toISOString().slice(0, 7)))).map(m => {
+                {Array.from(new Set(historySessions.map(w => new Date(w.startedAt).toISOString().slice(0, 7)))).map(m => {
                   const date = new Date(`${m}-01`);
                   const label = date.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' });
                   return (
@@ -918,11 +925,11 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
           </div>
         )}
 
-        {pastWorkouts.length === 0 ? (
+        {historySessions.length === 0 ? (
           <div className="bg-[#12181f] border border-[#1e293b] rounded-xl p-6 text-center text-xs text-slate-400">
             История пуста. Начни свою первую тренировку выше!
           </div>
-        ) : pastWorkouts.filter(rec => {
+        ) : historySessions.filter(rec => {
             const matchesSearch = !historySearch.trim() || 
               rec.title.toLowerCase().includes(historySearch.toLowerCase()) ||
               rec.exercises.some(ex => ex.name.toLowerCase().includes(historySearch.toLowerCase()));
@@ -935,7 +942,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
           </div>
         ) : (
           <div className="space-y-2.5">
-            {pastWorkouts.filter(rec => {
+            {historySessions.filter(rec => {
               const matchesSearch = !historySearch.trim() || 
                 rec.title.toLowerCase().includes(historySearch.toLowerCase()) ||
                 rec.exercises.some(ex => ex.name.toLowerCase().includes(historySearch.toLowerCase()));
@@ -958,18 +965,33 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
                       <div className="flex items-center gap-2">
                         <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                         <span className="text-xs font-bold text-slate-100">{rec.title}</span>
+                        {rec.source === 'performance' && (
+                          <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[8px] font-bold uppercase text-violet-300">
+                            {rec.performanceKind === 'complex' ? 'комплекс' : 'кардио'}
+                          </span>
+                        )}
                       </div>
-                      <div className="text-[11px] text-slate-400 mt-1 font-mono flex items-center gap-2">
+                      <div className="text-[11px] text-slate-400 mt-1 font-mono flex flex-wrap items-center gap-2">
                         <span>
                           {new Date(rec.startedAt).toLocaleDateString('ru-RU', {
                             day: 'numeric',
                             month: 'long',
                           })}
                         </span>
-                        <span>•</span>
-                        <span>{rec.durationMinutes} мин</span>
-                        <span>•</span>
-                        <span className="text-emerald-400 font-bold">{rec.totalTonnageKg} кг общий вес</span>
+                        {rec.durationMinutes > 0 && (
+                          <>
+                            <span>•</span>
+                            <span>{rec.durationMinutes} мин</span>
+                          </>
+                        )}
+                        {rec.source === 'performance' ? (
+                          <span className="text-violet-300">{rec.notes || 'запись прогресса'}</span>
+                        ) : (
+                          <>
+                            <span>•</span>
+                            <span className="text-emerald-400 font-bold">{rec.totalTonnageKg} кг общий вес</span>
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -982,6 +1004,11 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
 
                   {isExpanded && (
                     <div className="px-3.5 pb-3.5 pt-1 border-t border-[#1b2532] bg-[#0d141c] space-y-3 text-xs">
+                      {rec.source === 'performance' && rec.notes && (
+                        <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 p-2.5 text-[11px] leading-relaxed text-violet-100">
+                          {rec.notes}
+                        </div>
+                      )}
                       {/* Comparative Table if stored */}
                       {rec.comparisons && rec.comparisons.length > 0 && (
                         <div className="bg-[#121921] border border-emerald-500/30 rounded-xl p-2.5 space-y-2">
@@ -1014,7 +1041,11 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
                           <div className="flex items-center justify-between text-slate-300 font-semibold">
                             <span>{ex.name}</span>
                             <span className="text-emerald-400 font-mono text-[11px]">
-                              максимум: {ex.best1RM} кг
+                              {rec.source === 'performance'
+                                ? ex.sets.length > 0
+                                  ? `${ex.sets.length} подх.`
+                                  : 'кардио'
+                                : `максимум: ${ex.best1RM} кг`}
                             </span>
                           </div>
                           <div className="flex flex-wrap gap-1.5 font-mono text-[11px]">
@@ -1023,7 +1054,11 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
                                 key={s.id}
                                 className="bg-[#141d27] border border-[#223040] px-2 py-0.5 rounded text-slate-200"
                               >
-                                {s.weight}кг×{s.reps}
+                                {ex.bodyWeightKg
+                                  ? s.weight > 0
+                                    ? `+${s.weight}кг×${s.reps}`
+                                    : `свой вес×${s.reps}`
+                                  : `${s.weight}кг×${s.reps}`}
                               </span>
                             ))}
                           </div>

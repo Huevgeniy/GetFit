@@ -26,6 +26,8 @@ export type ParsedEntryKind =
 export interface ParsedEntrySet {
   weightKg?: number;
   reps: number;
+  /** Отдых после подхода, секунды. */
+  restSeconds?: number;
 }
 
 export interface ParsedEntryExercise {
@@ -167,12 +169,17 @@ function parseDate(text: string, today: string): string | undefined {
 
   const dotted = text.match(/\b(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?\b/);
   if (dotted) {
-    const day = Number(dotted[1]);
-    const month = Number(dotted[2]);
-    let year = dotted[3] ? Number(dotted[3]) : Number(today.slice(0, 4));
-    if (year < 100) year += 2000;
-    if (day >= 1 && day <= 31 && month >= 1 && month <= 12) {
-      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const after = text.slice((dotted.index || 0) + dotted[0].length);
+    // «10/8/6» в подходе — это повторения, а не дата.
+    const looksLikeSetSequence = !dotted[3] && /^\s*[./]\s*\d/.test(after);
+    if (!looksLikeSetSequence) {
+      const day = Number(dotted[1]);
+      const month = Number(dotted[2]);
+      let year = dotted[3] ? Number(dotted[3]) : Number(today.slice(0, 4));
+      if (year < 100) year += 2000;
+      if (day >= 1 && day <= 31 && month >= 1 && month <= 12) {
+        return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      }
     }
   }
 
@@ -248,6 +255,50 @@ function parseDurationMinutes(text: string): number | undefined {
   return total > 0 ? Math.round(total) : undefined;
 }
 
+const restSecondsFrom = (match: RegExpMatchArray | null): number | undefined => {
+  if (!match) return undefined;
+  const value = cleanNumber(match[1]);
+  if (value === undefined || value <= 0) return undefined;
+  const unit = (match[2] || '').toLowerCase();
+  const seconds = unit.startsWith('час')
+    ? value * 3600
+    : unit.startsWith('сек') || unit === 'с'
+      ? value
+      : value * 60;
+  return Math.round(seconds);
+};
+
+/** «4 мин отдых», «отдых 90 секунд», «перерыв между подходами 2 минуты». */
+function parseRestSeconds(text: string): number | undefined {
+  return (
+    restSecondsFrom(
+      text.match(
+        /(\d+(?:[.,]\d+)?)\s*(час[а-яё]*|мин[а-яё]*|сек[а-яё]*|с)(?![а-яёa-z])[^.;\n]{0,25}?(?:отдых|перерыв|rest)/i,
+      ),
+    ) ||
+    restSecondsFrom(
+      text.match(
+        /(?:отдых|перерыв|rest)[^.;\d\n]{0,35}(\d+(?:[.,]\d+)?)\s*(час[а-яё]*|мин[а-яё]*|сек[а-яё]*|с)(?![а-яёa-z])/i,
+      ),
+    )
+  );
+}
+
+/** Убирает отдых из текста, чтобы «4 мин отдых» не стала длительностью. */
+function stripRestClauses(text: string): string {
+  return text
+    .replace(
+      /\d+(?:[.,]\d+)?\s*(?:час[а-яё]*|мин[а-яё]*|сек[а-яё]*|с)\s*(?:отдых[а-яё]*|перерыв[а-яё]*|rest)/gi,
+      ' ',
+    )
+    .replace(
+      /(?:отдых[а-яё]*|перерыв[а-яё]*|rest)[^,;.\n]{0,45}?\d+(?:[.,]\d+)?\s*(?:час[а-яё]*|мин[а-яё]*|сек[а-яё]*|с)(?![а-яёa-z])/gi,
+      ' ',
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function canonicalName(raw: string, fallback = 'Упражнение'): string {
   let text = raw
     .replace(/^(?:я\s+)?(?:сделал[аи]?|выполнил[аи]?|записал[аи]?|добавь|добавить|внес[её]м?)\s+/i, '')
@@ -313,6 +364,26 @@ function parseSetsAndReps(text: string): { sets?: number; reps?: number } {
   return {};
 }
 
+/**
+ * Последовательность подходов: «1 подход 10 раз, потом 7 и потом 6»,
+ * «3 подхода: 10/8/6», «подходы 12, 10, 8». Возвращает только явный
+ * список из двух и более чисел, иначе пусто — сработает обычный разбор.
+ */
+function parseSetSequence(text: string): number[] {
+  const normalized = stripRestClauses(text).toLowerCase();
+  const markers = [...normalized.matchAll(/(?:подход[а-яё]*|сет[а-яё]*)\s*[:№]?\s*/g)];
+  if (markers.length === 0) return [];
+  const marker = markers[markers.length - 1];
+  let tail = normalized.slice((marker.index || 0) + marker[0].length);
+  // Не захватываем вес и отдых, если они оказались после списка.
+  tail = tail.split(/\d+(?:[.,]\d+)?\s*(?:кг|kg)/)[0];
+  tail = tail.split(/(?:\d+(?:[.,]\d+)?\s*)?(?:мин[а-яё]*|сек[а-яё]*|час[а-яё]*)(?![а-яёa-z])/)[0];
+  const numbers = [...tail.matchAll(/\d{1,3}/g)]
+    .map((match) => Number(match[0]))
+    .filter((value) => value > 0 && value <= 500);
+  return numbers.length >= 2 ? numbers.slice(0, 30) : [];
+}
+
 interface WeightReps {
   weightKg?: number;
   reps?: number;
@@ -353,7 +424,7 @@ function parseWeightAndReps(text: string): WeightReps {
       return { weightKg: left, reps: right };
     }
   }
-  const weightOnly = normalized.match(/(\d+(?:[.,]\d+)?)\s*(?:кг|kg)\b/i);
+  const weightOnly = normalized.match(/(\d+(?:[.,]\d+)?)\s*(?:кг|kg)(?![а-яёa-z])/i);
   const repsOnly = parseReps(normalized);
   return {
     weightKg: cleanNumber(weightOnly?.[1]),
@@ -374,7 +445,9 @@ function looksLikeDescriptor(chunk: string): boolean {
 function splitChunks(text: string): string[] {
   return text
     .split(/[\n;]+/)
-    .flatMap((part) => part.split(/,(?=\s*(?:[а-яёa-z]|$))/i))
+    .flatMap((part) =>
+      part.split(/,(?=\s*(?!(?:потом|затем|далее|ещ[её])(?![а-яёa-z]))(?:[а-яёa-z]|$))/i),
+    )
     .map((part) => part.trim())
     .filter(Boolean);
 }
@@ -436,8 +509,10 @@ function parseWorkoutExercises(text: string): ParsedEntryExercise[] {
     if (!STRENGTH_WORDS.test(chunk) && !BODYWEIGHT_WORDS.test(chunk)) continue;
     const { weightKg, reps, setCount } = parseWeightAndReps(chunk);
     const setInfo = parseSetsAndReps(chunk);
-    const sets = setCount || setInfo.sets || parseSets(chunk) || 1;
-    const finalReps = reps || setInfo.reps || parseReps(chunk) || 1;
+    const setSequence = parseSetSequence(chunk);
+    const restSeconds = parseRestSeconds(chunk);
+    const sets = setSequence.length || setCount || setInfo.sets || parseSets(chunk) || 1;
+    const finalReps = setSequence[0] || reps || setInfo.reps || parseReps(chunk) || 1;
     if (sets < 1 || finalReps < 1) continue;
     const name = canonicalName(
       chunk
@@ -448,9 +523,14 @@ function parseWorkoutExercises(text: string): ParsedEntryExercise[] {
         .replace(/\b\d+(?:[.,]\d+)?\b/g, ' ')
         .replace(/\s+/g, ' '),
     );
-    const setList = Array.from({ length: Math.min(sets, 30) }, () => ({
+    const repsList =
+      setSequence.length > 0
+        ? setSequence
+        : Array.from({ length: Math.min(sets, 30) }, () => finalReps);
+    const setList: ParsedEntrySet[] = repsList.map((setReps) => ({
       weightKg,
-      reps: finalReps,
+      reps: setReps,
+      ...(restSeconds ? { restSeconds } : {}),
     }));
     exercises.push({ name, sets: setList });
   }
@@ -591,7 +671,14 @@ function detectKind(text: string, context: EntryParseContext): ParsedEntryKind {
   if (COMPLEX_WORDS.test(text)) return 'complex';
   if (context === 'record' || RECORD_WORDS.test(text)) return 'record';
   if (context === 'performance') {
-    return extractComplexComponents(text).length > 1 ? 'complex' : 'cardio';
+    const components = extractComplexComponents(text);
+    if (components.length > 1) return 'complex';
+    // Одно упражнение со своим весом («100 подтягиваний за 5 минут») —
+    // это тоже комплекс, а не кардио.
+    if (components.length === 1 && components[0]?.kind !== 'cardio' && BODYWEIGHT_WORDS.test(text)) {
+      return 'complex';
+    }
+    return 'cardio';
   }
   if (CARDIO_WORDS.test(text) && !STRENGTH_WORDS.test(text)) return 'cardio';
   if (STRENGTH_WORDS.test(text) || BODYWEIGHT_WORDS.test(text)) return 'workout';
@@ -698,11 +785,12 @@ export function parseEntryText(
   const original = String(rawText || '').trim();
   if (!original) return { kind: 'workout', confidence: 0 };
   const text = wordsToDigits(original.replace(/ё/gi, 'е'));
+  const textWithoutRest = stripRestClauses(text);
   const date = parseDate(text, today);
   const kind = detectKind(text, context);
-  const timeSeconds = parseTimeSeconds(text);
+  const timeSeconds = parseTimeSeconds(textWithoutRest);
   const distanceM = parseDistanceM(text);
-  const rounds = parseRounds(text);
+  const rounds = parseRounds(textWithoutRest);
 
   if (kind === 'inbody') {
     const inbody = parseInBody(text);
@@ -779,7 +867,7 @@ export function parseEntryText(
     confidence: exercises.length > 0 ? 0.65 : 0.3,
     date,
     title: /тренировк/i.test(text) ? 'Тренировка' : undefined,
-    durationMinutes: parseDurationMinutes(text),
+    durationMinutes: parseDurationMinutes(textWithoutRest),
     exercises,
     note: original,
   };
@@ -835,7 +923,11 @@ export function normalizeParsedDraft(
               const set = setItem as Record<string, unknown>;
               const reps = num(set.reps, 1, 1000);
               if (!reps) return null;
-              return { weightKg: num(set.weightKg, 0, 2000), reps: Math.round(reps) };
+              return {
+                weightKg: num(set.weightKg, 0, 2000),
+                reps: Math.round(reps),
+                restSeconds: num(set.restSeconds, 0, 36000),
+              };
             })
             .filter((set): set is ParsedEntrySet => Boolean(set));
           return sets.length > 0 ? { name, sets } : null;

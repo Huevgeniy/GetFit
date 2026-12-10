@@ -352,9 +352,14 @@ export interface WorkoutRecord {
   status: 'in_progress' | 'completed' | 'abandoned';
   comparisons?: ExerciseComparison[];
   /** Откуда запись: живая тренировка, ручной ввод, рекорд профиля или ИИ. */
-  source?: 'live' | 'manual' | 'record' | 'profile_record' | 'full_manual' | 'ai' | 'plan';
+  source?: 'live' | 'manual' | 'record' | 'profile_record' | 'full_manual' | 'ai' | 'plan' | 'performance';
   notes?: string;
   templateId?: string;
+  /** Проекция записи комплекса/кардио в общую историю тренировок. */
+  performanceEntryId?: string;
+  performanceKind?: 'cardio' | 'complex';
+  /** Тренировка, для которой создана запись «вся тренировка» в прогрессе. */
+  linkedPerformanceEntryId?: string;
 }
 
 /** Виды вариантов в реестре прогресса. */
@@ -383,8 +388,18 @@ export interface ProgressVariant {
   /** Для кардио/комплексов, где меньшее значение лучше (время, темп). */
   isLowerBetter?: boolean;
   isCustom?: boolean;
+  /** Структура комплекса: состав и формат без значений повторов/веса/времени. */
+  signature?: string;
+  /** Человекочитаемый формат для суффикса названия. */
+  formatNote?: string;
   createdAt: string;
   updatedAt?: string;
+}
+
+/** Дополнительные данные при создании варианта прогресса. */
+export interface ProgressVariantOptions {
+  signature?: string;
+  formatNote?: string;
 }
 
 /** Вид упражнения внутри комплекса. */
@@ -431,6 +446,8 @@ export interface PerformanceEntry {
   note?: string;
   source: 'manual' | 'record';
   linkedRecordId?: string;
+  /** Тренировка, из которой создана запись «вся тренировка». */
+  linkedWorkoutId?: string;
   createdAt: string;
 }
 
@@ -443,6 +460,10 @@ export interface ProgressOpenTarget {
   /** Ключ метрики тела: body.weight, measure.waistCm, custom.<id>. */
   bodyMetricKey?: string;
   recordId?: string;
+  /** Что открыть после сохранения объёмной тренировки. */
+  strengthMetric?: 'one_rep_max' | 'max_weight' | 'reps' | 'tonnage';
+  repsMode?: 'total' | 'best_set';
+  performanceMetric?: string;
 }
 
 export interface PlannedExercise {

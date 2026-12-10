@@ -22,7 +22,6 @@ import {
 import type {
   PerformanceEntry,
   PersonalRecord,
-  PersonalRecordMetric,
   ProgressOpenTarget,
   ProgressVariant,
   ProgressVariantKind,
@@ -32,6 +31,7 @@ import type {
 import {
   bodyweightInfoForVariant,
   buildExerciseSeries,
+  buildPerformanceOverallSeries,
   buildPerformanceSeries,
   buildRecordMatrix,
   collectHistoryVariants,
@@ -43,11 +43,14 @@ import {
   formatPace,
   formatProgressNumber,
   formatRecordEvent,
-  isLowerBetterMetric,
+  performanceChartMetricValue,
+  performanceChartMetrics,
+  performanceEntryConditions,
   progressVariantMatchesName,
   recordMetricLabel,
   resolveProgressVariant,
   todayKey,
+  type PerformanceChartMetric,
   type ProgressMetric,
   type RepsMode,
 } from '../lib/progress';
@@ -109,7 +112,6 @@ const PERIODS = [
 ];
 
 const STRENGTH_METRICS: ProgressMetric[] = ['one_rep_max', 'max_weight', 'reps', 'tonnage'];
-const PERFORMANCE_METRICS: PersonalRecordMetric[] = ['time', 'distance', 'pace', 'rounds'];
 
 const round1 = (value: number): number => Math.round(value * 10) / 10;
 
@@ -151,50 +153,26 @@ const metricDescription = (metric: ProgressMetric, repsMode: RepsMode): string =
   }
 };
 
-const performanceMetricTitle = (metric: PersonalRecordMetric): string => {
-  switch (metric) {
-    case 'time':
-      return 'Время';
-    case 'distance':
-      return 'Дистанция';
-    case 'pace':
-      return 'Темп';
-    case 'rounds':
-      return 'Раунды';
-    default:
-      return 'Результат';
-  }
-};
-
-const performanceMetricDescription = (metric: PersonalRecordMetric): string => {
-  switch (metric) {
-    case 'time':
-      return 'Лучшее время';
-    case 'distance':
-      return 'Максимальная дистанция';
-    case 'pace':
-      return 'Мин/км или мин/100 м';
-    case 'rounds':
-      return 'Больше — лучше';
-    default:
-      return '';
-  }
-};
-
-const formatPerformanceValue = (
+const formatPerformanceMetric = (
   value: number,
-  metric: PersonalRecordMetric,
-  unit: 'min_km' | 'min_100m' = 'min_km',
+  metric: PerformanceChartMetric,
+  paceUnit: 'min_km' | 'min_100m' = 'min_km',
 ): string => {
-  switch (metric) {
-    case 'time':
+  switch (metric.unit) {
+    case 'duration':
       return formatDuration(value);
-    case 'distance':
+    case 'km':
       return `${formatProgressNumber(value, 2)} км`;
     case 'pace':
-      return formatPace(value, unit);
-    case 'rounds':
-      return `${value} раунд.`;
+      return formatPace(value, paceUnit);
+    case 'percent':
+      return `${formatProgressNumber(value, 1)}%`;
+    case 'count':
+      return metric.kind === 'rounds'
+        ? `${formatProgressNumber(value, 0)} раунд.`
+        : `${formatProgressNumber(value, 0)} повт.`;
+    case 'kg':
+      return `${formatProgressNumber(value, Number.isInteger(value) ? 0 : 1)} кг`;
     default:
       return formatProgressNumber(value);
   }
@@ -518,7 +496,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
   const [dataMode, setDataMode] = useState<'training' | 'body'>('training');
   const [selectedVariantId, setSelectedVariantId] = useState(preferredVariant?.id || '');
   const [strengthMetric, setStrengthMetric] = useState<ProgressMetric>('one_rep_max');
-  const [performanceMetric, setPerformanceMetric] = useState<PersonalRecordMetric>('time');
+  const [performanceMetric, setPerformanceMetric] = useState('time');
   const [repsMode, setRepsMode] = useState<RepsMode>('total');
   const [periodDays, setPeriodDays] = useState(0);
   const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
@@ -558,8 +536,22 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
         : undefined,
     [initialTarget?.recordId, personalRecords],
   );  const isPerformance = selectedKind === 'cardio' || selectedKind === 'complex';
+  const performanceMetrics = useMemo(
+    () => (selectedVariant && isPerformance ? performanceChartMetrics(entries, selectedVariant) : []),
+    [entries, selectedVariant, isPerformance],
+  );
+  const performanceMetricInfo =
+    performanceMetrics.find((metric) => metric.id === performanceMetric) ||
+    performanceMetrics[0];
   const bodyMetricInfo = bodyProgressMetricInfo(bodyProfile, bodyMetricKey);
   const isCustomMetric = Boolean(bodyMetricInfo?.customMetricId);
+
+  useEffect(() => {
+    if (!isPerformance || performanceMetrics.length === 0) return;
+    if (!performanceMetrics.some((metric) => metric.id === performanceMetric)) {
+      setPerformanceMetric(performanceMetrics[0].id);
+    }
+  }, [isPerformance, performanceMetrics, performanceMetric]);
 
   useEffect(() => {
     if (!selectedVariantId && preferredVariant) {
@@ -608,6 +600,9 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
       setDataMode('training');
       setSelectedVariantId(resolved.id);
     }
+    if (initialTarget.strengthMetric) setStrengthMetric(initialTarget.strengthMetric);
+    if (initialTarget.repsMode) setRepsMode(initialTarget.repsMode);
+    if (initialTarget.performanceMetric) setPerformanceMetric(initialTarget.performanceMetric);
   }, [targetNonce]);
 
   const strengthPoints = useMemo(() => {
@@ -641,6 +636,15 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
     [performancePoints, periodDays],
   );
 
+  const overallValues = useMemo(() => {
+    const values = new Map<string, number>();
+    if (!selectedVariant || !isPerformance) return values;
+    for (const point of buildPerformanceOverallSeries(entries, selectedVariant)) {
+      values.set(point.id, point.value);
+    }
+    return values;
+  }, [entries, selectedVariant, isPerformance]);
+
   const strengthSeriesPoints: ChartSeriesPoint[] = periodStrength.map((point) => ({
     id: point.id,
     label: point.dateLabel,
@@ -656,28 +660,48 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
             : point.tonnage,
   }));
 
-  const performanceSeriesPoints: ChartSeriesPoint[] = periodPerformance.map((point) => {
+  const performanceSeriesPoints: ChartSeriesPoint[] = periodPerformance.flatMap((point) => {
+    if (!performanceMetricInfo) return [];
     const value =
-      performanceMetric === 'distance'
-        ? Math.round(((point.distanceM || 0) / 1000) * 100) / 100
-        : performanceMetric === 'pace'
-          ? point.pace || 0
-          : performanceMetric === 'rounds'
-            ? point.rounds || 0
-            : point.timeSeconds || 0;
-    return { id: point.id, label: point.dateLabel, value };
+      performanceMetricInfo.kind === 'overall'
+        ? overallValues.get(point.id)
+        : performanceChartMetricValue(point.entry, performanceMetricInfo, selectedVariant);
+    return value === undefined
+      ? []
+      : [{ id: point.id, label: point.dateLabel, value }];
   });
 
   const trainingSeries = isPerformance ? performanceSeriesPoints : strengthSeriesPoints;
   const activeTrainingPoint =
     trainingSeries.find((point) => point.id === selectedPointId) ||
     trainingSeries[trainingSeries.length - 1];
+  const activePerformancePoint =
+    isPerformance && activeTrainingPoint
+      ? periodPerformance.find((point) => point.id === activeTrainingPoint.id)
+      : undefined;
+  const activePerformanceConditions = activePerformancePoint
+    ? performanceEntryConditions(activePerformancePoint.entry)
+    : undefined;
   const trainingValues = trainingSeries.map((point) => point.value);
   const trainingDelta =
     trainingValues.length > 1
       ? round1(trainingValues[trainingValues.length - 1] - trainingValues[0])
       : 0;
-  const lowerBetter = isPerformance && isLowerBetterMetric(performanceMetric);
+  const lowerBetter = isPerformance ? Boolean(performanceMetricInfo?.lowerBetter) : false;
+  const performanceDeltaUnit =
+    performanceMetricInfo?.unit === 'duration'
+      ? 'сек'
+      : performanceMetricInfo?.unit === 'km'
+        ? 'км'
+        : performanceMetricInfo?.unit === 'pace'
+          ? 'темп'
+          : performanceMetricInfo?.unit === 'kg'
+            ? 'кг'
+            : performanceMetricInfo?.unit === 'percent'
+              ? '%'
+              : performanceMetricInfo?.kind === 'rounds'
+                ? 'раунд.'
+                : 'повт.';
   const trainingBest =
     trainingValues.length > 0
       ? lowerBetter
@@ -716,18 +740,12 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
 
   const formatTrainingValue = (value: number): string => {
     if (!isPerformance) return formatMetricValue(value, strengthMetric);
-    switch (performanceMetric) {
-      case 'time':
-        return formatDuration(value);
-      case 'distance':
-        return `${formatProgressNumber(value, 2)} км`;
-      case 'pace':
-        return formatPace(value, selectedVariant?.paceUnit || 'min_km');
-      case 'rounds':
-        return `${formatProgressNumber(value, 0)} раунд.`;
-      default:
-        return formatProgressNumber(value);
-    }
+    if (!performanceMetricInfo) return formatProgressNumber(value);
+    return formatPerformanceMetric(
+      value,
+      performanceMetricInfo,
+      selectedVariant?.paceUnit || 'min_km',
+    );
   };
 
   const formatBodyValue = (value: number): string => {
@@ -751,10 +769,23 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
     for (const variant of availableVariants) {
       const count = variantCounts.get(variant.id) || 0;
       if (count <= 0) continue;
+      let meta = variantKindLabel(variant.kind);
+      if (variant.kind === 'complex' || variant.kind === 'cardio') {
+        const latestEntry = entries
+          .filter((entry) => entry.variantId === variant.id)
+          .sort(
+            (a, b) =>
+              a.date.localeCompare(b.date) ||
+              (a.createdAt || '').localeCompare(b.createdAt || ''),
+          )
+          .at(-1);
+        const conditions = latestEntry ? performanceEntryConditions(latestEntry) : undefined;
+        if (conditions?.summary) meta = `${meta} · ${conditions.summary}`;
+      }
       rows.push({
         id: `variant_${variant.id}`,
         name: variant.name,
-        meta: variantKindLabel(variant.kind),
+        meta,
         count,
         mode: 'training',
         variantId: variant.id,
@@ -791,7 +822,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
         words.some((word) => word.startsWith(queryWord)),
       );
     });
-  }, [availableVariants, variantCounts, bodyMetricList, bodyCounts, bestSearch]);
+  }, [availableVariants, variantCounts, bodyMetricList, bodyCounts, bestSearch, entries]);
 
   const groupMetrics = bodyMetricList.filter((metric) => metric.group === bodyGroup);
   const mergeOptions = availableVariants.filter(
@@ -1337,23 +1368,21 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                   </>
                 ) : (
                   <>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      {PERFORMANCE_METRICS.map((metric) => (
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      {performanceMetrics.map((metric) => (
                         <button
-                          key={metric}
+                          key={metric.id}
                           type="button"
-                          onClick={() => setPerformanceMetric(metric)}
+                          onClick={() => setPerformanceMetric(metric.id)}
                           className={`rounded-lg p-2 text-left transition-all ${
-                            performanceMetric === metric
+                            performanceMetricInfo?.id === metric.id
                               ? 'border border-cyan-500/50 bg-cyan-500/20 text-cyan-300'
                               : 'border border-transparent bg-[#151c24] text-slate-400 hover:text-slate-300'
                           }`}
                         >
-                          <div className="text-[10px] font-bold uppercase">
-                            {performanceMetricTitle(metric)}
-                          </div>
-                          <div className="mt-0.5 text-xs font-semibold">
-                            {performanceMetricDescription(metric)}
+                          <div className="text-[10px] font-bold">{metric.label}</div>
+                          <div className="mt-0.5 text-[10px] font-semibold opacity-80">
+                            {metric.description}
                           </div>
                         </button>
                       ))}
@@ -1375,9 +1404,14 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                     </div>
                     <div className="text-[9px] text-slate-500">
                       {isPerformance
-                        ? performanceMetricTitle(performanceMetric)
+                        ? performanceMetricInfo?.label || 'Результат'
                         : metricTitle(strengthMetric)}
                     </div>
+                    {isPerformance && activePerformanceConditions?.summary && (
+                      <div className="mt-0.5 truncate text-[9px] text-slate-500">
+                        {activePerformanceConditions.summary}
+                      </div>
+                    )}
                   </div>
                   <span className="font-mono text-[11px] text-slate-400">
                     {trainingSeries.length} точек
@@ -1402,18 +1436,31 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                       formatValue={formatTrainingValue}
                     />
                     {activeTrainingPoint && (
-                      <div className="mt-1 flex items-center justify-between rounded-lg bg-[#0d141b] px-2.5 py-1.5">
-                        <span className="text-[10px] text-slate-400">
-                          {isPerformance
-                            ? (periodPerformance.find((point) => point.id === activeTrainingPoint.id)
-                                ?.fullDateLabel || '')
-                            : (periodStrength.find((point) => point.id === activeTrainingPoint.id)
-                                ?.fullDateLabel || '')}
-                        </span>
-                        <span className="font-mono text-xs font-bold text-emerald-300">
-                          {formatTrainingValue(activeTrainingPoint.value)}
-                        </span>
-                      </div>
+                      <>
+                        <div className="mt-1 flex items-center justify-between rounded-lg bg-[#0d141b] px-2.5 py-1.5">
+                          <span className="text-[10px] text-slate-400">
+                            {isPerformance
+                              ? activePerformancePoint?.fullDateLabel || ''
+                              : (periodStrength.find((point) => point.id === activeTrainingPoint.id)
+                                  ?.fullDateLabel || '')}
+                          </span>
+                          <span className="font-mono text-xs font-bold text-emerald-300">
+                            {formatTrainingValue(activeTrainingPoint.value)}
+                          </span>
+                        </div>
+                        {isPerformance && activePerformanceConditions && (
+                          <div className="mt-1 rounded-lg bg-[#0d141b] px-2.5 py-1.5 text-[10px] leading-relaxed">
+                            <div className="font-semibold text-slate-300">
+                              {activePerformanceConditions.summary}
+                            </div>
+                            {activePerformanceConditions.componentLines.length > 0 && (
+                              <div className="mt-0.5 text-[9px] text-slate-500">
+                                {activePerformanceConditions.componentLines.join(' · ')}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </>
                     )}
                   </>
                 )}
@@ -1435,13 +1482,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                       value={lowerBetter ? -trainingDelta : trainingDelta}
                       unit={
                         isPerformance
-                          ? performanceMetric === 'rounds'
-                            ? 'раунд.'
-                            : performanceMetric === 'distance'
-                              ? 'км'
-                              : performanceMetric === 'pace'
-                                ? 'темп'
-                                : 'сек'
+                          ? performanceDeltaUnit
                           : strengthMetric === 'reps'
                             ? 'повт.'
                             : strengthMetric === 'tonnage'

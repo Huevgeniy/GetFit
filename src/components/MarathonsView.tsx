@@ -24,7 +24,7 @@ import {
   Footprints
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { GoalMarathon, MarathonDayLog, UserProfile } from '../types';
+import { GoalMarathon, MarathonDayLog, UserProfile, WorkoutRecord } from '../types';
 import { localDayKey, localDayKeyOffset } from '../lib/date';
 
 interface MarathonsViewProps {
@@ -34,6 +34,8 @@ interface MarathonsViewProps {
   /** Облачный список марафонов: его же обновляет бот из Telegram. */
   marathons: GoalMarathon[];
   onUpdateMarathons: (marathons: GoalMarathon[]) => void;
+  /** Сессии тренировок (включая комплексы) для подсказки в чек-ине. */
+  trainingSessions?: WorkoutRecord[];
 }
 
 export const MarathonsView: React.FC<MarathonsViewProps> = ({
@@ -41,12 +43,18 @@ export const MarathonsView: React.FC<MarathonsViewProps> = ({
   onUpdateUser,
   marathons,
   onUpdateMarathons,
+  trainingSessions = [],
 }) => {
   const setMarathons = (
     updater: GoalMarathon[] | ((prev: GoalMarathon[]) => GoalMarathon[]),
   ) => {
     onUpdateMarathons(typeof updater === 'function' ? updater(marathons) : updater);
   };
+
+  const todaySessions = (trainingSessions || []).filter((session) => {
+    const stamp = Date.parse(session.startedAt || session.completedAt || '');
+    return Number.isFinite(stamp) && localDayKey(new Date(stamp)) === localDayKey();
+  });
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [selectedMarathonId, setSelectedMarathonId] = useState<string | null>(null);
@@ -415,6 +423,11 @@ export const MarathonsView: React.FC<MarathonsViewProps> = ({
                       <h4 className="text-base font-bold text-slate-100 mt-1">
                         {m.title}
                       </h4>
+                      {todaySessions.length > 0 && (
+                        <div className="mt-1 text-[10px] text-cyan-300">
+                          Сегодня: {todaySessions.map((session) => session.title).join(' · ')}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -862,6 +875,21 @@ export const MarathonsView: React.FC<MarathonsViewProps> = ({
                   placeholder="Отличный темп, пульс в норме..."
                   className="w-full bg-[#18232f] border border-[#263546] rounded-xl px-3 py-2 text-slate-100 focus:outline-none focus:border-emerald-500"
                 />
+                {todaySessions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLogNoteInput((prev) =>
+                        [prev, ...todaySessions.map((session) => session.title)]
+                          .filter(Boolean)
+                          .join(' · '),
+                      )
+                    }
+                    className="mt-1.5 text-left text-[10px] font-semibold text-cyan-300 hover:text-cyan-200"
+                  >
+                    Вставить тренировки сегодня: {todaySessions.map((session) => session.title).join(' · ')}
+                  </button>
+                )}
               </div>
 
               <div className="flex gap-2 pt-2">

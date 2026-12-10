@@ -143,7 +143,7 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
   }, []);
 
   const [dayCompleted, setDayCompleted] = useState<Partial<Record<DisciplineHabitId, boolean>>>(() => ({
-    workout: pastWorkouts.some(workout => (workout.date || workout.completedAt || workout.startedAt || '').slice(0, 10) === today),
+    workout: pastWorkouts.some(workout => (workout.completedAt || workout.startedAt || workout.date || '').slice(0, 10) === today),
     sleep: sleepRecords.some(record => record.date === today),
     nutrition: dailyNutritionRecords.some(record => record.date === today && (record.meals?.length || 0) > 0),
     steps: Boolean(user.stepGoalEnabled && user.dailyStepGoal > 0 && (user.dailySteps?.[today] || 0) >= user.dailyStepGoal),

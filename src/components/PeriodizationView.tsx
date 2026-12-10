@@ -86,7 +86,7 @@ export const PeriodizationView: React.FC<PeriodizationViewProps> = ({
     const blockEnd = new Date(block.endDate).getTime();
     
     const relevantWorkouts = pastWorkouts.filter(w => {
-      const wDate = new Date(w.date || w.startedAt).getTime();
+      const wDate = new Date(w.startedAt || w.completedAt || w.date || '').getTime();
       return wDate >= blockStart && wDate <= blockEnd;
     });
 

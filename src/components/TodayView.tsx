@@ -97,7 +97,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
     () =>
       pastWorkouts.find(
         workout =>
-          localDayKeyFromValue(workout.completedAt || workout.date || workout.startedAt) === today,
+          localDayKeyFromValue(workout.completedAt || workout.startedAt || workout.date) === today,
       ) || null,
     [pastWorkouts, today],
   );

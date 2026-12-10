@@ -6,6 +6,7 @@
  */
 import type {
   CompletedSet,
+  ComplexComponent,
   ExerciseLog,
   PerformanceEntry,
   PersonalRecord,
@@ -853,12 +854,21 @@ export function parseRecordNumericValue(record: PersonalRecord | undefined): num
 /* Реестр вариантов                                                    */
 /* ------------------------------------------------------------------ */
 
+function shortHash(value: string): string {
+  let hash = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    hash = (hash * 31 + value.charCodeAt(index)) | 0;
+  }
+  return Math.abs(hash).toString(36).slice(0, 6);
+}
+
 export function progressVariantId(
   name: string,
   kind: ProgressVariantKind = 'strength',
+  suffix = '',
 ): string {
   const slug = canonicalExerciseKey(name).replace(/\s+/g, '_').slice(0, 46) || 'variant';
-  return `var_${kind}_${slug}`;
+  return `var_${kind}_${slug}${suffix ? `_${suffix}` : ''}`;
 }
 
 export function createProgressVariant(
@@ -881,8 +891,15 @@ export function createProgressVariant(
         : undefined
     : undefined;
   const now = new Date().toISOString();
+  const signature = extras.signature;
   return {
-    id: progressVariantId(cleanName, resolvedKind),
+    id:
+      extras.id ||
+      progressVariantId(
+        cleanName,
+        resolvedKind,
+        signature ? shortHash(signature) : '',
+      ),
     name: cleanName,
     kind: resolvedKind,
     aliases: [],
@@ -890,10 +907,38 @@ export function createProgressVariant(
     paceUnit: resolvedKind === 'cardio' ? (isSwimming ? 'min_100m' : 'min_km') : undefined,
     isLowerBetter: extras.isLowerBetter ?? isCardioLike,
     isCustom: true,
+    signature,
+    formatNote: extras.formatNote,
     createdAt: now,
     updatedAt: now,
     ...extras,
   };
+}
+
+/**
+ * Свободное имя для нового варианта: если базовое занято, добавляем
+ * формат («на время», «подходы») и при необходимости номер.
+ */
+export function suggestProgressVariantName(
+  baseName: string,
+  formatNote: string | undefined,
+  variants: ProgressVariant[],
+  kind: ProgressVariantKind,
+): string {
+  const base = baseName.trim();
+  const nameTaken = (candidate: string) =>
+    variants.some(
+      (variant) => variant.kind === kind && progressVariantMatchesName(variant, candidate),
+    );
+  if (!nameTaken(base)) return base;
+  const suffix = formatNote?.trim() || 'другой формат';
+  let candidate = `${base} · ${suffix}`;
+  let index = 2;
+  while (nameTaken(candidate)) {
+    candidate = `${base} · ${suffix} #${index}`;
+    index += 1;
+  }
+  return candidate;
 }
 
 export function variantKindForExercise(name: string): ProgressVariantKind {
@@ -980,12 +1025,19 @@ export function mergeProgressVariantRegistry(
 ): ProgressVariant[] {
   const result = [...base];
   for (const candidate of incoming || []) {
-    const existing = result.find(
-      (variant) =>
-        variant.id === candidate.id ||
-        (variant.kind === candidate.kind &&
-          progressVariantKeys(variant).some((key) => progressVariantKeys(candidate).includes(key))),
-    );
+    const existing = result.find((variant) => {
+      if (variant.id === candidate.id) return true;
+      if (variant.kind !== candidate.kind) return false;
+      const namesOverlap = progressVariantKeys(variant).some((key) =>
+        progressVariantKeys(candidate).includes(key),
+      );
+      if (!namesOverlap) return false;
+      // Одинаковое имя, но разная структура комплекса — это разные варианты.
+      if (variant.signature && candidate.signature && variant.signature !== candidate.signature) {
+        return false;
+      }
+      return true;
+    });
     if (!existing) {
       result.push(candidate);
       continue;
@@ -994,6 +1046,8 @@ export function mergeProgressVariantRegistry(
       new Set([...(existing.aliases || []), candidate.name, ...(candidate.aliases || [])]),
     ).filter((alias) => canonicalExerciseKey(alias) !== canonicalExerciseKey(existing.name));
     existing.aliases = aliases;
+    if (!existing.signature && candidate.signature) existing.signature = candidate.signature;
+    if (!existing.formatNote && candidate.formatNote) existing.formatNote = candidate.formatNote;
   }
   return result;
 }
@@ -1338,6 +1392,49 @@ export interface PerformancePoint {
   rounds?: number;
 }
 
+export function performanceEntryMatchesVariant(
+  entry: PerformanceEntry,
+  variant?: ProgressVariant,
+): boolean {
+  if (!variant) return false;
+  return (
+    entry.variantId === variant.id ||
+    (!entry.variantId && entry.variantName === variant.name)
+  );
+}
+
+/**
+ * Подпись записи для склейки дублей. В отличие от старой версии учитывает
+ * состав комплекса: запись с теми же временем и кругами, но другими
+ * повторами — это не дубль, а новый результат.
+ */
+export function performanceEntrySignature(entry: PerformanceEntry): string {
+  const components = (entry.components || [])
+    .map((component) =>
+      [
+        component.kind,
+        canonicalExerciseKey(component.name),
+        component.sets || 0,
+        component.reps || 0,
+        component.totalReps || 0,
+        component.weightKg || 0,
+        component.addedWeightKg || 0,
+        component.distanceM || 0,
+        component.timeSeconds || 0,
+      ].join(':'),
+    )
+    .sort()
+    .join('|');
+  return [
+    entry.variantId,
+    entry.date,
+    entry.timeSeconds || 0,
+    entry.distanceM || 0,
+    entry.rounds || 0,
+    components,
+  ].join('#');
+}
+
 export function buildPerformanceSeries(
   entries: PerformanceEntry[],
   variantId: string,
@@ -1351,7 +1448,7 @@ export function buildPerformanceSeries(
   const points: PerformancePoint[] = [];
   for (const entry of filtered) {
     if (dedupe) {
-      const signature = `${entry.date}|${entry.timeSeconds || 0}|${entry.distanceM || 0}|${entry.rounds || 0}`;
+      const signature = performanceEntrySignature(entry);
       if (seen.has(signature)) continue;
       seen.add(signature);
     }
@@ -1389,6 +1486,421 @@ export function performanceMetricValue(
       return point.rounds || 0;
     default:
       return point.timeSeconds || point.distanceM || point.rounds || 0;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Метрики комплексов и кардио для графиков                            */
+/* ------------------------------------------------------------------ */
+
+export type PerformanceChartMetricKind =
+  | 'time'
+  | 'rounds'
+  | 'distance'
+  | 'pace'
+  | 'reps'
+  | 'added_weight'
+  | 'weight'
+  | 'overall';
+
+export interface PerformanceChartMetric {
+  id: string;
+  kind: PerformanceChartMetricKind;
+  label: string;
+  description: string;
+  unit: 'duration' | 'count' | 'kg' | 'km' | 'pace' | 'percent';
+  lowerBetter: boolean;
+  componentKey?: string;
+}
+
+export interface PerformanceComponentSummary {
+  key: string;
+  name: string;
+  kind: ComplexComponent['kind'];
+  reps: number;
+  addedWeightKg: number;
+  weightKg: number;
+  distanceM: number;
+  timeSeconds: number;
+}
+
+export interface PerformanceConditions {
+  summary: string;
+  componentLines: string[];
+}
+
+const componentReps = (component: ComplexComponent): number => {
+  if (component.kind === 'cardio') return 0;
+  if (component.totalReps && component.totalReps > 0) return component.totalReps;
+  if (component.sets && component.reps) return component.sets * component.reps;
+  return component.reps || 0;
+};
+
+const componentKey = (component: ComplexComponent): string =>
+  canonicalExerciseKey(component.name) || component.name.toLowerCase();
+
+export function performanceComponents(entry: PerformanceEntry): PerformanceComponentSummary[] {
+  const map = new Map<string, PerformanceComponentSummary>();
+  for (const component of entry.components || []) {
+    const key = componentKey(component);
+    const current = map.get(key);
+    const reps = componentReps(component);
+    if (!current) {
+      map.set(key, {
+        key,
+        name: component.name,
+        kind: component.kind,
+        reps,
+        addedWeightKg: component.addedWeightKg || 0,
+        weightKg: component.weightKg || 0,
+        distanceM: component.distanceM || 0,
+        timeSeconds: component.timeSeconds || 0,
+      });
+    } else {
+      current.reps += reps;
+      current.addedWeightKg = Math.max(current.addedWeightKg, component.addedWeightKg || 0);
+      current.weightKg = Math.max(current.weightKg, component.weightKg || 0);
+      current.distanceM += component.distanceM || 0;
+      current.timeSeconds += component.timeSeconds || 0;
+    }
+  }
+  return [...map.values()];
+}
+
+const roundsLabel = (rounds: number): string => {
+  const value = Math.abs(rounds) % 100;
+  const last = value % 10;
+  if (value > 10 && value < 20) return `${rounds} кругов`;
+  if (last === 1) return `${rounds} круг`;
+  if (last >= 2 && last <= 4) return `${rounds} круга`;
+  return `${rounds} кругов`;
+};
+
+/** Человекочитаемые условия комплекса: круги, упражнения, время. */
+export function performanceEntryConditions(entry: PerformanceEntry): PerformanceConditions {
+  const components = performanceComponents(entry);
+  const componentLines = components.map((component) => {
+    if (component.kind === 'cardio') {
+      const distance = component.distanceM
+        ? `${formatProgressNumber(component.distanceM / 1000, 2)} км`
+        : '';
+      const time = component.timeSeconds ? formatDuration(component.timeSeconds) : '';
+      return `${component.name}: ${[distance, time].filter(Boolean).join(' · ') || 'кардио'}`;
+    }
+    const parts = [`${component.reps} повт.`];
+    if (component.addedWeightKg > 0) parts.push(`+${component.addedWeightKg} кг`);
+    if (component.weightKg > 0) parts.push(`${component.weightKg} кг`);
+    return `${component.name}: ${parts.join(' · ')}`;
+  });
+  const rounds =
+    (entry.rounds || 1) > 1 ? roundsLabel(entry.rounds as number) : '';
+  const time = entry.timeSeconds ? formatDuration(entry.timeSeconds) : '';
+  const distance = entry.distanceM
+    ? `${formatProgressNumber(entry.distanceM / 1000, 2)} км`
+    : '';
+  const componentShort = components
+    .map((component) =>
+      component.kind === 'cardio' ? component.name : `${component.name} ${component.reps}`,
+    )
+    .join(' · ');
+  const summary = [rounds, componentShort, time, !components.length ? distance : '']
+    .filter(Boolean)
+    .join(' · ');
+  return { summary, componentLines };
+}
+
+/** Структура комплекса без значений: повторы, вес, время и круги не входят. */
+export function performanceStructureSignature(entry: PerformanceEntry): string {
+  if (entry.kind !== 'complex') return '';
+  const components = (entry.components || [])
+    .map((component) => {
+      const volume =
+        component.kind === 'cardio'
+          ? 'cardio'
+          : component.sets
+            ? 'sets'
+            : component.totalReps
+              ? 'total'
+              : component.reps
+                ? 'reps'
+                : 'none';
+      return `${component.kind}:${canonicalExerciseKey(component.name)}:${volume}`;
+    })
+    .sort()
+    .join('|');
+  const shape = [entry.timeSeconds ? 'timed' : '', entry.distanceM ? 'distance' : '']
+    .filter(Boolean)
+    .join('+');
+  return `${components}#${shape}`;
+}
+
+/** Короткий суффикс для названия варианта: «на время», «подходы» и т.п. */
+export function performanceFormatNote(entry: PerformanceEntry): string {
+  if (entry.kind !== 'complex') return '';
+  const parts: string[] = [];
+  if (entry.timeSeconds) parts.push('на время');
+  if (entry.distanceM) parts.push('с дистанцией');
+  const components = entry.components || [];
+  if (components.some((component) => component.kind === 'cardio')) parts.push('с кардио');
+  if (components.some((component) => component.kind !== 'cardio' && component.sets)) {
+    parts.push('подходы');
+  } else if (components.some((component) => component.kind !== 'cardio' && component.totalReps)) {
+    parts.push('общий объём');
+  }
+  return parts.slice(0, 2).join(' · ') || 'другой формат';
+}
+
+export interface PerformanceOverallPoint extends PerformancePoint {
+  value: number;
+  baselineId: string;
+}
+
+/**
+ * Общий прогресс комплекса в процентах от первой записи.
+ * Для каждого упражнения базовой записи берётся отношение повторов,
+ * затем среднее умножается на отношение количества кругов.
+ */
+export function buildPerformanceOverallSeries(
+  entries: PerformanceEntry[],
+  variant?: ProgressVariant,
+): PerformanceOverallPoint[] {
+  if (!variant || variant.kind !== 'complex') return [];
+  const relevant = (entries || []).filter((entry) => performanceEntryMatchesVariant(entry, variant));
+  const compositionKey = (entry: PerformanceEntry): string =>
+    performanceComponents(entry)
+      .map((component) => `${component.kind}:${component.key}`)
+      .sort()
+      .join('|');
+  const groups = new Map<string, PerformanceEntry[]>();
+  for (const entry of relevant) {
+    if (!entry.components?.length) continue;
+    const key = compositionKey(entry);
+    if (!key) continue;
+    groups.set(key, [...(groups.get(key) || []), entry]);
+  }
+  const bestGroup = [...groups.values()].sort((a, b) => {
+    if (b.length !== a.length) return b.length - a.length;
+    return (
+      Math.max(...b.map(performanceTimestamp)) - Math.max(...a.map(performanceTimestamp))
+    );
+  })[0];
+  if (!bestGroup || bestGroup.length < 2) return [];
+  const sorted = [...bestGroup].sort(
+    (a, b) => performanceTimestamp(a) - performanceTimestamp(b) || a.id.localeCompare(b.id),
+  );
+  const baseline = sorted[0];
+  const baselineReps = new Map(
+    performanceComponents(baseline)
+      .filter((component) => component.reps > 0)
+      .map((component) => [component.key, component.reps]),
+  );
+  if (baselineReps.size < 2) return [];
+  const baselineRounds = Math.max(1, baseline.rounds || 1);
+  const baselineId = baseline.id;
+  return sorted.map((entry) => {
+    const current = new Map(
+      performanceComponents(entry).map((component) => [component.key, component.reps]),
+    );
+    let ratioSum = 0;
+    for (const [key, baseReps] of baselineReps) {
+      ratioSum += baseReps > 0 ? (current.get(key) || 0) / baseReps : 0;
+    }
+    const roundsFactor = Math.max(1, entry.rounds || 1) / baselineRounds;
+    const timestamp = performanceTimestamp(entry);
+    return {
+      id: entry.id,
+      entry,
+      timestamp,
+      dateKey: entry.date || localDateKey(timestamp),
+      dateLabel: formatDateLabel(timestamp),
+      fullDateLabel: formatFullDateLabel(timestamp),
+      timeSeconds: entry.timeSeconds,
+      distanceM: entry.distanceM,
+      pace: performancePace(entry, variant),
+      rounds: entry.rounds,
+      value: round1((ratioSum / baselineReps.size) * roundsFactor * 100),
+      baselineId,
+    };
+  });
+}
+
+/** Только те метрики, по которым у выбранного варианта реально есть данные. */
+export function performanceChartMetrics(
+  entries: PerformanceEntry[],
+  variant?: ProgressVariant,
+): PerformanceChartMetric[] {
+  if (!variant) return [];
+  const relevant = (entries || []).filter((entry) => performanceEntryMatchesVariant(entry, variant));
+  const options: PerformanceChartMetric[] = [];
+  const add = (option: PerformanceChartMetric) => {
+    if (!options.some((item) => item.id === option.id)) options.push(option);
+  };
+
+  if (relevant.some((entry) => (entry.timeSeconds || 0) > 0)) {
+    add({
+      id: 'time',
+      kind: 'time',
+      label: 'Время',
+      description: 'Лучшее время',
+      unit: 'duration',
+      lowerBetter: true,
+    });
+  }
+  const hasRounds =
+    variant.kind === 'complex'
+      ? relevant.some((entry) => (entry.rounds || 1) > 1)
+      : relevant.some((entry) => (entry.rounds || 0) > 0);
+  if (hasRounds) {
+    add({
+      id: 'rounds',
+      kind: 'rounds',
+      label: 'Раунды',
+      description: 'Больше — лучше',
+      unit: 'count',
+      lowerBetter: false,
+    });
+  }
+  if (variant.kind === 'cardio') {
+    if (relevant.some((entry) => (entry.distanceM || 0) > 0)) {
+      add({
+        id: 'distance',
+        kind: 'distance',
+        label: 'Дистанция',
+        description: 'Больше — лучше',
+        unit: 'km',
+        lowerBetter: false,
+      });
+    }
+    if (relevant.some((entry) => performancePace(entry, variant) > 0)) {
+      add({
+        id: 'pace',
+        kind: 'pace',
+        label: 'Темп',
+        description: 'Минус на километр',
+        unit: 'pace',
+        lowerBetter: true,
+      });
+    }
+  }
+  if (buildPerformanceOverallSeries(relevant, variant).length >= 2) {
+    add({
+      id: 'overall',
+      kind: 'overall',
+      label: 'Общий прогресс',
+      description: 'От первой записи',
+      unit: 'percent',
+      lowerBetter: false,
+    });
+  }
+
+  const componentMap = new Map<string, PerformanceComponentSummary>();
+  for (const entry of relevant) {
+    for (const component of performanceComponents(entry)) {
+      if (component.kind === 'cardio') continue;
+      if (!componentMap.has(component.key)) componentMap.set(component.key, component);
+    }
+  }
+  for (const component of componentMap.values()) {
+    if (relevant.some((entry) =>
+      performanceComponents(entry).some(
+        (item) => item.key === component.key && item.reps > 0,
+      ),
+    )) {
+      add({
+        id: `reps:${component.key}`,
+        kind: 'reps',
+        label: `${component.name} · повторения`,
+        description: variant.kind === 'complex' ? 'За круг' : 'Повторения',
+        unit: 'count',
+        lowerBetter: false,
+        componentKey: component.key,
+      });
+    }
+    if (relevant.some((entry) =>
+      performanceComponents(entry).some(
+        (item) => item.key === component.key && item.addedWeightKg > 0,
+      ),
+    )) {
+      add({
+        id: `added:${component.key}`,
+        kind: 'added_weight',
+        label: `${component.name} · доп. вес`,
+        description: 'Отягощение',
+        unit: 'kg',
+        lowerBetter: false,
+        componentKey: component.key,
+      });
+    }
+    if (relevant.some((entry) =>
+      performanceComponents(entry).some(
+        (item) => item.key === component.key && item.weightKg > 0,
+      ),
+    )) {
+      add({
+        id: `weight:${component.key}`,
+        kind: 'weight',
+        label: `${component.name} · вес`,
+        description: 'Вес снаряда',
+        unit: 'kg',
+        lowerBetter: false,
+        componentKey: component.key,
+      });
+    }
+  }
+
+  if (options.length === 0) {
+    options.push({
+      id: 'time',
+      kind: 'time',
+      label: 'Время',
+      description: 'Лучшее время',
+      unit: 'duration',
+      lowerBetter: true,
+    });
+  }
+  return options;
+}
+
+/** Значение метрики для записи; undefined — метрики в этой записи нет. */
+export function performanceChartMetricValue(
+  entry: PerformanceEntry,
+  metric: PerformanceChartMetric,
+  variant?: ProgressVariant,
+): number | undefined {
+  switch (metric.kind) {
+    case 'time':
+      return (entry.timeSeconds || 0) > 0 ? entry.timeSeconds : undefined;
+    case 'rounds':
+      if (variant?.kind === 'complex') return Math.max(1, entry.rounds || 1);
+      return (entry.rounds || 0) > 0 ? entry.rounds : undefined;
+    case 'distance':
+      return (entry.distanceM || 0) > 0
+        ? Math.round((entry.distanceM! / 1000) * 100) / 100
+        : undefined;
+    case 'pace': {
+      const pace = performancePace(entry, variant);
+      return pace > 0 ? pace : undefined;
+    }
+    case 'reps': {
+      const component = performanceComponents(entry).find(
+        (item) => item.key === metric.componentKey,
+      );
+      return component && component.reps > 0 ? component.reps : undefined;
+    }
+    case 'added_weight': {
+      const component = performanceComponents(entry).find(
+        (item) => item.key === metric.componentKey,
+      );
+      return component ? component.addedWeightKg : undefined;
+    }
+    case 'weight': {
+      const component = performanceComponents(entry).find(
+        (item) => item.key === metric.componentKey,
+      );
+      return component && component.weightKg > 0 ? component.weightKg : undefined;
+    }
+    default:
+      return undefined;
   }
 }
 

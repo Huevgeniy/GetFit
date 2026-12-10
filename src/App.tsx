@@ -2,6 +2,8 @@ import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'rea
 import { TelegramHeader } from './components/TelegramHeader';
 import { Navigation, NavTab } from './components/Navigation';
 import { WorkoutsHub } from './components/WorkoutsHub';
+import { WorkoutProgressPrompt } from './components/WorkoutProgressPrompt';
+import { PerformanceEntryModal } from './components/PerformanceEntryModal';
 
 /**
  * Экраны и тяжёлые модалки грузим по требованию: в стартовый бандл попадает
@@ -82,6 +84,7 @@ import {
   buildPerformanceEntryFromRecord,
   buildRecordMatrix,
   buildWorkoutFromPersonalRecord,
+  bodyweightInfoFor,
   canonicalExerciseKey,
   createProgressVariant,
   dateKeyToTimestamp,
@@ -91,12 +94,17 @@ import {
   insertWorkoutByDate,
   mergeProgressVariantRegistry,
   mergeProgressVariants,
+  performanceEntrySignature,
+  performanceFormatNote,
+  performanceStructureSignature,
   resolveProgressVariant,
   resolveProgressVariantForKinds,
+  suggestProgressVariantName,
   todayKey,
   variantKindForExercise,
 } from './lib/progress';
 import { buildSeedProgressVariants } from './lib/progressCatalog';
+import { mergeTrainingSessions } from './lib/trainingSessions';
 import {
   buildMainTourSteps,
   buildSectionTour,
@@ -153,8 +161,10 @@ import {
   KnowledgeNote,
   KnowledgeReminder,
   PerformanceEntry,
+  ComplexComponent,
   ProgressVariant,
   ProgressVariantKind,
+  ProgressVariantOptions,
   ProgressOpenTarget,
 } from './types';
 import { 
@@ -325,6 +335,13 @@ export default function App() {
     }
   });
 
+  // Единая история для дисциплины, статистики, циклов и объёма мышц:
+  // реальные тренировки + проекции комплексов и кардио.
+  const trainingSessions = useMemo(
+    () => mergeTrainingSessions(pastWorkouts, performanceEntries, progressVariants, user),
+    [pastWorkouts, performanceEntries, progressVariants, user],
+  );
+
   // Saved Custom Workout Templates
   const [customTemplates, setCustomTemplates] = useState<WorkoutPlan[]>(() => {
     try {
@@ -430,6 +447,13 @@ export default function App() {
   const [fullWorkoutDraft, setFullWorkoutDraft] = useState<
     import('./lib/entryParser').ParsedEntryDraft | undefined
   >();
+  /** После объёмной тренировки предлагаем, что открыть в «Прогрессе». */
+  const [workoutProgressPrompt, setWorkoutProgressPrompt] = useState<WorkoutRecord | null>(null);
+  /** Черновик ИИ, если в форме тренировки распознан комплекс/кардио. */
+  const [globalPerformanceDraft, setGlobalPerformanceDraft] = useState<
+    import('./lib/entryParser').ParsedEntryDraft | undefined
+  >();
+  const [isGlobalPerformanceOpen, setIsGlobalPerformanceOpen] = useState(false);
   /** Куда открыть «Динамику»: вариант или метрика тела. */
   const [progressTarget, setProgressTarget] = useState<ProgressOpenTarget | undefined>();
 
@@ -1066,6 +1090,7 @@ export default function App() {
     const wasPlanned = Boolean(activeWorkoutPlan && !activeWorkoutPlan.id.startsWith('free_plan'));
     const wasCycle = Boolean(activeWorkoutPlan?.id.startsWith('cycle_'));
     setPastWorkouts(prev => [record, ...prev]);
+    if ((record.exercises?.length || 0) >= 2) setWorkoutProgressPrompt(record);
     setActiveWorkoutPlan(null);
     setIsLiveWorkoutOpen(false);
 
@@ -1571,18 +1596,58 @@ export default function App() {
   const ensureProgressVariant = (
     name: string,
     kind: ProgressVariantKind,
+    options: ProgressVariantOptions = {},
   ): ProgressVariant | undefined => {
     const clean = name.trim();
     if (!clean) return undefined;
-    const existing = resolveProgressVariantForKinds(progressVariants, clean, [kind]);
-    if (existing) return existing;
-    const created = createProgressVariant(clean, kind);
+    const signature = options.signature;
+    const sameName = progressVariants.filter(
+      variant =>
+        variant.kind === kind &&
+        canonicalExerciseKey(variant.name) === canonicalExerciseKey(clean),
+    );
+    const resolved = resolveProgressVariantForKinds(progressVariants, clean, [kind]);
+    const existing =
+      sameName.find(
+        variant =>
+          !signature || !variant.signature || variant.signature === signature,
+      ) ||
+      (resolved &&
+      (!signature || !resolved.signature || resolved.signature === signature)
+        ? resolved
+        : undefined);
+    if (existing) {
+      if (signature && !existing.signature) {
+        const updated = {
+          ...existing,
+          signature,
+          formatNote: options.formatNote || existing.formatNote,
+          updatedAt: new Date().toISOString(),
+        };
+        setProgressVariants(prev =>
+          prev.map(variant => (variant.id === existing.id ? updated : variant)),
+        );
+        return updated;
+      }
+      return existing;
+    }
+    const baseTaken = Boolean(resolved) || sameName.length > 0;
+    const finalName = baseTaken
+      ? suggestProgressVariantName(clean, options.formatNote, progressVariants, kind)
+      : clean;
+    const created = createProgressVariant(finalName, kind, {
+      signature,
+      formatNote: options.formatNote,
+    });
     setProgressVariants(prev => mergeProgressVariantRegistry(prev, [created]));
     return created;
   };
 
-  const handleCreateProgressVariant = (name: string, kind: ProgressVariantKind) =>
-    ensureProgressVariant(name, kind);
+  const handleCreateProgressVariant = (
+    name: string,
+    kind: ProgressVariantKind,
+    options?: ProgressVariantOptions,
+  ) => ensureProgressVariant(name, kind, options);
 
   /** Переименование не теряет старые записи: прежнее имя остаётся алиасом. */
   const handleRenameProgressVariant = (id: string, name: string) => {
@@ -1902,6 +1967,7 @@ export default function App() {
     };
     const nextWorkouts = insertWorkoutByDate(pastWorkouts, prepared);
     setPastWorkouts(nextWorkouts);
+    if ((prepared.exercises?.length || 0) >= 2) setWorkoutProgressPrompt(prepared);
     if (template) handleSaveCustomTemplate(template);
     syncRecordsFromWorkout(nextWorkouts, prepared);
   };
@@ -1914,6 +1980,105 @@ export default function App() {
     setIsFullWorkoutOpen(true);
   };
 
+  /** ИИ распознал комплекс в форме тренировки — открываем форму комплекса. */
+  const handleOpenPerformanceDraft = (
+    draft?: import('./lib/entryParser').ParsedEntryDraft,
+  ) => {
+    setIsFullWorkoutOpen(false);
+    setFullWorkoutDraft(undefined);
+    setGlobalPerformanceDraft(draft);
+    setIsGlobalPerformanceOpen(true);
+  };
+
+  /** Переход из пост-тренировочного вопроса в нужный график. */
+  const handlePromptOpenProgress = (target: {
+    variantId?: string;
+    variantName?: string;
+    strengthMetric?: 'one_rep_max' | 'max_weight' | 'reps' | 'tonnage';
+    repsMode?: 'total' | 'best_set';
+  }) => {
+    setWorkoutProgressPrompt(null);
+    openProgressAt(target);
+  };
+
+  /** «Вся тренировка»: одна запись комплекса по общему времени. */
+  const handleSaveWholeWorkoutAsPerformance = (record: WorkoutRecord) => {
+    const timestamp = Date.parse(record.startedAt || '') || Date.now();
+    const components: ComplexComponent[] = [];
+    (record.exercises || []).forEach((exercise, index) => {
+      const reps = (exercise.sets || []).reduce(
+        (sum, set) => sum + Math.max(0, set.reps || 0),
+        0,
+      );
+      if (reps <= 0) return;
+      const weight = (exercise.sets || []).reduce(
+        (max, set) => Math.max(max, Math.max(0, set.weight || 0)),
+        0,
+      );
+      const info = bodyweightInfoFor(exercise.name);
+      components.push({
+        id: `cmp_prompt_${timestamp}_${index}`,
+        kind: info ? 'bodyweight' : 'strength',
+        name: exercise.name,
+        totalReps: reps,
+        ...(info
+          ? weight > 0
+            ? { addedWeightKg: weight }
+            : {}
+          : weight > 0
+            ? { weightKg: weight }
+            : {}),
+      });
+    });
+    const exerciseNames = (record.exercises || [])
+      .map((exercise) => exercise.name)
+      .filter(Boolean)
+      .slice(0, 3)
+      .join(' + ');
+    const genericTitle = /^(?:тренировка|ручная тренировка|свободная тренировка)$/i.test(
+      (record.title || '').trim(),
+    );
+    const variantName =
+      genericTitle && exerciseNames
+        ? `Тренировка: ${exerciseNames}`
+        : record.title || 'Вся тренировка';
+    const entry: PerformanceEntry = {
+      id: `perf_full_${timestamp}`,
+      variantId: '',
+      variantName,
+      kind: components.length > 0 ? 'complex' : 'cardio',
+      date: localDayKey(new Date(timestamp)),
+      timeSeconds: record.durationMinutes > 0 ? record.durationMinutes * 60 : undefined,
+      components: components.length > 0 ? components : undefined,
+      note: `Из тренировки «${record.title}»`,
+      source: 'manual',
+      linkedWorkoutId: record.id,
+      createdAt: new Date().toISOString(),
+    };
+    const signature = performanceStructureSignature(entry);
+    const formatNote = performanceFormatNote(entry);
+    const variant = ensureProgressVariant(entry.variantName, entry.kind, {
+      signature,
+      formatNote,
+    });
+    if (!variant) return;
+    const prepared: PerformanceEntry = {
+      ...entry,
+      variantId: variant.id,
+      variantName: variant.name,
+    };
+    setWorkoutProgressPrompt(null);
+    handleAddPerformanceEntry(prepared, variant);
+    setPastWorkouts(prev =>
+      prev.map(workout =>
+        workout.id === record.id
+          ? { ...workout, linkedPerformanceEntryId: prepared.id }
+          : workout,
+      ),
+    );
+    openProgressAt({ variantId: variant.id, performanceMetric: 'time' });
+  };
+
   /** Переход в «Прогресс» сразу к нужному графику. */
   const openProgressAt = (target?: Omit<ProgressOpenTarget, 'nonce'>) => {
     setProgressTarget(target ? { ...target, nonce: Date.now() } : undefined);
@@ -1924,7 +2089,7 @@ export default function App() {
   /** Кардио и комплексы: отдельная запись + автообновление существующих рекордов. */
   const handleAddPerformanceEntry = (entry: PerformanceEntry, variant?: ProgressVariant) => {
     const byId = resolveProgressVariant(progressVariants, entry.variantId);
-    const resolved =
+    let resolved =
       variant ||
       (byId && (byId.kind === 'cardio' || byId.kind === 'complex') ? byId : undefined) ||
       resolveProgressVariantForKinds(progressVariants, entry.variantName, [
@@ -1932,6 +2097,15 @@ export default function App() {
         'cardio',
         'complex',
       ]);
+    const entrySignature = performanceStructureSignature(entry);
+    if (resolved && entrySignature && !resolved.signature) {
+      resolved = {
+        ...resolved,
+        signature: entrySignature,
+        formatNote: resolved.formatNote || performanceFormatNote(entry),
+        updatedAt: new Date().toISOString(),
+      };
+    }
     const prepared: PerformanceEntry = { ...entry };
     if (resolved) {
       prepared.variantId = resolved.id;
@@ -1939,12 +2113,8 @@ export default function App() {
       setProgressVariants(prev => mergeProgressVariantRegistry(prev, [resolved]));
     }
     setPerformanceEntries(prev => {
-      const signature = `${prepared.variantId}|${prepared.date}|${prepared.timeSeconds || 0}|${prepared.distanceM || 0}|${prepared.rounds || 0}`;
-      const exists = prev.some(
-        item =>
-          `${item.variantId}|${item.date}|${item.timeSeconds || 0}|${item.distanceM || 0}|${item.rounds || 0}` ===
-          signature,
-      );
+      const signature = performanceEntrySignature(prepared);
+      const exists = prev.some(item => performanceEntrySignature(item) === signature);
       return exists ? prev : [prepared, ...prev];
     });
     setPersonalRecords(prev =>
@@ -2418,7 +2588,7 @@ export default function App() {
             <AiWorkoutLive
               plan={activeWorkoutPlan}
               user={user}
-              pastWorkouts={pastWorkouts}
+              pastWorkouts={trainingSessions}
               onFinishWorkout={handleFinishLiveWorkout}
               onClose={() => setIsLiveWorkoutOpen(false)}
               onSaveAsTemplate={handleSaveCustomTemplate}
@@ -2431,7 +2601,7 @@ export default function App() {
                 <TodayView
                   user={user}
                   plans={workoutPlans}
-                  pastWorkouts={pastWorkouts}
+                  pastWorkouts={trainingSessions}
                   dailyRecords={dailyNutritionRecords}
                   sleepRecords={sleepRecords}
                   onStartPlan={handleStartPlan}
@@ -2492,7 +2662,7 @@ export default function App() {
                   onUpdateDailyRecords={setDailyNutritionRecords}
                   sleepRecords={sleepRecords}
                   onUpdateSleepRecords={setSleepRecords}
-                  pastWorkouts={pastWorkouts}
+                  pastWorkouts={trainingSessions}
                   onUpdateUser={updated => setUser(prev => ({ ...prev, ...updated }))}
                   customFoods={customFoods}
                   onSaveCustomFood={newFood => {
@@ -2532,7 +2702,7 @@ export default function App() {
                   user={user}
                   penalties={penalties}
                   workoutPlans={workoutPlans}
-                  pastWorkouts={pastWorkouts}
+                  pastWorkouts={trainingSessions}
                   dailyNutritionRecords={dailyNutritionRecords}
                   sleepRecords={sleepRecords}
                   marathons={marathons}
@@ -2550,7 +2720,7 @@ export default function App() {
               {currentTab === 'lab' && features.lab && (
                 <ResearchLabView
                   user={user}
-                  pastWorkouts={pastWorkouts}
+                  pastWorkouts={trainingSessions}
                   onUpdateUser={updated => setUser(prev => ({ ...prev, ...updated }))}
                 />
               )}
@@ -2558,7 +2728,7 @@ export default function App() {
               {currentTab === 'periodization' && features.periodization && (
                 <PeriodizationView
                   user={user}
-                  pastWorkouts={pastWorkouts}
+                  pastWorkouts={trainingSessions}
                   onUpdateUser={updated => setUser(prev => ({ ...prev, ...updated }))}
                   onLogWorkout={handleLogCycleWorkout}
                 />
@@ -2567,7 +2737,7 @@ export default function App() {
               {currentTab === 'body' && features.body && (
                 <BodyBiomechanicsView
                   user={user}
-                  pastWorkouts={pastWorkouts}
+                  pastWorkouts={trainingSessions}
                   onUpdateUser={updated => setUser(prev => ({ ...prev, ...updated }))}
                   onAddOneRepMaxToProgress={handleAddOneRepMaxToProgress}
                   onAskAi={(prompt) => {
@@ -2625,6 +2795,13 @@ export default function App() {
             </Suspense>
           )}
         </main>
+
+        <WorkoutProgressPrompt
+          record={workoutProgressPrompt}
+          onClose={() => setWorkoutProgressPrompt(null)}
+          onOpenProgress={handlePromptOpenProgress}
+          onSaveWholeWorkout={handleSaveWholeWorkoutAsPerformance}
+        />
 
         {/* Global AI assistant button (compact, does not cover content) */}
         {!isLiveWorkoutOpen && (
@@ -2693,7 +2870,7 @@ export default function App() {
             <div className="w-full max-w-lg my-4">
               <StatsView
                 user={user}
-                pastWorkouts={pastWorkouts}
+                pastWorkouts={trainingSessions}
                 dailyNutritionRecords={dailyNutritionRecords}
                 sleepRecords={sleepRecords}
                 battles={battles}
@@ -2716,9 +2893,24 @@ export default function App() {
             variants={progressVariants}
             initialDraft={fullWorkoutDraft}
             onCreateVariant={handleCreateProgressVariant}
+            onOpenPerformanceDraft={handleOpenPerformanceDraft}
             onSave={handleAddFullWorkout}
           />
         )}
+
+        {/* Комплекс/кардио, распознанные в форме тренировки, ведутся в своей форме */}
+        <PerformanceEntryModal
+          isOpen={isGlobalPerformanceOpen}
+          onClose={() => {
+            setIsGlobalPerformanceOpen(false);
+            setGlobalPerformanceDraft(undefined);
+          }}
+          user={user}
+          variants={progressVariants}
+          initialDraft={globalPerformanceDraft}
+          onCreateVariant={handleCreateProgressVariant}
+          onSave={handleAddPerformanceEntry}
+        />
 
         {/* Всплывающее уведомление о зарубе (со ссылкой-приглашением, если есть) */}
         {battleNotice && (

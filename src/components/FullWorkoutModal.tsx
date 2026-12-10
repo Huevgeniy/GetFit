@@ -40,6 +40,8 @@ interface FullWorkoutModalProps {
   variants: ProgressVariant[];
   initialDraft?: ParsedEntryDraft;
   onCreateVariant?: (name: string, kind: ProgressVariantKind) => ProgressVariant | undefined;
+  /** Если ИИ распознал комплекс/кардио — открыть соответствующую форму. */
+  onOpenPerformanceDraft?: (draft: ParsedEntryDraft) => void;
   onSave: (record: WorkoutRecord, template?: WorkoutPlan) => void;
 }
 
@@ -104,6 +106,7 @@ export const FullWorkoutModal: React.FC<FullWorkoutModalProps> = ({
   variants,
   initialDraft,
   onCreateVariant,
+  onOpenPerformanceDraft,
   onSave,
 }) => {
   const [title, setTitle] = useState('Тренировка');
@@ -118,6 +121,11 @@ export const FullWorkoutModal: React.FC<FullWorkoutModalProps> = ({
   const defaultBodyweight = useMemo(() => bodyWeightAt(user, Date.now()), [user]);
 
   const applyDraft = (draft: ParsedEntryDraft) => {
+    if (draft.kind === 'complex' || draft.kind === 'cardio') {
+      if (onOpenPerformanceDraft) onOpenPerformanceDraft(draft);
+      else setError('Это комплекс или кардио — откройте форму «Кардио / комплекс».');
+      return;
+    }
     const draftExercises = draft.exercises || [];
     if (draftExercises.length > 0) {
       setExercises(
@@ -127,6 +135,7 @@ export const FullWorkoutModal: React.FC<FullWorkoutModalProps> = ({
             makeSet({
               weight: set.weightKg !== undefined ? String(set.weightKg) : '',
               reps: String(set.reps || 1),
+              ...(set.restSeconds ? { restSeconds: String(set.restSeconds) } : {}),
               isKey: index === 0,
             }),
           ),

@@ -11,6 +11,7 @@ import {
   type EntryParseContext,
   type ParsedEntryDraft,
 } from './entryParser';
+import { bodyweightInfoFor } from './progress';
 
 export interface ParseEntryResult {
   draft: ParsedEntryDraft;
@@ -64,8 +65,23 @@ export function describeParsedDraft(draft: ParsedEntryDraft): string[] {
   if (draft.kind === 'workout') {
     for (const exercise of draft.exercises || []) {
       const first = exercise.sets[0];
-      const weight = first?.weightKg !== undefined ? `${first.weightKg} кг × ` : '';
-      rows.push(`${exercise.name}: ${weight}${first?.reps || 1} повт. × ${exercise.sets.length} подх.`);
+      const bodyweight = Boolean(bodyweightInfoFor(exercise.name));
+      const weight =
+        first?.weightKg !== undefined
+          ? `${bodyweight ? '+' : ''}${first.weightKg} кг`
+          : '';
+      const reps = exercise.sets.map((set) => set.reps).join('/') || '1';
+      rows.push(
+        `${exercise.name}: ${reps} повт. × ${exercise.sets.length} подх.${
+          weight ? ` · ${weight}` : ''
+        }`,
+      );
+      const rest = first?.restSeconds;
+      if (rest) {
+        rows.push(
+          `Отдых: ${rest >= 60 ? `${Math.round((rest / 60) * 10) / 10} мин` : `${rest} сек`}`,
+        );
+      }
     }
     if (draft.durationMinutes) rows.push(`Длительность: ${draft.durationMinutes} мин`);
   } else if (draft.kind === 'complex' || draft.kind === 'cardio') {
@@ -81,7 +97,15 @@ export function describeParsedDraft(draft: ParsedEntryDraft): string[] {
         const volume = component.sets
           ? `${component.sets} × ${component.reps || 1}`
           : `${component.totalReps || component.reps || 1} повт.`;
-        rows.push(`${component.name}: ${volume}${component.sets ? ' (подходы)' : ''}`);
+        const weight =
+          component.kind === 'bodyweight'
+            ? component.addedWeightKg
+              ? ` · +${component.addedWeightKg} кг`
+              : ''
+            : component.weightKg
+              ? ` · ${component.weightKg} кг`
+              : '';
+        rows.push(`${component.name}: ${volume}${weight}${component.sets ? ' (подходы)' : ''}`);
       }
     }
     if (draft.timeSeconds) rows.push(`Общее время: ${Math.floor(draft.timeSeconds / 60)}:${String(draft.timeSeconds % 60).padStart(2, '0')}`);

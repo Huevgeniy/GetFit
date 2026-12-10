@@ -16,6 +16,7 @@ import type {
   PerformanceEntry,
   ProgressVariant,
   ProgressVariantKind,
+  ProgressVariantOptions,
   UserProfile,
 } from '../types';
 import {
@@ -23,7 +24,10 @@ import {
   formatDuration,
   formatPace,
   paceSecPerKm,
+  performanceFormatNote,
+  performanceStructureSignature,
   resolveProgressVariantForKinds,
+  suggestProgressVariantName,
   todayKey,
 } from '../lib/progress';
 import type { ParsedEntryDraft } from '../lib/entryParser';
@@ -38,7 +42,11 @@ interface PerformanceEntryModalProps {
   variants: ProgressVariant[];
   initialVariantId?: string;
   initialDraft?: ParsedEntryDraft;
-  onCreateVariant?: (name: string, kind: ProgressVariantKind) => ProgressVariant | undefined;
+  onCreateVariant?: (
+    name: string,
+    kind: ProgressVariantKind,
+    options?: ProgressVariantOptions,
+  ) => ProgressVariant | undefined;
   onSave: (entry: PerformanceEntry, variant: ProgressVariant) => void;
 }
 
@@ -132,6 +140,9 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
   );
   const [error, setError] = useState('');
   const [pendingCreateName, setPendingCreateName] = useState<string | null>(null);
+  const [pendingSignature, setPendingSignature] = useState<string | undefined>();
+  const [pendingFormatNote, setPendingFormatNote] = useState<string | undefined>();
+  const [manualVariantId, setManualVariantId] = useState<string | undefined>();
   const [aiOpen, setAiOpen] = useState(false);
 
   const kindVariants = useMemo(
@@ -165,6 +176,9 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
     setComponentDraft(makeComponentDraft('strength'));
     setError('');
     setPendingCreateName(null);
+    setPendingSignature(undefined);
+    setPendingFormatNote(undefined);
+    setManualVariantId(undefined);
     setAiOpen(false);
   }, [isOpen]); // форма сбрасывается только при открытии
 
@@ -186,6 +200,24 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
       )
     : '—';
 
+  // Структура текущего черновика: нужна, чтобы не смешивать разные форматы
+  // комплекса с одинаковым названием и не терять улучшение повторов.
+  const currentDraft: PerformanceEntry = {
+    id: 'draft',
+    variantId: '',
+    variantName: name.trim(),
+    kind: kind === 'complex' ? 'complex' : 'cardio',
+    date: dateKey,
+    timeSeconds: timeSeconds > 0 ? timeSeconds : undefined,
+    distanceM: kind === 'cardio' && distanceM > 0 ? distanceM : undefined,
+    rounds: rounds > 1 ? rounds : undefined,
+    components: kind === 'complex' && components.length > 0 ? components : undefined,
+    source: 'manual',
+    createdAt: '',
+  };
+  const currentSignature = performanceStructureSignature(currentDraft);
+  const currentFormatNote = performanceFormatNote(currentDraft);
+
   const valid =
     Boolean(name.trim()) &&
     Boolean(dateKey) &&
@@ -199,6 +231,9 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
     setKind(next);
     setError('');
     setPendingCreateName(null);
+    setPendingSignature(undefined);
+    setPendingFormatNote(undefined);
+    setManualVariantId(undefined);
     const first = variants.find((variant) => variant.kind === next);
     setVariantId(first?.id);
     setName(first?.name || '');
@@ -278,10 +313,34 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
       );
       return;
     }
-    const variant = resolveProgressVariantForKinds(variants, variantId || name, [kind]);
+    const manual = manualVariantId
+      ? variants.find((variant) => variant.id === manualVariantId)
+      : undefined;
+    if (manual) {
+      saveWithVariant(manual);
+      return;
+    }
+    const variant = resolveProgressVariantForKinds(variants, name, [kind]);
     if (!variant) {
       setError('');
       setPendingCreateName(name.trim());
+      setPendingSignature(currentSignature);
+      setPendingFormatNote(currentFormatNote);
+      return;
+    }
+    if (
+      kind === 'complex' &&
+      variant.signature &&
+      currentSignature &&
+      variant.signature !== currentSignature
+    ) {
+      // Базовое имя занято другим форматом — предлагаем отдельный вариант.
+      setError('');
+      setPendingCreateName(
+        suggestProgressVariantName(name.trim(), currentFormatNote, variants, kind),
+      );
+      setPendingSignature(currentSignature);
+      setPendingFormatNote(currentFormatNote);
       return;
     }
     saveWithVariant(variant);
@@ -312,9 +371,13 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
 
   const confirmCreateVariant = () => {
     if (!pendingCreateName) return;
+    const options: ProgressVariantOptions = {
+      signature: pendingSignature,
+      formatNote: pendingFormatNote,
+    };
     const created = onCreateVariant
-      ? onCreateVariant(pendingCreateName, kind)
-      : createProgressVariant(pendingCreateName, kind);
+      ? onCreateVariant(pendingCreateName, kind, options)
+      : createProgressVariant(pendingCreateName, kind, options);
     if (!created) {
       setError('Не удалось создать вариант. Попробуйте другое название.');
       return;
@@ -322,6 +385,8 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
     setVariantId(created.id);
     setName(created.name);
     setPendingCreateName(null);
+    setPendingSignature(undefined);
+    setPendingFormatNote(undefined);
     saveWithVariant(created);
   };
 
@@ -340,6 +405,10 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
       (nextKind === 'complex' ? 'Комплекс' : 'Кардио');
     setName(suggestedName);
     setVariantId(undefined);
+    setManualVariantId(undefined);
+    setPendingCreateName(null);
+    setPendingSignature(undefined);
+    setPendingFormatNote(undefined);
     if (draft.date) setDateKey(draft.date);
     setTimeText(draft.timeSeconds ? formatDuration(draft.timeSeconds) : '');
     setDistanceText(draft.distanceM ? String(Math.round((draft.distanceM / 1000) * 100) / 100) : '');
@@ -441,10 +510,16 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
             onChange={(text) => {
               setName(text);
               setVariantId(undefined);
+              setManualVariantId(undefined);
+              setPendingCreateName(null);
+              setPendingSignature(undefined);
+              setPendingFormatNote(undefined);
             }}
             onSelect={(variant) => {
               setName(variant.name);
               setVariantId(variant.id);
+              setManualVariantId(variant.id);
+              setPendingCreateName(null);
               setKind(variant.kind === 'complex' ? 'complex' : 'cardio');
             }}
             onCreate={(createdName, createdKind) => {
