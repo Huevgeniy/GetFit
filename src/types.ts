@@ -63,11 +63,11 @@ export interface InBodyRecord {
   skeletalMuscleMassKg: number; // SMM
   bodyFatMassKg: number;        // Масса жира
   bodyFatPercent: number;       // PBF (% жира)
-  totalBodyWaterL: number;      // TBW (вода)
-  proteinKg: number;            // Протеин / белок
-  mineralsKg: number;           // Минералы
-  visceralFatLevel: number;     // Уровень висцерального жира (1-20)
-  bmrKcal: number;              // Базальный метаболизм (ккал)
+  totalBodyWaterL?: number;     // TBW (вода)
+  proteinKg?: number;           // Протеин / белок
+  mineralsKg?: number;          // Минералы
+  visceralFatLevel?: number;    // Уровень висцерального жира (1-20)
+  bmrKcal?: number;             // Базальный метаболизм (ккал)
   inBodyScore?: number;         // Оценка InBody / 100
   scanImageUrl?: string;
   coachNotes?: string;

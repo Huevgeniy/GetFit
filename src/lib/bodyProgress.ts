@@ -136,12 +136,17 @@ const measurementMetricInfo = (field: (typeof BODY_METRIC_FIELDS)[number]): Body
   group: 'measurements',
 });
 
+const CUSTOM_MEASUREMENT_NAME =
+  /обхват|ше[яию]|тали[яию]|груд[ьи]|плеч|бёдр|бедр|голен|лодыжк|запяст|бицепс|предплеч|длина\s*(?:рук|ног|корпуса)/i;
+
 const customMetricInfo = (metric: BodyCustomMetric): BodyProgressMetricInfo => ({
   key: `${BODY_CUSTOM_PREFIX}${metric.id}`,
   label: metric.name,
   short: metric.name,
   unit: metric.unit || '',
-  group: 'custom',
+  // Своя метрика с названием замера (например, «Обхват шеи») живёт
+  // в группе «Замеры», а не в «Другом».
+  group: CUSTOM_MEASUREMENT_NAME.test(metric.name) ? 'measurements' : 'custom',
   lowerBetter: metric.isLowerBetter,
   customMetricId: metric.id,
 });
@@ -261,7 +266,9 @@ function compositionPoints(
   if (field.inbodyKey) {
     for (const record of user?.inBodyRecords || []) {
       const value = inBodyNumber(record, field.inbodyKey);
-      if (value === undefined) continue;
+      // Старые записи могли сохранить 0 для незаполненного показателя:
+      // такая точка не должна появляться на графике.
+      if (value === undefined || value <= 0) continue;
       const date = record.date || localDayKey();
       // InBody важнее замера за ту же дату.
       const point = makePoint('inbody', record.id, date, value, record.coachNotes);

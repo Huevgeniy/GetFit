@@ -85,11 +85,11 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
       skeletalMuscleMassKg: smmKg,
       bodyFatMassKg: fatMass,
       bodyFatPercent,
-      totalBodyWaterL: totalWaterL,
-      proteinKg,
-      mineralsKg,
-      visceralFatLevel: visceralFat,
-      bmrKcal,
+      ...(totalWaterL > 0 ? { totalBodyWaterL: totalWaterL } : {}),
+      ...(proteinKg > 0 ? { proteinKg } : {}),
+      ...(mineralsKg > 0 ? { mineralsKg } : {}),
+      ...(visceralFat > 0 ? { visceralFatLevel: visceralFat } : {}),
+      ...(bmrKcal > 0 ? { bmrKcal } : {}),
       inBodyScore: Math.min(100, Math.round(80 + (smmKg / weightKg) * 20 - (bodyFatPercent - 12))),
       coachNotes: 'Замер добавлен вручную.',
     };
@@ -285,49 +285,59 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
 
             {/* Detailed Body Composition Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs font-mono pt-1">
-              <div className="bg-[#151d26] p-2.5 rounded-xl">
-                <div className="text-[10px] text-slate-400 uppercase flex items-center gap-1">
-                  <Droplet className="w-3 h-3 text-teal-400" />
-                  <span>Общая вода (TBW)</span>
+              {(latestRecord.totalBodyWaterL || 0) > 0 && (
+                <div className="bg-[#151d26] p-2.5 rounded-xl">
+                  <div className="text-[10px] text-slate-400 uppercase flex items-center gap-1">
+                    <Droplet className="w-3 h-3 text-teal-400" />
+                    <span>Общая вода (TBW)</span>
+                  </div>
+                  <div className="text-slate-100 font-bold text-sm mt-0.5">
+                    {latestRecord.totalBodyWaterL} л
+                  </div>
                 </div>
-                <div className="text-slate-100 font-bold text-sm mt-0.5">
-                  {latestRecord.totalBodyWaterL} л
-                </div>
-              </div>
+              )}
 
-              <div className="bg-[#151d26] p-2.5 rounded-xl">
-                <div className="text-[10px] text-slate-400 uppercase">Протеин (белок)</div>
-                <div className="text-slate-100 font-bold text-sm mt-0.5">
-                  {latestRecord.proteinKg} кг
+              {(latestRecord.proteinKg || 0) > 0 && (
+                <div className="bg-[#151d26] p-2.5 rounded-xl">
+                  <div className="text-[10px] text-slate-400 uppercase">Протеин (белок)</div>
+                  <div className="text-slate-100 font-bold text-sm mt-0.5">
+                    {latestRecord.proteinKg} кг
+                  </div>
                 </div>
-              </div>
+              )}
 
-              <div className="bg-[#151d26] p-2.5 rounded-xl">
-                <div className="text-[10px] text-slate-400 uppercase">Минералы</div>
-                <div className="text-slate-100 font-bold text-sm mt-0.5">
-                  {latestRecord.mineralsKg} кг
+              {(latestRecord.mineralsKg || 0) > 0 && (
+                <div className="bg-[#151d26] p-2.5 rounded-xl">
+                  <div className="text-[10px] text-slate-400 uppercase">Минералы</div>
+                  <div className="text-slate-100 font-bold text-sm mt-0.5">
+                    {latestRecord.mineralsKg} кг
+                  </div>
                 </div>
-              </div>
+              )}
 
-              <div className="bg-[#151d26] p-2.5 rounded-xl">
-                <div className="text-[10px] text-slate-400 uppercase flex items-center gap-1">
-                  <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                  <span>Висцеральный жир</span>
+              {(latestRecord.visceralFatLevel || 0) > 0 && (
+                <div className="bg-[#151d26] p-2.5 rounded-xl">
+                  <div className="text-[10px] text-slate-400 uppercase flex items-center gap-1">
+                    <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                    <span>Висцеральный жир</span>
+                  </div>
+                  <div className="text-emerald-400 font-bold text-sm mt-0.5">
+                    Уровень {latestRecord.visceralFatLevel} (норма 1-9)
+                  </div>
                 </div>
-                <div className="text-emerald-400 font-bold text-sm mt-0.5">
-                  Уровень {latestRecord.visceralFatLevel} (норма 1-9)
-                </div>
-              </div>
+              )}
 
-              <div className="bg-[#151d26] p-2.5 rounded-xl col-span-2 sm:col-span-1">
-                <div className="text-[10px] text-slate-400 uppercase flex items-center gap-1">
-                  <Flame className="w-3 h-3 text-amber-400" />
-                  <span>Базальный метаболизм</span>
+              {(latestRecord.bmrKcal || 0) > 0 && (
+                <div className="bg-[#151d26] p-2.5 rounded-xl col-span-2 sm:col-span-1">
+                  <div className="text-[10px] text-slate-400 uppercase flex items-center gap-1">
+                    <Flame className="w-3 h-3 text-amber-400" />
+                    <span>Базальный метаболизм</span>
+                  </div>
+                  <div className="text-amber-400 font-bold text-sm mt-0.5">
+                    {latestRecord.bmrKcal} ккал/день
+                  </div>
                 </div>
-                <div className="text-amber-400 font-bold text-sm mt-0.5">
-                  {latestRecord.bmrKcal} ккал/день
-                </div>
-              </div>
+              )}
             </div>
 
             {/* Coach AI Insights / Notes */}
@@ -363,7 +373,9 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
                   </div>
                   <div className="text-right">
                     <div className="text-emerald-400 font-bold">{rec.bodyFatPercent}% жира</div>
-                    <div className="text-[10px] text-slate-400">TBW: {rec.totalBodyWaterL} л</div>
+                    {(rec.totalBodyWaterL || 0) > 0 && (
+                      <div className="text-[10px] text-slate-400">TBW: {rec.totalBodyWaterL} л</div>
+                    )}
                   </div>
                 </div>
               ))}

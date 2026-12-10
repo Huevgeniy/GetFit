@@ -26,11 +26,14 @@ execFileSync(
     '--module', 'commonjs',
     '--target', 'es2022',
     '--moduleResolution', 'node',
+    '--allowImportingTsExtensions',
+    '--rewriteRelativeImportExtensions',
     '--esModuleInterop',
     '--skipLibCheck',
     '--lib', 'es2022,dom',
     '--rootDir', 'src',
     'src/lib/progress.ts',
+    'src/lib/bodyProgress.ts',
   ],
   { stdio: 'inherit' },
 );
@@ -38,6 +41,7 @@ fs.writeFileSync(path.join(outDir, 'package.json'), JSON.stringify({ type: 'comm
 
 const require_ = createRequire(import.meta.url);
 const progress = require_(path.join(outDir, 'lib', 'progress.js'));
+const bodyProgress = require_(path.join(outDir, 'lib', 'bodyProgress.js'));
 const oneRepMax = require_(path.join(outDir, 'utils', 'oneRepMax.js'));
 
 const set = (id, weight, reps) => ({
@@ -1075,6 +1079,90 @@ check(
   !backfillSecond.changed &&
     backfillSecond.workouts.length === 0 &&
     backfillSecond.entries.length === 0,
+);
+
+/* 15. Своё тело: классификация своих метрик и нулевые показатели InBody */
+const neckMetric = {
+  id: 'bm_custom_neck',
+  name: 'Обхват шеи',
+  unit: 'см',
+  isLowerBetter: false,
+  values: [],
+  createdAt: '2026-01-01T00:00:00.000Z',
+};
+const glucoseMetric = {
+  ...neckMetric,
+  id: 'bm_custom_glucose',
+  name: 'Глюкоза',
+  unit: 'ммоль/л',
+};
+const bodyMetrics = bodyProgress.listBodyProgressMetrics({
+  customMetrics: [neckMetric, glucoseMetric],
+});
+const neckInfo = bodyMetrics.find((metric) => metric.customMetricId === neckMetric.id);
+const glucoseInfo = bodyMetrics.find((metric) => metric.customMetricId === glucoseMetric.id);
+check(
+  'своя метрика-замер попадает в «Замеры»',
+  neckInfo?.group === 'measurements',
+  String(neckInfo?.group),
+);
+check(
+  'остальные свои метрики остаются в «Другом»',
+  glucoseInfo?.group === 'custom',
+  String(glucoseInfo?.group),
+);
+
+const zeroWaterUser = {
+  inBodyRecords: [
+    {
+      id: 'ib_zero',
+      date: '2026-05-01',
+      weightKg: 80,
+      skeletalMuscleMassKg: 37,
+      bodyFatMassKg: 12,
+      bodyFatPercent: 15,
+      totalBodyWaterL: 0,
+    },
+  ],
+};
+check(
+  'нулевая вода не создаёт точку на графике',
+  bodyProgress.buildBodyProgressSeries({}, zeroWaterUser, 'body.water').length === 0,
+);
+const realWaterUser = {
+  inBodyRecords: [{ ...zeroWaterUser.inBodyRecords[0], totalBodyWaterL: 42 }],
+};
+const waterSeries = bodyProgress.buildBodyProgressSeries({}, realWaterUser, 'body.water');
+check(
+  'реальная вода попадает на график',
+  waterSeries.length === 1 && waterSeries[0].value === 42,
+  JSON.stringify(waterSeries),
+);
+
+const sameDayProfile = {
+  measurements: [{ id: 'm1', date: '2026-05-02', weightKg: 82, createdAt: '' }],
+};
+const sameDayUser = {
+  inBodyRecords: [
+    {
+      id: 'ib1',
+      date: '2026-05-02',
+      weightKg: 80.5,
+      skeletalMuscleMassKg: 37,
+      bodyFatMassKg: 12,
+      bodyFatPercent: 15,
+    },
+  ],
+};
+const weightSeries = bodyProgress.buildBodyProgressSeries(
+  sameDayProfile,
+  sameDayUser,
+  'body.weight',
+);
+check(
+  'InBody важнее замера за ту же дату',
+  weightSeries.length === 1 && weightSeries[0].value === 80.5,
+  JSON.stringify(weightSeries),
 );
 
 if (failures > 0) {

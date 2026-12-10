@@ -292,7 +292,7 @@ const progressHtml = renderToString(
 check('в «Прогрессе» есть кнопка отчёта за период', progressHtml.includes('Отчёт за период'));
 check('в «Прогрессе» есть калькулятор 1ПМ', progressHtml.includes('Калькулятор 1ПМ'));
 check('в «Прогрессе» есть «Лучшие результаты»', progressHtml.includes('Лучшие результаты'));
-check('в «Прогрессе» есть ИИ-ввод', progressHtml.includes('Записать текстом'));
+check('в «Прогрессе» есть ИИ-ввод', progressHtml.includes('Внести текстом'));
 
 const progressWorkouts = [
   {

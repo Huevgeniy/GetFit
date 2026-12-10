@@ -118,7 +118,19 @@ export function extractInBodyNumbers(text: string): InBodyNumbers {
     bodyFatPercent: fat.percent,
     bodyFatMassKg: fat.mass,
     totalBodyWaterL: inRange(
-      afterKeyword(t, 'общ[\\p{L}]*\\s*вод[\\p{L}]*|вод[\\p{L}]*\\s*в\\s*организме|tbw|total\\s*body\\s*water', 10, 80),
+      withUnit(
+        t,
+        'общ[\\p{L}]*\\s*вод[\\p{L}]*|вод[\\p{L}]*\\s*в\\s*организме|(?:^|[^\\p{L}])вод[\\p{L}]*|tbw|total\\s*body\\s*water',
+        'л|l|кг|kg',
+        10,
+        80,
+      ) ??
+        afterKeyword(
+          t,
+          'общ[\\p{L}]*\\s*вод[\\p{L}]*|вод[\\p{L}]*\\s*в\\s*организме|(?:^|[^\\p{L}])вод[\\p{L}]*|tbw|total\\s*body\\s*water',
+          10,
+          80,
+        ),
       10,
       80,
     ),

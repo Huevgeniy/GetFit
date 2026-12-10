@@ -394,10 +394,21 @@ function reconstructChunks(text: string): string[] {
 const COMPOUND_EXERCISE_WORDS =
   /подтягиван|отжиман|брусь|присед|выпад|пресс|планк|турник|скакалк|берпи|жим|станов|тяг|подъем|подъём|развод|сгибан|разгибан/gi;
 
+const LISTED_EXERCISE_START =
+  'брусь|подтягиван|отжиман|приседан|выпад|пресс|планк|турник|скакалк|берпи|жим|станов|тяг|подъем|подъём|развод|сгибан|разгибан';
+
+// Запятая перед количеством и упражнением: «100 брусьев, 50 подтягиваний».
+// Пробел после запятой обязателен, чтобы не разрезать десятичные «82,5».
+const COMMA_BEFORE_EXERCISE = new RegExp(
+  `,\\s+(?=(?:\\d{1,4}\\s*(?:повтор[а-яё]*|раз(?:а|ов)?)?\\s*)?(?:${LISTED_EXERCISE_START}))`,
+  'iu',
+);
+
 /**
- * «100 отжиманий и 50 подтягиваний» или «жим 80 на 8 и присед 100 на 5» —
- * два упражнения в одном предложении. Разделяем только когда слов упражнений
- * действительно несколько, чтобы не разрезать обычные описания.
+ * «100 отжиманий и 50 подтягиваний», «100 брусьев, 50 подтягиваний» или
+ * «жим 80 на 8 и присед 100 на 5» — два упражнения в одном предложении.
+ * Разделяем только когда слов упражнений действительно несколько,
+ * чтобы не разрезать обычные описания.
  */
 function splitCompoundExercises(chunks: string[]): string[] {
   return chunks.flatMap((chunk) => {
@@ -405,6 +416,7 @@ function splitCompoundExercises(chunks: string[]): string[] {
     if (!matches || matches.length < 2) return [chunk];
     const parts = chunk
       .split(/\s+(?:и|плюс|затем|потом)\s+/i)
+      .flatMap((part) => part.split(COMMA_BEFORE_EXERCISE))
       .map((part) => part.trim())
       .filter(Boolean);
     return parts.length > 1 ? parts : [chunk];
@@ -720,21 +732,26 @@ export function parseEntryText(
 
   if (kind === 'complex' || kind === 'cardio') {
     const components = kind === 'complex' ? extractComplexComponents(text) : [];
+    const titleText = text
+      .replace(/^(?:я\s+)?(?:сделал[аи]?|выполнил[аи]?|записал[аи]?|добавь|добавить|внес[её]м?)\s+/i, '')
+      .trim();
     const variantName = canonicalName(
-      text
+      titleText
         .replace(/^(?:комплекс|кардио|wod)[:\s-]*/i, '')
         .split(/[:\n;]/)[0]
         .replace(/\b\d+(?:[.,]\d+)?\s*(?:км|м|мин[а-яё]*|сек[а-яё]*|час[а-яё]*|кг|повтор[а-яё]*|раз(?:а|ов)?|круг[а-яё]*|раунд[а-яё]*)(?![а-яёa-z])/gi, ' ')
         .replace(/\s+/g, ' '),
       kind === 'complex' ? 'Комплекс' : 'Кардио',
     );
-    const title = /^комплекс$/i.test(variantName) && components.length > 0
+    const title = components.length > 1 && kind === 'complex'
       ? components.map((component) => component.name).slice(0, 3).join(' + ')
-      : kind === 'complex' &&
-          /^(?:комплекс|wod|кроссфит|круг[а-яё]*)/i.test(text.trim()) &&
-          components.length > 0
+      : /^комплекс$/i.test(variantName) && components.length > 0
         ? components.map((component) => component.name).slice(0, 3).join(' + ')
-        : variantName;
+        : kind === 'complex' &&
+            /^(?:комплекс|wod|кроссфит|круг[а-яё]*)/i.test(titleText) &&
+            components.length > 0
+          ? components.map((component) => component.name).slice(0, 3).join(' + ')
+          : variantName;
     return {
       kind,
       confidence: Math.min(

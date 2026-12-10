@@ -773,12 +773,24 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
         group: metric.group,
       });
     }
-    const query = bestSearch.trim().toLowerCase();
-    if (!query) return rows;
-    return rows.filter(
-      (row) =>
-        row.name.toLowerCase().includes(query) || row.meta.toLowerCase().includes(query),
-    );
+    const queryWords = bestSearch
+      .trim()
+      .toLowerCase()
+      .replace(/ё/g, 'е')
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter(Boolean);
+    if (queryWords.length === 0) return rows;
+    return rows.filter((row) => {
+      const words = `${row.name} ${row.meta}`
+        .toLowerCase()
+        .replace(/ё/g, 'е')
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter(Boolean);
+      // Ищем по началу слов: «жим» находит «Жим лёжа», но не «Отжимания».
+      return queryWords.every((queryWord) =>
+        words.some((word) => word.startsWith(queryWord)),
+      );
+    });
   }, [availableVariants, variantCounts, bodyMetricList, bodyCounts, bestSearch]);
 
   const groupMetrics = bodyMetricList.filter((metric) => metric.group === bodyGroup);
@@ -1003,7 +1015,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
             >
               <span className="flex items-center gap-1.5">
                 <Sparkles className="h-4 w-4" />
-                Записать текстом
+                Внести текстом
               </span>
               <span className="text-[9px] font-normal text-emerald-200/60">
                 ИИ разберёт и заполнит форму
@@ -1493,9 +1505,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                     >
                       {group.label}
                       <span className="ml-1 text-[8px] font-normal opacity-70">
-                        {group.id === 'custom'
-                          ? (bodyProfile.customMetrics || []).length
-                          : bodyMetricList.filter((metric) => metric.group === group.id).length}
+                        {bodyMetricList.filter((metric) => metric.group === group.id).length}
                       </span>
                     </button>
                   ))}
@@ -1917,7 +1927,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
         onClose={() => setIsAiOpen(false)}
         context="progress"
         user={user}
-        title="Записать прогресс текстом"
+        title="Внести текстом"
         placeholder="Жим 80 на 8, три подхода; или пробежал 5 км за 24:10; или вес 82,5, талия 80"
         applyLabel="Заполнить форму"
         onApply={handleAiApply}

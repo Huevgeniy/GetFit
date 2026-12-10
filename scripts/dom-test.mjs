@@ -354,7 +354,7 @@ const openStats = container.querySelector('#open-period-stats');
 check('в «Прогрессе» есть кнопка отчёта за период', Boolean(openStats), text().slice(0, 120));
 check('в «Прогрессе» есть калькулятор 1ПМ', text().includes('Калькулятор 1ПМ'));
 check('в «Прогрессе» есть «Лучшие результаты»', text().includes('Лучшие результаты'));
-check('в «Прогрессе» есть ИИ-ввод текстом', text().includes('Записать текстом'));
+check('в «Прогрессе» есть ИИ-ввод текстом', text().includes('Внести текстом'));
 
 const calculatorTab = container.querySelector('#progress-calculator-tab');
 if (calculatorTab) {

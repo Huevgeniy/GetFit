@@ -30,6 +30,7 @@ bun.lock
 .tmp-features/
 .tmp-micronutrients/
 .tmp-progress/
+.tmp-entry-parser/
 
 # Python
 __pycache__/

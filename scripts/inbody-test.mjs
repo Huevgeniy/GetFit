@@ -49,5 +49,14 @@ check('сокращение «смм» распознано', abbreviations.skel
 const proteinOnly = extractInBodyNumbers('белок 15.2');
 check('частичные данные возвращаются частично', proteinOnly.proteinKg === 15.2 && proteinOnly.weightKg === undefined, JSON.stringify(proteinOnly));
 
+const shortWater = extractInBodyNumbers('вес 80.5, мышцы 37.2, жир 15.1%, вода 42, белок 12.5');
+check('короткое «вода 42» распознано', shortWater.totalBodyWaterL === 42, JSON.stringify(shortWater));
+
+const waterWord = extractInBodyNumbers('общая вода 53.5 л');
+check('«общая вода» по-прежнему работает', waterWord.totalBodyWaterL === 53.5, JSON.stringify(waterWord));
+
+const waterLookalike = extractInBodyNumbers('подвода 42');
+check('«подвода» не считается водой', waterLookalike.totalBodyWaterL === undefined, JSON.stringify(waterLookalike));
+
 console.log(`\n${failures === 0 ? 'РАЗБОР ЧИСЕЛ КОРРЕКТЕН' : `ПРОВАЛОВ: ${failures}`}`);
 process.exit(failures === 0 ? 0 : 1);
