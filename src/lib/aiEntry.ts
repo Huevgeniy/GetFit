@@ -84,6 +84,15 @@ export function describeParsedDraft(draft: ParsedEntryDraft): string[] {
       }
     }
     if (draft.durationMinutes) rows.push(`Длительность: ${draft.durationMinutes} мин`);
+    if (draft.restSeconds && !(draft.exercises || []).some((exercise) => exercise.sets.some((set) => set.restSeconds))) {
+      rows.push(
+        `Отдых: ${
+          draft.restSeconds >= 60
+            ? `${Math.round((draft.restSeconds / 60) * 10) / 10} мин`
+            : `${draft.restSeconds} сек`
+        }`,
+      );
+    }
   } else if (draft.kind === 'complex' || draft.kind === 'cardio') {
     if (draft.variantName) rows.push(`Название: ${draft.variantName}`);
     for (const component of draft.components || []) {
@@ -109,6 +118,15 @@ export function describeParsedDraft(draft: ParsedEntryDraft): string[] {
       }
     }
     if (draft.timeSeconds) rows.push(`Общее время: ${Math.floor(draft.timeSeconds / 60)}:${String(draft.timeSeconds % 60).padStart(2, '0')}`);
+    if (draft.restSeconds) {
+      rows.push(
+        `Отдых: ${
+          draft.restSeconds >= 60
+            ? `${Math.round((draft.restSeconds / 60) * 10) / 10} мин`
+            : `${draft.restSeconds} сек`
+        }`,
+      );
+    }
     if (draft.distanceM) rows.push(`Дистанция: ${draft.distanceM} м`);
     if (draft.rounds) rows.push(`Раунды: ${draft.rounds}`);
   } else if (draft.kind === 'record') {

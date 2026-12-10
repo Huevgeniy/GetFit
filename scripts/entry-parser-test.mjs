@@ -138,6 +138,62 @@ check(
   JSON.stringify(cardioOnly),
 );
 
+// Живые случаи из скриншотов: «+» и упражнения без разделителя.
+const plusComplex = parseEntryText(
+  'сделал жим 100кг на 10 раз + брусья 60кг 10 раз 3 круга отдых 5 минут',
+  'performance',
+);
+check(
+  'комплекс через «+» сохраняет оба упражнения',
+  plusComplex.kind === 'complex' &&
+    plusComplex.components?.length === 2 &&
+    plusComplex.components[0].name === 'Жим' &&
+    plusComplex.components[0].weightKg === 100 &&
+    plusComplex.components[0].totalReps === 10 &&
+    plusComplex.components[1].name === 'Брусья' &&
+    plusComplex.components[1].addedWeightKg === 60 &&
+    plusComplex.components[1].totalReps === 10,
+  JSON.stringify(plusComplex.components),
+);
+check(
+  'круги и отдых не стали общим временем',
+  plusComplex.rounds === 3 &&
+    plusComplex.restSeconds === 300 &&
+    plusComplex.timeSeconds === undefined,
+  JSON.stringify({
+    rounds: plusComplex.rounds,
+    rest: plusComplex.restSeconds,
+    time: plusComplex.timeSeconds,
+  }),
+);
+
+const plusBodyweight = parseEntryText(
+  'комплекс 50 подтягиваний + 100 брусьев за 5 минут 20 секунд',
+  'performance',
+);
+check(
+  '«50 подтягиваний + 100 брусьев» — оба упражнения',
+  plusBodyweight.components?.length === 2 &&
+    plusBodyweight.components[0].totalReps === 50 &&
+    plusBodyweight.components[1].totalReps === 100 &&
+    plusBodyweight.timeSeconds === 320,
+  JSON.stringify(plusBodyweight),
+);
+
+const adjacentComplex = parseEntryText(
+  'комплекс 3 круга 15 подтягиваний 30 брусьев за 5 минут 20 секунд',
+  'performance',
+);
+check(
+  'упражнения без «и» и запятой делятся',
+  adjacentComplex.components?.length === 2 &&
+    adjacentComplex.components[0].totalReps === 15 &&
+    adjacentComplex.components[1].totalReps === 30 &&
+    adjacentComplex.rounds === 3 &&
+    adjacentComplex.timeSeconds === 320,
+  JSON.stringify(adjacentComplex),
+);
+
 // Замеры: несколько показателей в одной строке.
 const measurement = parseEntryText('вес 82, талия 80, грудь 105, шея 38', 'measurement');
 check(

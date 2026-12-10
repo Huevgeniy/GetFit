@@ -22,6 +22,8 @@ interface ProgressVariantPickerProps {
   kindFilter?: ProgressVariantKind[];
   allowCreate?: boolean;
   compact?: boolean;
+  /** Текст, если поиск ничего не нашёл. */
+  emptyMessage?: string;
 }
 
 const KIND_LABELS: Record<ProgressVariantKind, string> = {
@@ -52,8 +54,10 @@ export const ProgressVariantPicker: React.FC<ProgressVariantPickerProps> = ({
   kindFilter,
   allowCreate = true,
   compact = false,
+  emptyMessage = 'Ничего не найдено',
 }) => {
   const [open, setOpen] = useState(false);
+  const [searchActive, setSearchActive] = useState(false);
   const [filter, setFilter] = useState<ProgressVariantKind | 'all'>('all');
   const [pendingCreate, setPendingCreate] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -68,6 +72,7 @@ export const ProgressVariantPicker: React.FC<ProgressVariantPickerProps> = ({
     const handle = (event: MouseEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) {
         setOpen(false);
+        setSearchActive(false);
         setPendingCreate(null);
       }
     };
@@ -75,7 +80,8 @@ export const ProgressVariantPicker: React.FC<ProgressVariantPickerProps> = ({
     return () => document.removeEventListener('mousedown', handle);
   }, [open]);
 
-  const search = value.trim().toLowerCase();
+  // Пока пользователь не начал печатать, показываем весь список графиков.
+  const search = searchActive ? value.trim().toLowerCase() : '';
   const kinds = kindFilter && kindFilter.length > 0 ? kindFilter : undefined;
 
   const results = useMemo(() => {
@@ -92,8 +98,7 @@ export const ProgressVariantPicker: React.FC<ProgressVariantPickerProps> = ({
         const bExact = canonicalExerciseKey(b.name) === canonicalExerciseKey(value);
         if (aExact !== bExact) return aExact ? -1 : 1;
         return a.name.localeCompare(b.name);
-      })
-      .slice(0, 30);
+      });
   }, [variants, search, filter, kinds, value]);
 
   const exact = (kinds ? variants.filter((variant) => kinds.includes(variant.kind)) : variants).find(
@@ -152,10 +157,18 @@ export const ProgressVariantPicker: React.FC<ProgressVariantPickerProps> = ({
           aria-controls={listId}
           autoComplete="off"
           value={value}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            setOpen(true);
+            setSearchActive(false);
+          }}
+          onClick={() => {
+            setOpen(true);
+            setSearchActive(false);
+          }}
           onChange={(event) => {
             onChange(event.target.value);
             setOpen(true);
+            setSearchActive(true);
             setPendingCreate(null);
           }}
           onKeyDown={(event) => {
@@ -165,12 +178,14 @@ export const ProgressVariantPicker: React.FC<ProgressVariantPickerProps> = ({
                 onSelect(results[0]);
                 onChange(results[0].name);
                 setOpen(false);
+                setSearchActive(false);
               } else if (canCreate) {
                 setPendingCreate(value.trim());
               }
             }
             if (event.key === 'Escape') {
               setOpen(false);
+              setSearchActive(false);
               setPendingCreate(null);
             }
           }}
@@ -184,6 +199,8 @@ export const ProgressVariantPicker: React.FC<ProgressVariantPickerProps> = ({
             onClick={() => {
               onChange('');
               setOpen(true);
+              setSearchActive(false);
+              setPendingCreate(null);
             }}
             className="rounded p-0.5 text-slate-500 hover:text-slate-200"
           >
@@ -240,6 +257,7 @@ export const ProgressVariantPicker: React.FC<ProgressVariantPickerProps> = ({
                     onSelect(variant);
                     onChange(variant.name);
                     setOpen(false);
+                    setSearchActive(false);
                     setPendingCreate(null);
                   }}
                   className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs ${
@@ -261,7 +279,7 @@ export const ProgressVariantPicker: React.FC<ProgressVariantPickerProps> = ({
             })}
             {results.length === 0 && !canCreate && (
               <div className="px-3 py-3 text-center text-[11px] text-slate-500">
-                Ничего не найдено
+                {emptyMessage}
               </div>
             )}
           </div>

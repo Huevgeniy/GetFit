@@ -421,6 +421,13 @@ export const FullWorkoutModal: React.FC<FullWorkoutModalProps> = ({
           </button>
         </div>
 
+        {initialDraft && (
+          <div className="mb-3 rounded-xl border border-violet-500/30 bg-violet-500/10 p-2.5 text-[11px] leading-relaxed text-violet-100">
+            Данные распознаны ИИ. Проверьте упражнения, вес и подходы, затем нажмите
+            «Сохранить тренировку».
+          </div>
+        )}
+
         <button
           type="button"
           id="full-workout-ai-open"

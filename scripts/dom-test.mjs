@@ -406,6 +406,38 @@ check(
   !container.querySelector('#progress-records-tab'),
 );
 
+// Поле выбора графика: клик показывает все графики, крестик очищает.
+const variantPicker = container.querySelector('#progress-variant-picker');
+check('в «Прогрессе» есть выбор графика', Boolean(variantPicker));
+if (variantPicker) {
+  await act(async () => {
+    variantPicker.dispatchEvent(new window.FocusEvent('focus', { bubbles: true }));
+    variantPicker.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  });
+  const variantList = container.querySelector('#progress-variant-picker-list');
+  const filterLabels = new Set(['Все', 'Силовые', 'Своё тело', 'Кардио', 'Комплексы']);
+  const variantRows = variantList
+    ? [...variantList.querySelectorAll('button')].filter(
+        (button) => !filterLabels.has(button.textContent.trim()),
+      ).length
+    : 0;
+  check('по клику показываются все графики', variantRows > 1, String(variantRows));
+
+  const clearButton = variantPicker.parentElement?.querySelector('[aria-label="Очистить"]');
+  if (clearButton) {
+    await act(async () => {
+      clearButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+  }
+  check('крестик очищает поле графика', variantPicker.value === '', variantPicker.value);
+}
+
 if (addPerformanceButton) {
   await act(async () => {
     addPerformanceButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));

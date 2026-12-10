@@ -495,6 +495,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
   );
   const [dataMode, setDataMode] = useState<'training' | 'body'>('training');
   const [selectedVariantId, setSelectedVariantId] = useState(preferredVariant?.id || '');
+  const [variantQuery, setVariantQuery] = useState(preferredVariant?.name || '');
   const [strengthMetric, setStrengthMetric] = useState<ProgressMetric>('one_rep_max');
   const [performanceMetric, setPerformanceMetric] = useState('time');
   const [repsMode, setRepsMode] = useState<RepsMode>('total');
@@ -545,6 +546,12 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
     performanceMetrics[0];
   const bodyMetricInfo = bodyProgressMetricInfo(bodyProfile, bodyMetricKey);
   const isCustomMetric = Boolean(bodyMetricInfo?.customMetricId);
+
+  // Поле выбора графика показывает выбранный вариант, но не мешает стереть
+  // текст и выбрать другой: запрос хранится отдельно от выбранного id.
+  useEffect(() => {
+    setVariantQuery(selectedVariant?.name || '');
+  }, [selectedVariant?.id]);
 
   useEffect(() => {
     if (!isPerformance || performanceMetrics.length === 0) return;
@@ -1128,22 +1135,32 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                   </span>
                 </div>
                 {availableVariants.length > 0 ? (
-                  <ProgressVariantPicker
-                    variants={availableVariants}
-                    value={selectedVariant?.name || ''}
-                    selectedVariantId={selectedVariant?.id}
-                    onChange={(text) => {
-                      const resolved = resolveProgressVariant(availableVariants, text);
-                      if (resolved) setSelectedVariantId(resolved.id);
-                    }}
-                    onSelect={(variant) => setSelectedVariantId(variant.id)}
-                    onCreate={onCreateVariant}
-                    allowCreate={Boolean(onCreateVariant)}
-                    inputId="progress-variant-picker"
-                    listId="progress-variant-picker-list"
-                    label="Упражнение, кардио или комплекс"
-                    placeholder="Начните вводить название"
-                  />
+                  <>
+                    <ProgressVariantPicker
+                      variants={availableVariants}
+                      value={variantQuery}
+                      selectedVariantId={selectedVariant?.id}
+                      onChange={(text) => {
+                        setVariantQuery(text);
+                        const resolved = resolveProgressVariant(availableVariants, text);
+                        if (resolved) setSelectedVariantId(resolved.id);
+                      }}
+                      onSelect={(variant) => {
+                        setVariantQuery(variant.name);
+                        setSelectedVariantId(variant.id);
+                      }}
+                      allowCreate={false}
+                      emptyMessage="График не найден. Новую запись добавьте кнопкой «Внести текстом»."
+                      inputId="progress-variant-picker"
+                      listId="progress-variant-picker-list"
+                      label="Упражнение, кардио или комплекс"
+                      placeholder="Нажмите, чтобы увидеть все графики"
+                    />
+                    <p className="mt-1 text-[9px] leading-snug text-slate-500">
+                      Нажмите на поле, чтобы увидеть все графики. Новую тренировку или комплекс
+                      добавьте кнопкой «Внести текстом».
+                    </p>
+                  </>
                 ) : (
                   <div className="rounded-lg border border-[#223040] bg-[#0d141b] p-3 text-center text-[11px] text-slate-400">
                     Пока нет данных. Добавьте тренировку или кардио — вариант появится здесь.

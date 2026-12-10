@@ -62,6 +62,8 @@ export interface ParsedEntryDraft {
   /** Кардио и комплексы. */
   variantName?: string;
   timeSeconds?: number;
+  /** Отдых между подходами/блоками, секунды. */
+  restSeconds?: number;
   distanceM?: number;
   rounds?: number;
   components?: ParsedComplexComponentDraft[];
@@ -468,7 +470,21 @@ const COMPOUND_EXERCISE_WORDS =
   /подтягиван|отжиман|брусь|присед|выпад|пресс|планк|турник|скакалк|берпи|жим|станов|тяг|подъем|подъём|развод|сгибан|разгибан/gi;
 
 const LISTED_EXERCISE_START =
-  'брусь|подтягиван|отжиман|приседан|выпад|пресс|планк|турник|скакалк|берпи|жим|станов|тяг|подъем|подъём|развод|сгибан|разгибан';
+  'брусь|подтягиван|отжиман|присед[а-яё]*|выпад|пресс|планк|турник|скакалк|берпи|жим|станов|тяг|подъем|подъём|развод|сгибан|разгибан';
+
+const EXERCISE_WORD_FULL = new RegExp(
+  `(?:брусь[а-яё]*|подтягиван[а-яё]*|отжиман[а-яё]*|присед[а-яё]*|выпад[а-яё]*|пресс[а-яё]*|планк[а-яё]*|турник[а-яё]*|скакалк[а-яё]*|берпи|жим[а-яё]*|станов[а-яё]*|тяг[а-яё]*|подъем[а-яё]*|подъём[а-яё]*|развод[а-яё]*|сгибан[а-яё]*|разгибан[а-яё]*)`,
+  'gi',
+);
+
+// «100кг + брусья», «50 подтягиваний и 100 брусьев», «жим 80 и присед 100».
+const SEPARATOR_BEFORE_EXERCISE = new RegExp(
+  `\\s*(?:\\+|(?:\\s+(?:и|плюс|затем|потом)\\s+))\\s*(?=(?:\\d{1,4}\\s*(?:повтор[а-яё]*|раз(?:а|ов)?)?\\s*)?(?:${LISTED_EXERCISE_START}))`,
+  'iu',
+);
+
+// «15 подтягиваний 30 брусьев» — без «и», запятой и плюса.
+// Разбирается в splitAdjacentExercises с учётом порядка «число до/после».
 
 // Запятая перед количеством и упражнением: «100 брусьев, 50 подтягиваний».
 // Пробел после запятой обязателен, чтобы не разрезать десятичные «82,5».
@@ -483,16 +499,61 @@ const COMMA_BEFORE_EXERCISE = new RegExp(
  * Разделяем только когда слов упражнений действительно несколько,
  * чтобы не разрезать обычные описания.
  */
+function splitAdjacentExercises(chunk: string): string[] {
+  const matches = [...chunk.matchAll(EXERCISE_WORD_FULL)];
+  if (matches.length < 2) return [chunk];
+  const first = matches[0];
+  const firstBefore = chunk.slice(0, first.index).trim();
+  // Если первое упражнение записано как «15 подтягиваний», то и следующие
+  // части начинаем с их числа: «30 брусьев». Если «жим 80», делим по названию.
+  const includeNumberBeforeExercise = /(\d{1,4})\s*(?:повтор[а-яё]*|раз(?:а|ов)?)?\s*$/i.test(
+    firstBefore,
+  );
+  const positions: number[] = [];
+  for (let index = 1; index < matches.length; index += 1) {
+    const match = matches[index];
+    let position = match.index || 0;
+    while (position > 0 && /\s/.test(chunk[position - 1])) position -= 1;
+    if (includeNumberBeforeExercise) {
+      const before = chunk.slice(0, position);
+      const quantity = before.match(
+        /(?:^|\s)(\d{1,4}\s*(?:повтор[а-яё]*|раз(?:а|ов)?)?)\s*$/i,
+      );
+      if (quantity) {
+        position = before.length - quantity[0].length;
+        if (chunk[position] === ' ') position += 1;
+      }
+    }
+    if (position > 0) positions.push(position);
+  }
+  if (positions.length === 0) return [chunk];
+  const parts: string[] = [];
+  let start = 0;
+  for (const position of positions) {
+    const part = chunk.slice(start, position).trim();
+    if (part) parts.push(part);
+    start = position;
+  }
+  const last = chunk.slice(start).trim();
+  if (last) parts.push(last);
+  return parts.length > 1 ? parts : [chunk];
+}
+
+/**
+ * «100 отжиманий и 50 подтягиваний», «100 брусьев, 50 подтягиваний»,
+ * «жим 100кг на 10 + брусья 60кг 10» или «15 подтягиваний 30 брусьев».
+ * Делим на упражнения только когда слов упражнений действительно несколько.
+ */
 function splitCompoundExercises(chunks: string[]): string[] {
   return chunks.flatMap((chunk) => {
     const matches = chunk.match(COMPOUND_EXERCISE_WORDS);
     if (!matches || matches.length < 2) return [chunk];
-    const parts = chunk
-      .split(/\s+(?:и|плюс|затем|потом)\s+/i)
+    return chunk
+      .split(SEPARATOR_BEFORE_EXERCISE)
+      .flatMap(splitAdjacentExercises)
       .flatMap((part) => part.split(COMMA_BEFORE_EXERCISE))
       .map((part) => part.trim())
       .filter(Boolean);
-    return parts.length > 1 ? parts : [chunk];
   });
 }
 
@@ -791,6 +852,7 @@ export function parseEntryText(
   const timeSeconds = parseTimeSeconds(textWithoutRest);
   const distanceM = parseDistanceM(text);
   const rounds = parseRounds(textWithoutRest);
+  const restSeconds = parseRestSeconds(text);
 
   if (kind === 'inbody') {
     const inbody = parseInBody(text);
@@ -854,6 +916,7 @@ export function parseEntryText(
       variantName: title,
       title,
       timeSeconds,
+      restSeconds,
       distanceM,
       rounds,
       components,
@@ -868,6 +931,7 @@ export function parseEntryText(
     date,
     title: /тренировк/i.test(text) ? 'Тренировка' : undefined,
     durationMinutes: parseDurationMinutes(textWithoutRest),
+    restSeconds,
     exercises,
     note: original,
   };
@@ -1002,6 +1066,7 @@ export function normalizeParsedDraft(
     durationMinutes: num(source.durationMinutes, 0, 600) ?? fallback?.durationMinutes,
     variantName: str(source.variantName, 160) || fallback?.variantName,
     timeSeconds: num(source.timeSeconds, 0, 360000) ?? fallback?.timeSeconds,
+    restSeconds: num(source.restSeconds, 0, 86400) ?? fallback?.restSeconds,
     distanceM: num(source.distanceM, 0, 1000000) ?? fallback?.distanceM,
     rounds: num(source.rounds, 0, 1000) ?? fallback?.rounds,
     components: components && components.length > 0 ? components : fallback?.components,
