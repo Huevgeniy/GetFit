@@ -448,6 +448,94 @@ check(
   JSON.stringify(freeMeals),
 );
 
+/* ---------- 3.1. Подробный текст: продукты и приёмы пищи ---------- */
+const detailedText =
+  'завтрак овсянка 100г на молоке 2.5% 300мл + 4 яйца с 30гр сыра. ' +
+  'потом сухари протеиновые бомбар 50г пачка, на ужин курица филе грудки 200гр ' +
+  'и 100гр макарон обычных, и еще потом творог 200гр с греческим йогуртом 30 гр';
+const detailedMeals = ingest.heuristicMeals(detailedText, [], { requireHint: false });
+const byName = (pattern) => detailedMeals.find((meal) => pattern.test(meal.name));
+const detailOats = byName(/овсян/i);
+const detailMilk = byName(/молок/i);
+const detailEggs = byName(/яйц/i);
+const detailCheese = byName(/сыр/i);
+const detailCrackers = byName(/сухар/i);
+const detailChicken = byName(/филе/i);
+const detailPasta = byName(/макарон/i);
+const detailCottage = byName(/творог/i);
+const detailYogurt = byName(/йогурт/i);
+check(
+  'подробный текст: найдены все продукты, лишней гречки нет',
+  detailedMeals.length === 9 &&
+    Boolean(detailOats && detailMilk && detailEggs && detailCheese && detailCrackers) &&
+    Boolean(detailChicken && detailPasta && detailCottage && detailYogurt) &&
+    !detailedMeals.some((meal) => /гречн/i.test(meal.name)),
+  JSON.stringify(detailedMeals),
+);
+check(
+  'подробный текст: граммовки взяты из сообщения',
+  detailOats?.grams === 100 &&
+    detailMilk?.grams === 300 &&
+    detailEggs?.grams === 220 &&
+    detailCheese?.grams === 30 &&
+    detailCrackers?.grams === 50 &&
+    detailChicken?.grams === 200 &&
+    detailPasta?.grams === 100 &&
+    detailCottage?.grams === 200 &&
+    detailYogurt?.grams === 30,
+  JSON.stringify(detailedMeals.map((meal) => [meal.name, meal.grams])),
+);
+check(
+  'подробный текст: приёмы пищи взяты из текста',
+  detailOats?.mealType === 'breakfast' &&
+    detailChicken?.mealType === 'dinner' &&
+    detailCottage?.mealType === 'dinner' &&
+    detailYogurt?.mealType === 'dinner',
+  JSON.stringify(detailedMeals.map((meal) => [meal.name, meal.mealType])),
+);
+check(
+  'продукты показаны в порядке упоминания',
+  /овсян/i.test(detailedMeals[0]?.name || '') &&
+    /йогурт/i.test(detailedMeals[detailedMeals.length - 1]?.name || ''),
+  JSON.stringify(detailedMeals.map((meal) => meal.name)),
+);
+const afterMarkerMeals = ingest.heuristicMeals('курица 200г на ужин', [], { requireHint: false });
+check(
+  'приём после продукта («курица на ужин») тоже распознаётся',
+  afterMarkerMeals[0]?.mealType === 'dinner',
+  JSON.stringify(afterMarkerMeals),
+);
+const wrongTypePreview = ingest.buildDailyPreview(
+  [
+    {
+      function: 'log_daily',
+      args: {
+        meals: detailedMeals.map((meal) => ({
+          name: meal.name,
+          grams: meal.grams,
+          meal_type: 'dinner',
+          text_index: meal.index,
+        })),
+      },
+    },
+  ],
+  { user: { id: 'preview' }, customFoods: [] },
+  detailedText,
+);
+const wrongTypeOats = wrongTypePreview.meals.find((meal) => /овсян/i.test(meal.name));
+const wrongTypeChicken = wrongTypePreview.meals.find((meal) => /филе/i.test(meal.name));
+check(
+  'текст важнее ошибочного приёма, который вернула модель',
+  wrongTypeOats?.mealType === 'breakfast' && wrongTypeChicken?.mealType === 'dinner',
+  JSON.stringify(wrongTypePreview.meals.map((meal) => [meal.name, meal.mealType])),
+);
+const detailedLines = ingest.describeDailyPreview(wrongTypePreview).join('\n');
+check(
+  'предпросмотр подписывает приёмы пищи',
+  detailedLines.includes('Завтрак ·') && detailedLines.includes('Ужин ·'),
+  detailedLines,
+);
+
 const dailyUserId = 'tg:8888';
 const dailyActions = [
   {

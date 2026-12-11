@@ -644,18 +644,19 @@ const ROUGH_100G: Array<[RegExp, number, number, number, number]> = [
   [/блин|оладь/i, 230, 6, 9, 30],
   [/паст|макарон|спагетти/i, 350, 12, 2, 70],
   [/рис/i, 340, 7, 1, 75],
-  [/греч/i, 340, 13, 3, 62],
+  [/гречк|гречн/i, 340, 13, 3, 62],
   [/овсян|геркулес/i, 370, 13, 6, 62],
   [/картош|картофел/i, 160, 4, 4, 26],
   [/куриц|курин/i, 165, 31, 4, 0],
   [/говядин/i, 190, 26, 10, 0],
   [/рыб|лосос|треск/i, 180, 20, 10, 0],
   [/творог/i, 120, 17, 5, 3],
-  [/йогурт/i, 90, 5, 3, 10],
+  [/йогурт/i, 73, 8, 2, 4],
   [/молок/i, 60, 3, 3, 5],
   [/яйц/i, 155, 13, 11, 1],
   [/банан/i, 95, 1.5, 0.2, 21],
   [/яблок/i, 52, 0.3, 0.2, 12],
+  [/сухар|хлебц/i, 400, 20, 12, 55],
   [/хлеб/i, 250, 8, 3, 48],
 ];
 
@@ -730,6 +731,86 @@ function mealTypeForNow(): LoggedMealItem['mealType'] {
   return 'snack';
 }
 
+type MealType = LoggedMealItem['mealType'];
+
+interface MealMarker {
+  index: number;
+  type: MealType;
+}
+
+/** Слова, которыми человек обозначает приём пищи. */
+const MEAL_MARKER_PATTERNS: Array<{ pattern: RegExp; type: MealType }> = [
+  { pattern: /завтрак[а-яё]*|утр[а-яё]*|с\s+утра/gi, type: 'breakfast' },
+  { pattern: /обед[а-яё]*|дн[её]м/gi, type: 'lunch' },
+  { pattern: /ужин[а-яё]*|вечер[а-яё]*/gi, type: 'dinner' },
+  { pattern: /перекус[а-яё]*|полдник[а-яё]*|снек[а-яё]*/gi, type: 'snack' },
+];
+
+function collectMealMarkers(text: string): MealMarker[] {
+  const source = String(text || '');
+  const markers: MealMarker[] = [];
+  for (const { pattern, type } of MEAL_MARKER_PATTERNS) {
+    pattern.lastIndex = 0;
+    for (const match of source.matchAll(pattern)) {
+      markers.push({ index: match.index ?? 0, type });
+    }
+  }
+  return markers.sort((a, b) => a.index - b.index);
+}
+
+/** Последний названный приём пищи перед позицией продукта. */
+function mealTypeAt(text: string, index: number, markers = collectMealMarkers(text)): MealType | undefined {
+  let result: MealType | undefined;
+  for (const marker of markers) {
+    if (marker.index > index) break;
+    result = marker.type;
+  }
+  return result;
+}
+
+/**
+ * Приём пищи для продукта: сначала смотрим на слова человека, затем на то,
+ * что вернула модель, и только потом — на текущее время суток.
+ */
+function inferMealTypeFromText(
+  text: string,
+  index: number,
+  end: number,
+  markers = collectMealMarkers(text),
+): MealType | undefined {
+  const before = mealTypeAt(text, index, markers);
+  // «курица на ужин»: приём назван сразу после продукта.
+  const after = String(text || '').slice(end, end + 24).split(/[.;!?,]/)[0];
+  const afterMarkers = collectMealMarkers(after);
+  if (afterMarkers.length > 0 && afterMarkers[0].index <= 18) {
+    return afterMarkers[0].type;
+  }
+  return before;
+}
+
+/** Ищет упоминание продукта в тексте, даже если название в базе длиннее. */
+function findMealMention(text: string, name: string): { index: number; end: number } | undefined {
+  const source = String(text || '').toLowerCase();
+  const normalized = String(name || '').toLowerCase().trim();
+  if (!source || !normalized) return undefined;
+  const direct = source.indexOf(normalized);
+  if (direct >= 0) return { index: direct, end: direct + normalized.length };
+
+  const words = normalized
+    .replace(/\([^)]*\)/g, ' ')
+    .split(/[^a-zа-яё0-9]+/i)
+    .filter((word) => word.length >= 3);
+  for (const word of words) {
+    for (const size of [word.length, 5, 4, 3]) {
+      if (size < 3) continue;
+      const stem = word.slice(0, size);
+      const found = source.indexOf(stem);
+      if (found >= 0) return { index: found, end: found + stem.length };
+    }
+  }
+  return undefined;
+}
+
 /**
  * Запасной разбор еды без ИИ: ищем знакомые продукты в тексте.
  * Нужен, когда внешняя модель недоступна, а человек всё равно хочет
@@ -739,7 +820,8 @@ const MEAL_TEXT_HINT = /(съел|съела|ел|ела|поел|поела|з�
 
 const COMMON_FOOD_PATTERNS: Array<[RegExp, string, number]> = [
   [/овсян|геркулес|овсянк/i, 'Овсяная каша / хлопья Геркулес (сухие)', 60],
-  [/греч/i, 'Гречневая крупа ядрица (сухая)', 80],
+  // «греческим йогуртом» не должно превращаться в гречку.
+  [/гречк|гречн|гречу|гречи/i, 'Гречневая крупа ядрица (сухая)', 80],
   [/рис/i, 'Рис белый длиннозерный (сухой)', 80],
   [/макарон|паст[аы]|спагетти/i, 'Макароны из твердых сортов пшеницы (сухие)', 100],
   [/куриц|курин|куриное/i, 'Куриное филе (грудка сырая)', 150],
@@ -748,7 +830,9 @@ const COMMON_FOOD_PATTERNS: Array<[RegExp, string, number]> = [
   [/яйц|яиц/i, 'Яйцо куриное (C1 цельное)', 100],
   [/творог/i, 'Творог 5%', 150],
   [/молок/i, 'Молоко коровье 2.5%', 200],
-  [/сыр/i, 'Сыр твердый (Российский / Гауда)', 40],
+  [/сыр(?!ник)/i, 'Сыр твердый (Российский / Гауда)', 40],
+  [/сухар|хлебц/i, 'Сухари / хлебцы', 50],
+  [/йогурт/i, 'Йогурт греческий', 100],
   [/хлеб|батон|тост/i, 'Хлеб цельнозерновой', 50],
   [/банан/i, 'Банан спелый', 120],
   [/яблок/i, 'Яблоко свежее с кожурой', 150],
@@ -871,31 +955,84 @@ export function parseDishSaveCommand(text: string): BotAction | null {
   };
 }
 
+const GRAM_STOP_WORDS = new Set([
+  'с', 'со', 'и', 'на', 'в', 'во', 'из', 'от', 'до', 'без', 'около',
+  'или', 'либо', 'плюс', 'потом', 'затем', 'после', 'через', 'а', 'но',
+]);
+const GRAM_UNIT_TOKEN = /^(?:г|гр|грамм[а-яё]*|мл|миллилитр[а-яё]*|л|литр[а-яё]*)$/i;
+const NUMBER_TOKEN = /^\d{1,4}(?:[.,]\d+)?$/;
+const CLEAN_TOKEN_EDGE = /^[«"'([{]+|[»"'),\]}:;.]+$/g;
+
+/** Миллилитры считаем граммами, литры — килограммами. */
+function gramsFromNumberUnit(valueText: string, unitText: string): number | undefined {
+  const value = Number(String(valueText).replace(',', '.'));
+  if (!Number.isFinite(value) || value <= 0) return undefined;
+  const unit = String(unitText).toLowerCase();
+  const grams = /^(?:мл|миллилитр)/.test(unit)
+    ? value
+    : /^(?:л|литр)/.test(unit)
+      ? value * 1000
+      : value;
+  return Math.max(1, Math.min(5000, Math.round(grams)));
+}
+
+/**
+ * Граммовка после названия продукта. Между ними может быть несколько слов:
+ * «курица филе грудки 200 г», «молоке 2.5% 300 мл», «сухари бомбар 50 г».
+ * Предлоги «с/и/на» останавливают поиск — иначе яйцам достались бы граммы сыра.
+ */
+function gramsAfterWord(text: string, wordEnd: number): number | undefined {
+  const rest = text.slice(wordEnd, wordEnd + 80);
+  const clause = rest.split(/[;!?]|[,](?=\s|$)|[.](?=\s|$)/)[0];
+  const tokens = clause.trim().split(/\s+/).filter(Boolean);
+  for (let index = 0; index < tokens.length && index < 8; index += 1) {
+    const token = tokens[index].replace(CLEAN_TOKEN_EDGE, '');
+    if (!token) continue;
+    if (GRAM_STOP_WORDS.has(token.toLowerCase())) return undefined;
+    const compact = /^(\d{1,4}(?:[.,]\d+)?)(г|гр|грамм[а-яё]*|мл|миллилитр[а-яё]*|л|литр[а-яё]*)$/i.exec(
+      token,
+    );
+    if (compact) return gramsFromNumberUnit(compact[1], compact[2]);
+    if (NUMBER_TOKEN.test(token)) {
+      const next = (tokens[index + 1] || '').replace(CLEAN_TOKEN_EDGE, '');
+      if (GRAM_UNIT_TOKEN.test(next)) return gramsFromNumberUnit(token, next);
+    }
+  }
+  return undefined;
+}
+
+function gramsBeforeWord(text: string, index: number): number | undefined {
+  const before = /(\d{1,4}(?:[.,]\d+)?)\s*(г|гр|грамм[а-яё]*|мл|миллилитр[а-яё]*|л|литр[а-яё]*)\s*(?:[-—–:])?\s*$/i.exec(
+    text.slice(Math.max(0, index - 32), index),
+  );
+  return before ? gramsFromNumberUnit(before[1], before[2]) : undefined;
+}
+
 function gramsNearTextIndex(text: string, index: number, length: number): number | undefined {
   // Паттерн может совпасть только с корнем слова («овсян» в «овсянка»).
   // Продлеваем совпадение до конца слова, иначе «ка 80 г» не распознаётся.
   let wordEnd = index + length;
   while (wordEnd < text.length && /[A-Za-zА-Яа-яЁё]/.test(text[wordEnd])) wordEnd += 1;
 
-  const after = /^\s*(?:[-—–:])?\s*(\d{2,4})\s*(?:г|гр|грамм)/i.exec(
-    text.slice(wordEnd, wordEnd + 30),
-  );
-  if (after) return Math.max(10, Math.min(1500, Number(after[1])));
-  const before = /(\d{2,4})\s*(?:г|гр|грамм)\s*(?:[-—–:])?\s*$/i.exec(
-    text.slice(Math.max(0, index - 30), index),
-  );
-  if (before) return Math.max(10, Math.min(1500, Number(before[1])));
-  return undefined;
+  return gramsAfterWord(text, wordEnd) ?? gramsBeforeWord(text, index);
+}
+
+interface HeuristicMeal {
+  name: string;
+  grams: number;
+  index: number;
+  mealType?: MealType;
 }
 
 export function heuristicMeals(
   text: string,
   saved: FoodItem[] = [],
   options: { requireHint?: boolean } = {},
-): Array<{ name: string; grams: number }> {
+): HeuristicMeal[] {
   if (options.requireHint !== false && !MEAL_TEXT_HINT.test(text)) return [];
-  const found: Array<{ name: string; grams: number }> = [];
+  const found: HeuristicMeal[] = [];
   const seen = new Set<string>();
+  const markers = collectMealMarkers(text);
 
   // Сохранённые блюда ищем первыми и целиком: если в тексте «курица с макаронами»,
   // это одно блюдо, а не курица + макароны по отдельности.
@@ -904,7 +1041,15 @@ export function heuristicMeals(
     if (!namesMatch(text, dish.name) && !normalizeName(text).includes(normalizeName(dish.name))) continue;
     const key = normalizeName(dish.name);
     if (!key || seen.has(key)) continue;
-    found.push({ name: dish.name, grams: savedDishGrams(text, dish) });
+    const mention = findMealMention(text, dish.name);
+    const index = mention?.index ?? Math.max(0, text.toLowerCase().indexOf(key));
+    const mealType = inferMealTypeFromText(
+      text,
+      index,
+      mention?.end ?? index + dish.name.length,
+      markers,
+    );
+    found.push({ name: dish.name, grams: savedDishGrams(text, dish), index, mealType });
     seen.add(key);
     savedNames.add(key);
   }
@@ -917,8 +1062,9 @@ export function heuristicMeals(
     if (coveredByDish) continue;
     // Граммовка ищем рядом с конкретным продуктом, а не по всему сообщению:
     // иначе «овсянка 80 г и два яйца» получит 80 г и для яиц.
-    let grams = gramsNearTextIndex(text, match.index, match[0].length) ?? defaultGrams;
-    if (!gramsNearTextIndex(text, match.index, match[0].length) && /яйц|яиц/i.test(name)) {
+    const gramsFromText = gramsNearTextIndex(text, match.index, match[0].length);
+    let grams = gramsFromText ?? defaultGrams;
+    if (gramsFromText === undefined && /яйц|яиц/i.test(name)) {
       const countMatch =
         /(?:^|[\s,;])(\d{1,2}|полтора|один|одна|два|две|три|четыре|пять|шесть)\s*(?:шт\.?\s*)?(?:яйц|яиц)/i.exec(
           text,
@@ -928,16 +1074,49 @@ export function heuristicMeals(
         : 0;
       if (count > 0) grams = Math.round(count * 55);
     }
-    found.push({ name, grams });
+    const mealType = inferMealTypeFromText(
+      text,
+      match.index,
+      match.index + match[0].length,
+      markers,
+    );
+    found.push({ name, grams, index: match.index, mealType });
     seen.add(name);
-    if (found.length >= 6) break;
+    if (found.length >= 12) break;
   }
-  return found;
+  // Показываем продукты в том порядке, в котором человек их назвал.
+  return found.sort((a, b) => a.index - b.index);
 }
 
 /* ------------------------------------------------------------------ */
 /* Черновик дневного текста (питание, сон, вода, шаги, вес)            */
 /* ------------------------------------------------------------------ */
+
+/** Приём пищи: слова человека важнее ответа модели и текущего времени. */
+function resolveMealType(
+  raw: Record<string, any>,
+  rawText: string,
+  name: string,
+  markers = collectMealMarkers(rawText),
+): MealType {
+  const textIndex = numOpt(raw?.text_index);
+  const mention = textIndex !== undefined
+    ? {
+        index: Math.max(0, Math.round(textIndex)),
+        end: Math.max(0, Math.round(textIndex)) + name.length,
+      }
+    : findMealMention(rawText, name);
+  const fromText = mention
+    ? inferMealTypeFromText(rawText, mention.index, mention.end, markers)
+    : undefined;
+  if (fromText) return fromText;
+
+  const provided = String(raw?.meal_type || '');
+  if (['breakfast', 'lunch', 'dinner', 'snack'].includes(provided)) {
+    return provided as MealType;
+  }
+  return mealTypeForNow();
+}
 
 /**
  * Структурированный предпросмотр дневных данных из текста.
@@ -962,9 +1141,7 @@ export function buildDailyPreview(
     if (!name) continue;
     const savedDish = findSavedDish(name, dishes);
     const grams = resolveMealGrams(raw, savedDish, rawText);
-    const mealType = ['breakfast', 'lunch', 'dinner', 'snack'].includes(String(raw?.meal_type))
-      ? (raw.meal_type as LoggedMealItem['mealType'])
-      : mealTypeForNow();
+    const mealType = resolveMealType(raw, rawText, name);
     const macros = mealMacros(raw, grams, dishes);
     const source: DailyTextMealDraft['source'] = savedDish
       ? 'saved'
@@ -1009,6 +1186,12 @@ export function buildDailyPreview(
 /** Текстовые строки для предпросмотра в боте и для отладки. */
 export function describeDailyPreview(preview: DailyTextDraft): string[] {
   const lines: string[] = [];
+  const mealLabels: Record<MealType, string> = {
+    breakfast: 'Завтрак',
+    lunch: 'Обед',
+    dinner: 'Ужин',
+    snack: 'Перекус',
+  };
   for (const meal of preview.meals) {
     const macros = `${meal.calories} ккал · Б ${meal.protein} / Ж ${meal.fat} / У ${meal.carbs}`;
     const note =
@@ -1017,7 +1200,7 @@ export function describeDailyPreview(preview: DailyTextDraft): string[] {
         : meal.source === 'saved'
           ? ' — из моих блюд'
           : ' — из базы продуктов';
-    lines.push(`🍽 ${meal.name}: ${meal.grams} г, ${macros}${note}`);
+    lines.push(`🍽 ${mealLabels[meal.mealType]} · ${meal.name}: ${meal.grams} г, ${macros}${note}`);
   }
   if (preview.sleep) {
     lines.push(
@@ -1062,9 +1245,7 @@ function applyMeals(state: StoredState, day: string, meals: any[], notices: stri
     // Для сохранённого блюда доверяем граммовке из сообщения, а не оценке ИИ:
     // если человек не назвал вес, подставляем привычную порцию блюда.
     const grams = resolveMealGrams(raw, savedDish, rawText);
-    const mealType = ['breakfast', 'lunch', 'dinner', 'snack'].includes(String(raw?.meal_type))
-      ? (raw.meal_type as LoggedMealItem['mealType'])
-      : mealTypeForNow();
+    const mealType = resolveMealType(raw, rawText, name);
     const macros = mealMacros(raw, grams, dishes);
     let foodId = macros.foodId;
 

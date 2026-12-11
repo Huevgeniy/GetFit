@@ -2023,6 +2023,19 @@ interface NLIResult {
   aiProvider: string;
 }
 
+function mealNameStems(name: unknown): string[] {
+  const words = String(name || '')
+    .toLowerCase()
+    .match(/[а-яёa-z0-9]{3,}/g);
+  if (!words) return [];
+  const stems = new Set<string>();
+  for (const word of words) {
+    stems.add(word.slice(0, 3));
+    stems.add(word.slice(0, 4));
+  }
+  return [...stems];
+}
+
 /**
  * Добавляет данные, которые ИИ пропустил: воду и еду без слов-подсказок.
  * Вопросы («сколько калорий в банане?») не превращаем в приём пищи.
@@ -2039,10 +2052,32 @@ function mergeDailyFallbacks(
   const dailyArgs = next
     .filter((action) => action.function === 'log_daily' || action.function === 'log_daily_state')
     .map((action) => action.args);
-  const hasMeals = dailyArgs.some((args) => Array.isArray(args.meals) && args.meals.length > 0);
+  const aiMeals = dailyArgs.flatMap((args) => (Array.isArray(args.meals) ? args.meals : []));
+  const hasMeals = aiMeals.length > 0;
   const hasWater = dailyArgs.some((args) => Number(args.water_liters ?? args.water) > 0);
   const canGuess = !message.includes('?');
-  const meals = !hasMeals && canGuess ? heuristicMeals(message, savedFoods, { requireHint: false }) : [];
+  const heuristic = canGuess
+    ? heuristicMeals(message, savedFoods, { requireHint: false })
+    : [];
+  const heuristicActions = heuristic.map((meal) => ({
+    name: meal.name,
+    grams: meal.grams,
+    ...(meal.mealType ? { meal_type: meal.mealType } : {}),
+    text_index: meal.index,
+  }));
+
+  // ИИ мог пропустить молоко, сыр или йогурт — добавляем то, чего нет в его ответе.
+  let meals: any[] = [];
+  if (hasMeals) {
+    const known = new Set(aiMeals.flatMap((meal) => mealNameStems(meal?.name)));
+    const additions = heuristicActions.filter((meal) => {
+      const stems = mealNameStems(meal.name);
+      return stems.length > 0 && !stems.some((stem) => known.has(stem));
+    });
+    meals = [...aiMeals, ...additions];
+  } else {
+    meals = heuristicActions;
+  }
   const waterLiters = !hasWater && canGuess ? parseWaterLiters(message) : undefined;
 
   if (meals.length === 0 && waterLiters === undefined) return next;
@@ -2127,6 +2162,9 @@ async function processNaturalLanguageInput(
 Правила:
 - Шаги — это фактическое число за день («прошёл 12 000»). Цель по шагам — отдельное действие update_user.
 - Еду разбивай на отдельные продукты. Если граммы не названы, оцени реалистичную порцию. БЖУ оцениваешь ты, в расчёте на указанную порцию.
+- Не пропускай названные ингредиенты: молоко, сыр, йогурт, сухари, масло и т.п. — каждый отдельной строкой со своей граммовкой.
+- Не добавляй продукты, которых нет в тексте, и не заменяй название человека другим продуктом.
+- meal_type ставь по словам человека: завтрак, обед, ужин, перекус. Если приём не назван — не ставь всем блюдам одно и то же значение, оставь поле пустым.
 - Если название еды совпадает с блюдом из «savedDishes» — используй точное название блюда и НЕ оценивай БЖУ. Граммы добавляй только если человек их назвал.
 - Вес тела указывай в weight_kg. Если человек говорит «поставь целевой вес» — это update_user.targetWeight.
 - date — только если человек назвал день («вчера», «позавчера») или дату. Иначе не добавляй поле.
@@ -2363,7 +2401,12 @@ async function processNaturalLanguageInput(
   }
 
   // 5.1. Еда: запасной разбор по базе продуктов и сохранённым блюдам
-  const meals = heuristicMeals(message, savedFoods);
+  const meals = heuristicMeals(message, savedFoods).map((meal) => ({
+    name: meal.name,
+    grams: meal.grams,
+    ...(meal.mealType ? { meal_type: meal.mealType } : {}),
+    text_index: meal.index,
+  }));
   if (meals.length > 0) {
     actions.push({
       function: 'log_daily',
