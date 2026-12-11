@@ -54,11 +54,17 @@ import {
   type EntryParseContext,
 } from './src/lib/entryParser.ts';
 import {
+  buildDailyPreview,
   clearPendingActions,
+  describeDailyPreview,
   heuristicMeals,
   ingestBotTurn,
+  isBareIngestCommand,
+  isCancelConfirmation,
+  isSaveConfirmation,
   localDayKey,
   parseDishSaveCommand,
+  parseWaterLiters,
   pendingReply,
   sanitizeActions,
 } from './server/bot-ingestion.ts';
@@ -1868,6 +1874,75 @@ app.post('/api/ai/parse-entry', async (req, res) => {
   }
 });
 
+/**
+ * Разбор текста для «Режима»: еда, сон, вода, шаги и вес одним сообщением.
+ * Возвращает только черновик — клиент применяет его после подтверждения.
+ */
+app.post('/api/ai/parse-daily', async (req, res) => {
+  const { text, userProfile } = req.body || {};
+  const rawText = typeof text === 'string' ? text.trim().slice(0, 4000) : '';
+  if (!rawText) {
+    return res.status(400).json({ success: false, error: 'Введите текст записи.' });
+  }
+
+  try {
+    const stored = await getUserState(getAuthedUserId(req));
+    const storedState = stored?.state && typeof stored.state === 'object' ? stored.state : {};
+    const state = {
+      ...storedState,
+      user: userProfile || storedState.user || {},
+    };
+    const savedFoods = Array.isArray(state.customFoods) ? state.customFoods : [];
+    const dataContext = buildStateContext(state);
+
+    const result = await processNaturalLanguageInput(
+      rawText,
+      state.user,
+      undefined,
+      dataContext,
+      savedFoods,
+    );
+    const actions = sanitizeActions(mergeDailyFallbacks(result.actions || [], rawText, savedFoods));
+    const draft = buildDailyPreview(actions, state, rawText);
+    const lines = describeDailyPreview(draft);
+    const found = lines.length > 0;
+
+    return res.json({
+      success: true,
+      found,
+      provider: result.aiProvider,
+      reply: found
+        ? `Понял, подготовил запись:\n${lines.join('\n')}\n\nПроверьте и нажмите «Применить».`
+        : result.reply || 'Не нашёл данных о еде, сне, воде, шагах или весе.',
+      draft,
+    });
+  } catch (error: any) {
+    console.error('Parse Daily Error:', error);
+    // Даже при сбое ИИ отдаём локальный разбор еды и воды.
+    const actions: any[] = [];
+    const meals = heuristicMeals(rawText, [], { requireHint: false });
+    if (meals.length > 0) actions.push({ function: 'log_daily', args: { meals } });
+    const waterLiters = parseWaterLiters(rawText);
+    if (waterLiters !== undefined) {
+      const target = actions.find((action) => action.function === 'log_daily');
+      if (target) target.args.water_liters = waterLiters;
+      else actions.push({ function: 'log_daily', args: { water_liters: waterLiters } });
+    }
+    const state: any = { user: userProfile || {}, customFoods: [] };
+    const draft = buildDailyPreview(actions, state, rawText);
+    const lines = describeDailyPreview(draft);
+    return res.json({
+      success: true,
+      found: lines.length > 0,
+      provider: 'heuristic',
+      reply: lines.length
+        ? `Разобрал текст без ИИ:\n${lines.join('\n')}\n\nПроверьте и нажмите «Применить».`
+        : 'Не удалось разобрать текст. Напишите подробнее: что съели, сколько спали и выпили воды.',
+      draft,
+    });
+  }
+});
+
 // Comprehensive AI Cross-Analysis (Nutrition + Sleep + Workouts + InBody)
 app.post('/api/ai/cross-analysis', async (req, res) => {
   try {
@@ -1946,6 +2021,43 @@ interface NLIResult {
   }>;
   action?: any;
   aiProvider: string;
+}
+
+/**
+ * Добавляет данные, которые ИИ пропустил: воду и еду без слов-подсказок.
+ * Вопросы («сколько калорий в банане?») не превращаем в приём пищи.
+ */
+function mergeDailyFallbacks(
+  actions: Array<{ function: string; args: any }>,
+  message: string,
+  savedFoods: any[] = [],
+): Array<{ function: string; args: any }> {
+  const next = actions.map((action) => ({
+    function: action.function,
+    args: action.args && typeof action.args === 'object' ? { ...action.args } : {},
+  }));
+  const dailyArgs = next
+    .filter((action) => action.function === 'log_daily' || action.function === 'log_daily_state')
+    .map((action) => action.args);
+  const hasMeals = dailyArgs.some((args) => Array.isArray(args.meals) && args.meals.length > 0);
+  const hasWater = dailyArgs.some((args) => Number(args.water_liters ?? args.water) > 0);
+  const canGuess = !message.includes('?');
+  const meals = !hasMeals && canGuess ? heuristicMeals(message, savedFoods, { requireHint: false }) : [];
+  const waterLiters = !hasWater && canGuess ? parseWaterLiters(message) : undefined;
+
+  if (meals.length === 0 && waterLiters === undefined) return next;
+
+  const target = dailyArgs[0];
+  if (target) {
+    if (meals.length > 0) target.meals = meals;
+    if (waterLiters !== undefined) target.water_liters = waterLiters;
+  } else {
+    const args: Record<string, any> = {};
+    if (meals.length > 0) args.meals = meals;
+    if (waterLiters !== undefined) args.water_liters = waterLiters;
+    next.push({ function: 'log_daily', args });
+  }
+  return next;
 }
 
 async function processNaturalLanguageInput(
@@ -2085,10 +2197,11 @@ async function processNaturalLanguageInput(
       if (!actions.length && parsed.action && parsed.action.type && parsed.action.type !== 'answer_only') {
         actions.push({ function: parsed.action.type, args: parsed.action.payload || {} });
       }
+      const mergedActions = mergeDailyFallbacks(actions, message, savedFoods);
       return {
         reply: parsed.reply || 'Данные успешно обработаны!',
-        actions,
-        action: parsed.action || (actions.length > 0 ? { type: actions[0].function, payload: actions[0].args } : { type: 'answer_only', payload: null }),
+        actions: mergedActions,
+        action: parsed.action || (mergedActions.length > 0 ? { type: mergedActions[0].function, payload: mergedActions[0].args } : { type: 'answer_only', payload: null }),
         aiProvider: aiResult.provider,
       };
     } catch (parseError) {
@@ -2259,6 +2372,16 @@ async function processNaturalLanguageInput(
     replyParts.push(`Распознал еду: ${meals.map(meal => `${meal.name} ${meal.grams} г`).join(', ')}.`);
   }
 
+  // 5.2. Вода: «выпил 1,5 л», «500 мл воды»
+  const waterLiters = parseWaterLiters(message);
+  if (waterLiters !== undefined) {
+    actions.push({
+      function: 'log_daily',
+      args: { water_liters: waterLiters },
+    });
+    replyParts.push(`Вода за день: ${waterLiters} л.`);
+  }
+
   // 6. Penalty
   const penaltyMatch = message.match(/штраф\s*(?:на\s+)?(?:мне\s+)?(.+)/i);
   if (penaltyMatch) {
@@ -2291,10 +2414,12 @@ async function processNaturalLanguageInput(
     ? replyParts.join('\n\n')
     : 'Я — ИИ-помощник GetFit. Могу записать подход («жим 100 на 5»), замер («талия 82 см»), сон («спал 5 часов») или начать эксперимент. Что запишем?';
 
+  const mergedActions = mergeDailyFallbacks(actions, message, savedFoods);
+
   return {
     reply: finalReply,
-    actions,
-    action: actions.length > 0 ? { type: actions[0].function, payload: actions[0].args } : { type: 'answer_only', payload: null },
+    actions: mergedActions,
+    action: mergedActions.length > 0 ? { type: mergedActions[0].function, payload: mergedActions[0].args } : { type: 'answer_only', payload: null },
     aiProvider: 'heuristic',
   };
 }
@@ -2830,25 +2955,6 @@ app.post('/api/battles/verify', async (req, res) => {
   }
 });
 
-/** Явная просьба сохранить данные: «внеси», «запиши», «сохрани». */
-function isSaveRequest(text: string): boolean {
-  const normalized = text.trim().toLowerCase();
-  if (!normalized || normalized.includes('?')) return false;
-  if (/^(да|ок|окей|верно|точно|ага|сохраняй|внеси)$/.test(normalized)) return true;
-  return /(^|[\s,.!])(внеси|внесите|запиши|запишите|сохрани|сохраните|зафиксируй|зафиксируйте|добавь|добавьте|обнови|обновите|внести|записать|сохранить)(?=[\s,.!]|$)/i.test(normalized);
-}
-
-function isCancelRequest(text: string): boolean {
-  return /^(отмена|отмени|отменить|не надо|не сохраняй|не записывай|забудь|удали)([\s,.!]|$)/i.test(text.trim());
-}
-
-/** Голое «внеси» без данных: не тратим запрос к ИИ, просто сохраняем черновик. */
-function isBareIngestCommand(text: string): boolean {
-  return /^(внеси|внесите|запиши|запишите|сохрани|сохраните|зафиксируй|зафиксируйте|сохраняй|внести|записать|сохранить)$/i.test(
-    text.trim(),
-  );
-}
-
 // Telegram Bot Handlers and Polling
 /** Вызов Telegram Bot API с таймаутом: зависший запрос не должен блокировать ответ. */
 async function telegramApi(token: string, method: string, payload?: unknown): Promise<any> {
@@ -3260,8 +3366,8 @@ async function handleTelegramUpdate(token: string, update: any) {
       const stored = await getUserState(userId);
       const userEntry: any = stored?.state;
 
-      const wantsSave = isSaveRequest(text);
-      const wantsCancel = isCancelRequest(text);
+      const wantsSave = isSaveConfirmation(text);
+      const wantsCancel = isCancelConfirmation(text);
       const bareIngest = isBareIngestCommand(text);
       const state = userEntry || {};
       const dataContext = buildStateContext(state);

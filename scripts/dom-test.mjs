@@ -168,7 +168,82 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (target === '/api/me') return json({ userId: 'tg:555', storage: 'file' });
   if (target === '/api/db/sync' && (init.method || 'GET') === 'GET') {
-    return json({ found: true, data: { user: { name: CLOUD_USER, currentWeight: 77, telegramUsername: '@fromcloud' } } });
+    return json({
+      found: true,
+      data: {
+        user: { name: CLOUD_USER, currentWeight: 77, telegramUsername: '@fromcloud' },
+        progressVariants: [
+          {
+            id: 'dom-bench',
+            name: 'Жим штанги лежа',
+            kind: 'strength',
+            aliases: [],
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'dom-run',
+            name: 'Бег 5 км',
+            kind: 'cardio',
+            activity: 'running',
+            paceUnit: 'min_km',
+            aliases: [],
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'dom-empty',
+            name: 'Пустой график',
+            kind: 'strength',
+            aliases: [],
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+        performanceEntries: [
+          {
+            id: 'dom-run-entry-1',
+            variantId: 'dom-run',
+            variantName: 'Бег 5 км',
+            kind: 'cardio',
+            date: domDateKey(1),
+            timeSeconds: 1500,
+            distanceM: 5000,
+            paceSecPerKm: 300,
+            source: 'manual',
+            createdAt: '2026-01-02T00:00:00.000Z',
+          },
+        ],
+        pastWorkouts: [
+          {
+            id: 'dom-workout-1',
+            title: 'Грудь',
+            date: domDateKey(2),
+            startedAt: '2026-01-03T10:00:00.000Z',
+            completedAt: '2026-01-03T11:00:00.000Z',
+            durationMinutes: 60,
+            totalTonnageKg: 800,
+            status: 'completed',
+            source: 'manual',
+            exercises: [
+              {
+                exerciseId: 'dom-ex-bench',
+                name: 'Жим штанги лежа',
+                best1RM: 93.3,
+                sets: [
+                  {
+                    id: 'dom-set-bench-1',
+                    setNumber: 1,
+                    weight: 80,
+                    reps: 5,
+                    timestamp: '2026-01-03T10:10:00.000Z',
+                    calculated1RM: 93.3,
+                    normalizedRepsAt100kg: 4,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
   }
   if (target === '/api/db/sync') return json({ success: true, lastSyncedAt: new Date().toISOString() });
   if (target === '/api/battles') {
@@ -187,6 +262,35 @@ globalThis.fetch = async (url, init = {}) => {
   if (target === '/api/notifications/test') return json({ delivered: true });
   if (target === '/api/nutrition/micronutrients/explain') {
     return json({ explanation: 'Тестовое объяснение готовых цифр без пересчёта.', aiProvider: 'test' });
+  }
+  if (target === '/api/ai/parse-daily') {
+    return json({
+      success: true,
+      found: true,
+      provider: 'test',
+      reply: 'Понял, подготовил запись.',
+      draft: {
+        date: domDateKey(0),
+        meals: [
+          {
+            name: 'Овсянка с бананом',
+            grams: 250,
+            mealType: 'breakfast',
+            calories: 320,
+            protein: 9,
+            fat: 6,
+            carbs: 55,
+            fiber: 6,
+            source: 'estimated',
+            saveToBase: true,
+          },
+        ],
+        sleep: { hours: 7.5, quality: 8, bedtime: '23:30', wakeTime: '07:00' },
+        waterLiters: 2,
+        steps: 9500,
+        weightKg: 77,
+      },
+    });
   }
   return json({});
 };
@@ -424,7 +528,14 @@ if (variantPicker) {
         (button) => !filterLabels.has(button.textContent.trim()),
       ).length
     : 0;
-  check('по клику показываются все графики', variantRows > 1, String(variantRows));
+  check(
+    'в списке графиков только варианты с реальными записями',
+    variantRows === 2 &&
+      String(variantList?.textContent || '').includes('Бег 5 км') &&
+      String(variantList?.textContent || '').includes('Жим штанги лежа') &&
+      !String(variantList?.textContent || '').includes('Пустой график'),
+    `${variantRows}: ${String(variantList?.textContent || '').slice(0, 160)}`,
+  );
 
   const clearButton = variantPicker.parentElement?.querySelector('[aria-label="Очистить"]');
   if (clearButton) {
@@ -646,6 +757,94 @@ if (nutritionSwitched) {
         }
       } else {
         check('есть кнопка добавления добавки', false);
+      }
+    }
+  }
+
+  // 3a-2. Текстовый ввод в «Режиме»: разбор и предпросмотр перед применением.
+  const dailyTextOpen = container.querySelector('#nutrition-ai-open');
+  check('в «Режиме» есть кнопка «Внести текстом»', Boolean(dailyTextOpen));
+  if (dailyTextOpen) {
+    await act(async () => {
+      dailyTextOpen.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+
+    const dailyInput = container.querySelector('#daily-text-entry-input');
+    const dailyParse = container.querySelector('#daily-text-entry-parse');
+    check(
+      'окно текстового ввода открывается',
+      Boolean(dailyInput) && Boolean(dailyParse),
+      text().slice(-200),
+    );
+
+    if (dailyInput && dailyParse) {
+      const textareaSetter = Object.getOwnPropertyDescriptor(
+        window.HTMLTextAreaElement.prototype,
+        'value',
+      ).set;
+      await act(async () => {
+        textareaSetter.call(
+          dailyInput,
+          'Съел овсянку с бананом 250 г, выпил 2 л воды, спал 7,5 ч, прошёл 9500 шагов, вес 77 кг',
+        );
+        dailyInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+      });
+      await act(async () => {
+        dailyParse.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      });
+
+      check(
+        'предпросмотр показывает еду, сон, воду, шаги и вес',
+        text().includes('Овсянка с бананом') &&
+          text().includes('Сохранить «Овсянка с бананом»') &&
+          text().includes('Вода, л') &&
+          text().includes('Шаги') &&
+          text().includes('Вес, кг'),
+        text().slice(-400),
+      );
+
+      const dailyApply = container.querySelector('#daily-text-entry-apply');
+      check('есть кнопка «Применить»', Boolean(dailyApply));
+      if (dailyApply) {
+        await act(async () => {
+          dailyApply.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        });
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 120));
+        });
+
+        const appliedBanner = container.querySelector('#daily-text-applied');
+        check(
+          'после применения показан итог по разделам',
+          Boolean(appliedBanner) &&
+            String(appliedBanner.textContent || '').includes('вода 2 л') &&
+            String(appliedBanner.textContent || '').includes('сон 7.5 ч') &&
+            String(appliedBanner.textContent || '').includes('новых продуктов: 1'),
+          String(appliedBanner?.textContent || text().slice(-200)),
+        );
+        check(
+          'окно закрывается после применения',
+          !container.querySelector('#daily-text-entry-input'),
+        );
+
+        await clickByText('Калории и БЖУ');
+        check(
+          'вода из текста попала в дневник',
+          text().includes('2000 мл'),
+          text().slice(-300),
+        );
+        await clickByText('Приемы пищи');
+        check(
+          'новое блюдо попало в приёмы пищи',
+          text().includes('Овсянка с бананом'),
+          text().slice(-300),
+        );
       }
     }
   }

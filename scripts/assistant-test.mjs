@@ -405,5 +405,178 @@ check(
   JSON.stringify(compositeContextMeal),
 );
 
+/* ---------- 9. Свободный дневной текст: вода, подтверждение, новый продукт ---------- */
+check(
+  'вода «1,5 л» распознаётся',
+  ingest.parseWaterLiters('выпил 1,5 л воды') === 1.5,
+  String(ingest.parseWaterLiters('выпил 1,5 л воды')),
+);
+check(
+  'вода «500 мл» переводится в литры',
+  ingest.parseWaterLiters('500 мл воды') === 0.5,
+  String(ingest.parseWaterLiters('500 мл воды')),
+);
+check(
+  'молоко не считается водой',
+  ingest.parseWaterLiters('выпил 1,5 л молока') === undefined,
+  String(ingest.parseWaterLiters('выпил 1,5 л молока')),
+);
+check(
+  '«да» и «всё верно» подтверждают запись',
+  ingest.isSaveConfirmation('да') &&
+    ingest.isSaveConfirmation('всё верно') &&
+    ingest.isSaveConfirmation('подходит') &&
+    ingest.isSaveConfirmation('внеси'),
+);
+check(
+  '«нет» и «неверно» отменяют запись',
+  ingest.isCancelConfirmation('нет') &&
+    ingest.isCancelConfirmation('неверно') &&
+    ingest.isCancelConfirmation('отмена'),
+);
+check(
+  'вопрос не считается подтверждением',
+  !ingest.isSaveConfirmation('да?'),
+);
+
+const freeMeals = ingest.heuristicMeals('овсянка 80 г и два яйца', [], { requireHint: false });
+const freeOats = freeMeals.find((meal) => /овсян/i.test(meal.name));
+const freeEggs = freeMeals.find((meal) => /яйц/i.test(meal.name));
+check(
+  'еда без слова «съел» распознаётся с граммовкой',
+  freeOats?.grams === 80 && freeEggs?.grams === 110,
+  JSON.stringify(freeMeals),
+);
+
+const dailyUserId = 'tg:8888';
+const dailyActions = [
+  {
+    function: 'log_daily',
+    args: {
+      date: today,
+      sleep_hours: 7.5,
+      sleep_quality: 8,
+      water_liters: 2,
+      steps: 9000,
+      weight_kg: 81,
+      meals: [
+        {
+          name: 'Торт наполеон',
+          grams: 150,
+          calories: 450,
+          protein: 6,
+          fat: 25,
+          carbs: 50,
+          meal_type: 'snack',
+        },
+      ],
+    },
+  },
+];
+const emptyDailyState = { user: { id: dailyUserId }, customFoods: [] };
+const dailyPreview = ingest.buildDailyPreview(dailyActions, emptyDailyState, '');
+const previewMeal = dailyPreview.meals.find((meal) => meal.name === 'Торт наполеон');
+check(
+  'черновик содержит еду, сон, воду, шаги и вес',
+  dailyPreview.meals.length === 1 &&
+    dailyPreview.sleep?.hours === 7.5 &&
+    dailyPreview.waterLiters === 2 &&
+    dailyPreview.steps === 9000 &&
+    dailyPreview.weightKg === 81,
+  JSON.stringify(dailyPreview),
+);
+check(
+  'новый продукт помечен как оценка и сохраняется в базу',
+  previewMeal?.source === 'estimated' &&
+    previewMeal?.saveToBase === true &&
+    previewMeal?.calories === 450 &&
+    previewMeal?.protein === 6,
+  JSON.stringify(previewMeal),
+);
+const previewLines = ingest.describeDailyPreview(dailyPreview).join('\n');
+check(
+  'предпросмотр описывает еду, сон, воду, шаги и вес',
+  previewLines.includes('Торт наполеон') &&
+    previewLines.includes('Сон') &&
+    previewLines.includes('Вода') &&
+    previewLines.includes('Шаги') &&
+    previewLines.includes('Вес'),
+  previewLines,
+);
+const confirmText = ingest.pendingReply(['🍽 Торт наполеон']);
+check(
+  'бот предлагает «да/внеси» и «нет/отмена»',
+  confirmText.includes('«да»') &&
+    confirmText.includes('«внеси»') &&
+    confirmText.includes('«нет»') &&
+    confirmText.includes('«отмена»'),
+  confirmText,
+);
+
+const stagedDaily = await ingest.ingestBotTurn({
+  userId: dailyUserId,
+  userName: 'Дневной тест',
+  text: 'Съел торт наполеон 150 г, выпил 2 л воды, спал 7,5 ч, прошёл 9000 шагов, вес 81 кг',
+  actions: dailyActions,
+  wantsSave: false,
+});
+check(
+  'дневные данные ждут подтверждения и показывают новый продукт',
+  stagedDaily.mode === 'staged' &&
+    stagedDaily.preview.some((line) => line.includes('Вода')) &&
+    stagedDaily.preview.some((line) => line.includes('Новые продукты')),
+  JSON.stringify(stagedDaily.preview),
+);
+
+const confirmedDaily = await ingest.ingestBotTurn({
+  userId: dailyUserId,
+  userName: 'Дневной тест',
+  text: 'да',
+  actions: [],
+  wantsSave: true,
+});
+check(
+  'подтверждение «да» сохраняет дневные данные',
+  confirmedDaily.mode === 'applied' &&
+    confirmedDaily.notices.some((line) => line.includes('Вода')) &&
+    confirmedDaily.notices.some((line) => line.includes('Сон')) &&
+    confirmedDaily.notices.some((line) => line.includes('Шаги')) &&
+    confirmedDaily.notices.some((line) => line.includes('Вес')) &&
+    confirmedDaily.notices.some((line) => line.includes('Записано в питание')),
+  JSON.stringify(confirmedDaily.notices),
+);
+
+const dailyStored = await storage.getUserState(dailyUserId);
+const dailyState = dailyStored.state;
+const dailyRecord = dailyState.dailyNutritionRecords.find((record) => record.date === today);
+const learnedDish = dailyState.customFoods.find((food) => food.name === 'Торт наполеон');
+const dailySleep = dailyState.sleepRecords.find((record) => record.date === today);
+check('вода записана в дневной рацион', dailyRecord?.waterMl === 2000, JSON.stringify(dailyRecord?.waterMl));
+check(
+  'новый продукт попал в личную базу с БЖУ на 100 г',
+  learnedDish?.caloriesPer100g === 300 &&
+    learnedDish?.proteinPer100g === 4 &&
+    learnedDish?.fatPer100g === 16.7 &&
+    learnedDish?.carbsPer100g === 33.3 &&
+    learnedDish?.defaultGrams === 150,
+  JSON.stringify(learnedDish),
+);
+check(
+  'сон, шаги и вес применились из того же текста',
+  dailySleep?.durationHours === 7.5 &&
+    dailyState.user.dailySteps?.[today] === 9000 &&
+    dailyState.user.currentWeight === 81,
+  JSON.stringify({
+    sleep: dailySleep?.durationHours,
+    steps: dailyState.user.dailySteps?.[today],
+    weight: dailyState.user.currentWeight,
+  }),
+);
+check(
+  'новый продукт посчитан в дне',
+  dailyRecord?.meals?.some((meal) => meal.name === 'Торт наполеон' && meal.calories === 450),
+  JSON.stringify(dailyRecord?.meals),
+);
+
 console.log(failures === 0 ? '\nОТВЕТЫ И БЛЮДА РАБОТАЮТ' : `\nПРОВАЛОВ: ${failures}`);
 process.exit(failures === 0 ? 0 : 1);

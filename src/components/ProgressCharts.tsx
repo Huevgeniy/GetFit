@@ -480,6 +480,14 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
     return counts;
   }, [bodyMetricList, bodyProfile, user]);
 
+  // В «Прогрессе» выбираем только то, что уже нарисовано на графиках.
+  // Полный реестр упражнений с поиском нужен в форме добавления тренировки,
+  // а здесь пустые варианты только мешают.
+  const chartVariants = useMemo(
+    () => availableVariants.filter((variant) => (variantCounts.get(variant.id) || 0) > 0),
+    [availableVariants, variantCounts],
+  );
+
   const preferredVariant = useMemo(() => {
     const named = resolveProgressVariant(availableVariants, 'Жим штанги лежа');
     if (named && (variantCounts.get(named.id) || 0) > 0) return named;
@@ -561,18 +569,19 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
   }, [isPerformance, performanceMetrics, performanceMetric]);
 
   useEffect(() => {
+    const selectable = chartVariants.length > 0 ? chartVariants : availableVariants;
     if (!selectedVariantId && preferredVariant) {
       setSelectedVariantId(preferredVariant.id);
       return;
     }
     if (
       selectedVariantId &&
-      !availableVariants.some((variant) => variant.id === selectedVariantId) &&
+      !selectable.some((variant) => variant.id === selectedVariantId) &&
       preferredVariant
     ) {
       setSelectedVariantId(preferredVariant.id);
     }
-  }, [availableVariants, preferredVariant, selectedVariantId]);
+  }, [availableVariants, chartVariants, preferredVariant, selectedVariantId]);
 
   useEffect(() => {
     setSelectedPointId(null);
@@ -1134,15 +1143,15 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                     {(selectedVariant && variantCounts.get(selectedVariant.id)) || 0} записей
                   </span>
                 </div>
-                {availableVariants.length > 0 ? (
+                {chartVariants.length > 0 ? (
                   <>
                     <ProgressVariantPicker
-                      variants={availableVariants}
+                      variants={chartVariants}
                       value={variantQuery}
                       selectedVariantId={selectedVariant?.id}
                       onChange={(text) => {
                         setVariantQuery(text);
-                        const resolved = resolveProgressVariant(availableVariants, text);
+                        const resolved = resolveProgressVariant(chartVariants, text);
                         if (resolved) setSelectedVariantId(resolved.id);
                       }}
                       onSelect={(variant) => {
@@ -1154,11 +1163,11 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                       inputId="progress-variant-picker"
                       listId="progress-variant-picker-list"
                       label="Упражнение, кардио или комплекс"
-                      placeholder="Нажмите, чтобы увидеть все графики"
+                      placeholder="Нажмите, чтобы увидеть свои графики"
                     />
                     <p className="mt-1 text-[9px] leading-snug text-slate-500">
-                      Нажмите на поле, чтобы увидеть все графики. Новую тренировку или комплекс
-                      добавьте кнопкой «Внести текстом».
+                      Показываются только графики, по которым уже есть записи. Новую тренировку
+                      или комплекс добавьте кнопкой «Внести текстом».
                     </p>
                   </>
                 ) : (

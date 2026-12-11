@@ -773,6 +773,44 @@ export interface SleepRecord {
   notes?: string;
 }
 
+/** Откуда взялись БЖУ блюда в текстовом вводе «Режима». */
+export type DailyTextMealSource = 'saved' | 'base' | 'estimated';
+
+/** Одно блюдо/продукт, распознанное из текста в «Режиме». */
+export interface DailyTextMealDraft {
+  name: string;
+  grams: number;
+  mealType: LoggedMealItem['mealType'];
+  calories: number;
+  protein: number;
+  fat: number;
+  carbs: number;
+  fiber: number;
+  foodId?: string;
+  source: DailyTextMealSource;
+  /** Новый продукт: после применения сохранить в личную базу. */
+  saveToBase?: boolean;
+}
+
+export interface DailyTextSleepDraft {
+  hours: number;
+  quality: number;
+  bedtime: string;
+  wakeTime: string;
+  notes?: string;
+}
+
+/** Черновик текстового ввода: еда, сон, вода, шаги и вес за день. */
+export interface DailyTextDraft {
+  date: string;
+  meals: DailyTextMealDraft[];
+  sleep?: DailyTextSleepDraft;
+  waterLiters?: number;
+  steps?: number;
+  weightKg?: number;
+  notes?: string;
+}
+
 // Personal Records (личные рекорды и комплексы)
 export interface RecordHistoryItem {
   id: string;

@@ -16,6 +16,9 @@ import crypto from 'node:crypto';
 import type {
   CompletedSet,
   DailyNutritionRecord,
+  DailyTextDraft,
+  DailyTextMealDraft,
+  DailyTextSleepDraft,
   ExerciseLog,
   FoodItem,
   GoalMarathon,
@@ -27,6 +30,7 @@ import type {
 } from '../src/types.ts';
 import { BASE_FOODS_DATABASE } from '../src/data/foodsData.ts';
 import { sanitizeCustomFoods } from '../src/lib/customFoods.ts';
+import { calculateNutritionTargets } from '../src/lib/nutritionTargets.ts';
 import {
   getUserState,
   listCollection,
@@ -83,6 +87,63 @@ function num(value: unknown, fallback = 0): number {
 function numOpt(value: unknown): number | undefined {
   const parsed = num(value, NaN);
   return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+const WORD_NUMBER: Record<string, number> = {
+  полтора: 1.5,
+  один: 1,
+  одна: 1,
+  одно: 1,
+  два: 2,
+  две: 2,
+  три: 3,
+  четыре: 4,
+  пять: 5,
+  шесть: 6,
+  семь: 7,
+  восемь: 8,
+  девять: 9,
+  десять: 10,
+};
+
+/**
+ * Вода из свободного текста. «Выпил 1,5 л воды», «500 мл», «два стакана».
+ * Ищем только рядом со словами о воде, чтобы «молоко 1,5 л» не стало водой.
+ */
+export function parseWaterLiters(text: string): number | undefined {
+  const source = String(text || '').replace(/,/g, '.');
+  const toLiters = (value: number, unit: string): number =>
+    /мл|миллилитр/i.test(unit) ? value / 1000 : value;
+  const otherDrinks = /^\s+(?:молок|сок|чай|кофе|кефир|компот|газиров|напит|бульон|суп|смузи|коктейл)/i;
+
+  const patterns: RegExp[] = [
+    /(?:выпил[аи]?|выпито|пить[её]|вода|воды|жидкост[ьи]|гидратац\w*)[^\d]{0,24}(\d+(?:\.\d+)?)\s*(мл|миллилитр\w*|л|литр\w*)/gi,
+    /(\d+(?:\.\d+)?)\s*(мл|миллилитр\w*|л|литр\w*)\s*(?:воды|жидкост\w*)/gi,
+  ];
+  for (const pattern of patterns) {
+    for (const match of source.matchAll(pattern)) {
+      const tail = source.slice((match.index || 0) + match[0].length, (match.index || 0) + match[0].length + 24);
+      if (otherDrinks.test(tail)) continue;
+      const value = toLiters(Number(match[1]), match[2]);
+      if (Number.isFinite(value) && value > 0) {
+        return Math.round(Math.min(10, value) * 100) / 100;
+      }
+    }
+  }
+
+  const glasses = /(?:выпил[аи]?|пить[её]|вода|воды|жидкост[ьи])[^\d]{0,24}(\d+(?:\.\d+)?|полтора|один|одна|два|две|три|четыре|пять)\s*(?:стакан\w*)/gi;
+  for (const match of source.matchAll(glasses)) {
+    const tail = source.slice((match.index || 0) + match[0].length, (match.index || 0) + match[0].length + 24);
+    if (otherDrinks.test(tail)) continue;
+    const count = Number(match[1]) || WORD_NUMBER[match[1].toLowerCase()] || 0;
+    if (count > 0) return Math.round(Math.min(10, count * 0.25) * 100) / 100;
+  }
+
+  if (/(?:выпил[аи]?|вода|воды|пить[её])[^.!?]{0,16}пол(?:тора)?[-\s]?литр\w*/i.test(source)) {
+    return /полтора/i.test(source) ? 1.5 : 0.5;
+  }
+
+  return undefined;
 }
 
 function hashId(...parts: Array<string | number>): string {
@@ -408,11 +469,13 @@ function emptyNutritionDay(user: UserProfile, day: string): DailyNutritionRecord
     totalFat: 0,
     totalCarbs: 0,
     totalFiber: 0,
+    waterMl: 0,
     targetCalories: targets.calories,
     targetProtein: targets.protein,
     targetFat: targets.fat,
     targetCarbs: targets.carbs,
     targetFiber: targets.fiber,
+    targetWaterMl: calculateNutritionTargets(user).waterMl,
     status: 'open',
   };
 }
@@ -808,11 +871,29 @@ export function parseDishSaveCommand(text: string): BotAction | null {
   };
 }
 
+function gramsNearTextIndex(text: string, index: number, length: number): number | undefined {
+  // Паттерн может совпасть только с корнем слова («овсян» в «овсянка»).
+  // Продлеваем совпадение до конца слова, иначе «ка 80 г» не распознаётся.
+  let wordEnd = index + length;
+  while (wordEnd < text.length && /[A-Za-zА-Яа-яЁё]/.test(text[wordEnd])) wordEnd += 1;
+
+  const after = /^\s*(?:[-—–:])?\s*(\d{2,4})\s*(?:г|гр|грамм)/i.exec(
+    text.slice(wordEnd, wordEnd + 30),
+  );
+  if (after) return Math.max(10, Math.min(1500, Number(after[1])));
+  const before = /(\d{2,4})\s*(?:г|гр|грамм)\s*(?:[-—–:])?\s*$/i.exec(
+    text.slice(Math.max(0, index - 30), index),
+  );
+  if (before) return Math.max(10, Math.min(1500, Number(before[1])));
+  return undefined;
+}
+
 export function heuristicMeals(
   text: string,
   saved: FoodItem[] = [],
+  options: { requireHint?: boolean } = {},
 ): Array<{ name: string; grams: number }> {
-  if (!MEAL_TEXT_HINT.test(text)) return [];
+  if (options.requireHint !== false && !MEAL_TEXT_HINT.test(text)) return [];
   const found: Array<{ name: string; grams: number }> = [];
   const seen = new Set<string>();
 
@@ -829,17 +910,136 @@ export function heuristicMeals(
   }
 
   for (const [pattern, name, defaultGrams] of COMMON_FOOD_PATTERNS) {
-    if (!pattern.test(text) || seen.has(name)) continue;
+    const match = pattern.exec(text);
+    if (!match || seen.has(name)) continue;
     // Базовый продукт уже входит в найденное сохранённое блюдо.
     const coveredByDish = [...savedNames].some((dishName) => pattern.test(dishName));
     if (coveredByDish) continue;
-    const explicit = /(\d{2,4})\s*(?:г|гр|грамм)/i.exec(text);
-    const grams = explicit ? Math.max(10, Math.min(1500, Number(explicit[1]))) : defaultGrams;
+    // Граммовка ищем рядом с конкретным продуктом, а не по всему сообщению:
+    // иначе «овсянка 80 г и два яйца» получит 80 г и для яиц.
+    let grams = gramsNearTextIndex(text, match.index, match[0].length) ?? defaultGrams;
+    if (!gramsNearTextIndex(text, match.index, match[0].length) && /яйц|яиц/i.test(name)) {
+      const countMatch =
+        /(?:^|[\s,;])(\d{1,2}|полтора|один|одна|два|две|три|четыре|пять|шесть)\s*(?:шт\.?\s*)?(?:яйц|яиц)/i.exec(
+          text,
+        );
+      const count = countMatch
+        ? Number(countMatch[1]) || WORD_NUMBER[countMatch[1].toLowerCase()] || 0
+        : 0;
+      if (count > 0) grams = Math.round(count * 55);
+    }
     found.push({ name, grams });
     seen.add(name);
     if (found.length >= 6) break;
   }
   return found;
+}
+
+/* ------------------------------------------------------------------ */
+/* Черновик дневного текста (питание, сон, вода, шаги, вес)            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Структурированный предпросмотр дневных данных из текста.
+ * Ничего не сохраняет: клиент «Режима» показывает его и ждёт «Применить».
+ */
+export function buildDailyPreview(
+  actions: BotAction[],
+  state: StoredState,
+  rawText = '',
+  defaultDate = localDayKey(),
+): DailyTextDraft {
+  const aggregate = aggregateActions(actions);
+  const days = [...aggregate.dailyByDay.keys()].sort();
+  const day = days[0] || defaultDate;
+  const bucket = aggregate.dailyByDay.get(day);
+  const dishes = savedFoods(state);
+  const draft: DailyTextDraft = { date: day, meals: [] };
+  if (!bucket) return draft;
+
+  for (const raw of bucket.meals) {
+    const name = String(raw?.name || raw?.dish || '').trim();
+    if (!name) continue;
+    const savedDish = findSavedDish(name, dishes);
+    const grams = resolveMealGrams(raw, savedDish, rawText);
+    const mealType = ['breakfast', 'lunch', 'dinner', 'snack'].includes(String(raw?.meal_type))
+      ? (raw.meal_type as LoggedMealItem['mealType'])
+      : mealTypeForNow();
+    const macros = mealMacros(raw, grams, dishes);
+    const source: DailyTextMealDraft['source'] = savedDish
+      ? 'saved'
+      : findFood(name)
+        ? 'base'
+        : 'estimated';
+    draft.meals.push({
+      name,
+      grams,
+      mealType,
+      calories: macros.calories,
+      protein: macros.protein,
+      fat: macros.fat,
+      carbs: macros.carbs,
+      fiber: macros.fiber,
+      foodId: macros.foodId,
+      source,
+      saveToBase: source === 'estimated',
+    });
+  }
+
+  if (bucket.sleepHours !== undefined) {
+    const hours = round1(Math.max(0, Math.min(24, bucket.sleepHours)));
+    const quality =
+      bucket.sleepQuality ??
+      (hours >= 8 ? 9 : hours >= 7 ? 8 : hours >= 6 ? 6 : 4);
+    const bedtime = bucket.bedtime || '23:30';
+    const wakeTime = bucket.wakeTime || addHoursToTime(bedtime, hours);
+    const sleep: DailyTextSleepDraft = { hours, quality, bedtime, wakeTime };
+    if (bucket.sleepNotes) sleep.notes = String(bucket.sleepNotes);
+    draft.sleep = sleep;
+  }
+  if (bucket.waterLiters !== undefined) {
+    draft.waterLiters = round1(Math.max(0, bucket.waterLiters));
+  }
+  if (bucket.steps !== undefined) draft.steps = Math.max(0, Math.round(bucket.steps));
+  if (bucket.weightKg !== undefined) draft.weightKg = round1(Math.max(0, bucket.weightKg));
+  if (bucket.notes) draft.notes = String(bucket.notes).slice(0, 300);
+  return draft;
+}
+
+/** Текстовые строки для предпросмотра в боте и для отладки. */
+export function describeDailyPreview(preview: DailyTextDraft): string[] {
+  const lines: string[] = [];
+  for (const meal of preview.meals) {
+    const macros = `${meal.calories} ккал · Б ${meal.protein} / Ж ${meal.fat} / У ${meal.carbs}`;
+    const note =
+      meal.source === 'estimated'
+        ? ' — БЖУ средние, сохраню продукт в базу'
+        : meal.source === 'saved'
+          ? ' — из моих блюд'
+          : ' — из базы продуктов';
+    lines.push(`🍽 ${meal.name}: ${meal.grams} г, ${macros}${note}`);
+  }
+  if (preview.sleep) {
+    lines.push(
+      `😴 Сон: ${preview.sleep.hours} ч, качество ${preview.sleep.quality}/10 (${preview.sleep.bedtime}–${preview.sleep.wakeTime})`,
+    );
+  }
+  if (preview.waterLiters !== undefined) lines.push(`💧 Вода за день: ${preview.waterLiters} л`);
+  if (preview.steps !== undefined) lines.push(`👟 Шаги: ${formatNumber(preview.steps)}`);
+  if (preview.weightKg !== undefined) lines.push(`⚖️ Вес: ${preview.weightKg} кг`);
+  return lines;
+}
+
+function resolveMealGrams(
+  raw: Record<string, any>,
+  savedDish: FoodItem | null,
+  rawText: string,
+): number {
+  const explicitGrams = numOpt(raw?.grams ?? raw?.weight ?? raw?.amount);
+  const gramsFromText = savedDish ? gramsNearDish(rawText, savedDish) : undefined;
+  return savedDish
+    ? Math.max(1, Math.round(gramsFromText ?? savedDish.defaultGrams ?? explicitGrams ?? 100))
+    : Math.max(1, Math.round(explicitGrams ?? 100));
 }
 
 function applyMeals(state: StoredState, day: string, meals: any[], notices: string[], rawText = '') {
@@ -854,32 +1054,57 @@ function applyMeals(state: StoredState, day: string, meals: any[], notices: stri
 
   const dishes = savedFoods(state);
   const added: string[] = [];
+  const learned: string[] = [];
   for (const raw of meals) {
     const name = String(raw?.name || raw?.dish || '').trim();
     if (!name) continue;
     const savedDish = findSavedDish(name, dishes);
     // Для сохранённого блюда доверяем граммовке из сообщения, а не оценке ИИ:
     // если человек не назвал вес, подставляем привычную порцию блюда.
-    const explicitGrams = numOpt(raw?.grams ?? raw?.weight ?? raw?.amount);
-    const gramsFromText = savedDish ? gramsNearDish(rawText, savedDish) : undefined;
-    const grams = savedDish
-      ? Math.max(1, Math.round(gramsFromText ?? savedDish.defaultGrams ?? explicitGrams ?? 100))
-      : Math.max(1, Math.round(explicitGrams ?? 100));
+    const grams = resolveMealGrams(raw, savedDish, rawText);
     const mealType = ['breakfast', 'lunch', 'dinner', 'snack'].includes(String(raw?.meal_type))
       ? (raw.meal_type as LoggedMealItem['mealType'])
       : mealTypeForNow();
     const macros = mealMacros(raw, grams, dishes);
+    let foodId = macros.foodId;
+
+    // Новый продукт/блюдо: БЖУ уже оценены или названы человеком. Сохраняем
+    // в личную базу, чтобы в следующий раз не оценивать заново.
+    if (!foodId && name.length >= 2) {
+      const factor = 100 / grams;
+      const dish: FoodItem = {
+        id: `dish_${hashId('dish', normalizeName(name))}`,
+        name,
+        category: 'custom',
+        caloriesPer100g: Math.max(0, Math.round(macros.calories * factor)),
+        proteinPer100g: Math.max(0, round1(macros.protein * factor)),
+        fatPer100g: Math.max(0, round1(macros.fat * factor)),
+        carbsPer100g: Math.max(0, round1(macros.carbs * factor)),
+        fiberPer100g: Math.max(0, round1(macros.fiber * factor)),
+        userAdded: true,
+        timesLogged: 1,
+        defaultGrams: grams,
+      };
+      dishes.push(dish);
+      foodId = dish.id;
+      learned.push(
+        `🆕 «${name}» — ${grams} г, ~${macros.calories} ккал ` +
+          `(Б ${macros.protein} / Ж ${macros.fat} / У ${macros.carbs}). ` +
+          'БЖУ сохранил в личную базу — дальше буду считать по ним.',
+      );
+    }
+
     const id = `meal_tg_${day}_${hashId(name.toLowerCase(), grams, mealType)}`;
     if (record.meals.some((meal) => meal.id === id)) continue;
-    if (macros.foodId) {
+    if (foodId) {
       const stored = Array.isArray(state.customFoods)
-        ? state.customFoods.find((food: FoodItem) => food?.id === macros.foodId)
+        ? state.customFoods.find((food: FoodItem) => food?.id === foodId)
         : undefined;
       if (stored) stored.timesLogged = (stored.timesLogged || 0) + 1;
     }
     record.meals.push({
       id,
-      foodId: macros.foodId,
+      foodId,
       name,
       grams,
       calories: macros.calories,
@@ -893,8 +1118,12 @@ function applyMeals(state: StoredState, day: string, meals: any[], notices: stri
     added.push(`${name}${grams ? ` ${grams} г` : ''}`);
   }
 
-  if (added.length === 0) return;
+  if (added.length === 0) {
+    state.customFoods = dishes;
+    return;
+  }
 
+  state.customFoods = dishes;
   record.totalCalories = record.meals.reduce((sum, meal) => sum + meal.calories, 0);
   record.totalProtein = round1(record.meals.reduce((sum, meal) => sum + meal.protein, 0));
   record.totalFat = round1(record.meals.reduce((sum, meal) => sum + meal.fat, 0));
@@ -908,6 +1137,7 @@ function applyMeals(state: StoredState, day: string, meals: any[], notices: stri
   record.targetFiber = targets.fiber;
 
   notices.push(`🍽 Записано в питание: ${added.join(', ')} (${record.totalCalories} ккал за день)`);
+  notices.push(...learned);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1602,9 +1832,22 @@ async function applyAggregate(
     }
 
     if (bucket.waterLiters !== undefined) {
+      state.dailyNutritionRecords = Array.isArray(state.dailyNutritionRecords)
+        ? state.dailyNutritionRecords
+        : [];
+      let nutrition = state.dailyNutritionRecords.find((item: any) => item?.date === day);
+      if (!nutrition) {
+        nutrition = emptyNutritionDay(user, day);
+        state.dailyNutritionRecords.unshift(nutrition);
+      }
+      nutrition.waterMl = Math.round(Math.max(0, bucket.waterLiters) * 1000);
+      if (!nutrition.targetWaterMl) {
+        nutrition.targetWaterMl = calculateNutritionTargets(user).waterMl;
+      }
       savedMetricKeys.add(`вода|${day}`);
       await saveCustomMetric(userId, { name: 'Вода', value: round1(bucket.waterLiters), unit: 'л', category: 'nutrition_supps' }, day, notices);
       hasMeaningfulData = true;
+      notices.push(`💧 Вода за день: ${round1(bucket.waterLiters)} л.`);
     }
   }
 
@@ -1769,6 +2012,17 @@ export async function ingestBotTurn(options: IngestTurnOptions): Promise<IngestT
         createdAt: new Date().toISOString(),
       };
       preview = describeActions(dataActions);
+      const dailyDraft = buildDailyPreview(dataActions, state, options.text);
+      const estimated = dailyDraft.meals.filter((meal) => meal.source === 'estimated');
+      if (estimated.length > 0) {
+        preview.push('🆕 Новые продукты — БЖУ оценены по средним данным:');
+        for (const meal of estimated) {
+          preview.push(
+            `   • ${meal.name}: ${meal.grams} г, ~${meal.calories} ккал ` +
+              `(Б ${meal.protein} / Ж ${meal.fat} / У ${meal.carbs}). После «внеси» сохраню в базу.`,
+          );
+        }
+      }
       mode = 'staged';
     }
   }
@@ -1806,11 +2060,42 @@ export async function clearPendingActions(userId: string): Promise<boolean> {
   return true;
 }
 
+/** Явная просьба сохранить данные: «внеси», «запиши», «сохрани», «да». */
+export function isSaveConfirmation(text: string): boolean {
+  const normalized = text.trim().toLowerCase().replace(/[.!]+$/g, '');
+  if (!normalized || normalized.includes('?')) return false;
+  if (/^(да|ок|окей|верно|точно|ага|подходит|правильно|давай|сохраняй|внеси|внести)$/.test(normalized)) {
+    return true;
+  }
+  if (/^(всё|все)\s+(верно|правильно|подходит|так)$/.test(normalized)) return true;
+  return /(^|[\s,.!])(внеси|внесите|запиши|запишите|сохрани|сохраните|зафиксируй|зафиксируйте|добавь|добавьте|обнови|обновите|внести|записать|сохранить)(?=[\s,.!]|$)/i.test(
+    normalized,
+  );
+}
+
+/** Отказ от предпросмотра: «нет», «неверно», «отмена». */
+export function isCancelConfirmation(text: string): boolean {
+  return /^(нет|неверно|неправильно|не так|не надо|не сохраняй|не записывай|отмена|отмени|отменить|забудь|удали)([\s,.!]|$)/i.test(
+    text.trim(),
+  );
+}
+
+/** Голое «внеси»/«да» без данных: не тратим запрос к ИИ, просто сохраняем черновик. */
+export function isBareIngestCommand(text: string): boolean {
+  return /^(внеси|внесите|запиши|запишите|сохрани|сохраните|зафиксируй|зафиксируйте|сохраняй|внести|записать|сохранить|да|ок|окей|верно|точно|ага|подходит|правильно|давай|всё верно|все верно)$/i.test(
+    text.trim().replace(/[.!]+$/g, ''),
+  );
+}
+
 /**
  * Текст-подтверждение для предпросмотра. Отдельно, чтобы бот не сохранял
  * данные, которые ИИ распознал с ошибкой.
  */
 export function pendingReply(preview: string[]): string {
   if (preview.length === 0) return '';
-  return `Понял, подготовил запись:\n${preview.join('\n')}\n\nЕсли всё верно, напиши «внеси» — сохраню во все разделы.`;
+  return (
+    `Понял, подготовил запись:\n${preview.join('\n')}\n\n` +
+    'Всё верно? Напиши «да» или «внеси» — сохраню во все разделы.\n' +
+    'Если что-то не так — напиши «нет» или «отмена», ничего не сохраню.'
+  );
 }

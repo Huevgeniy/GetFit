@@ -31,6 +31,7 @@ import {
 import { 
   UserProfile, 
   DailyNutritionRecord, 
+  DailyTextDraft,
   LoggedMealItem, 
   FoodItem, 
   SleepRecord, 
@@ -42,6 +43,7 @@ import { apiFetch } from '../lib/api';
 import { localDayKey, parseLocalDayKey } from '../lib/date';
 import { ACTIVITY_LEVELS, calculateNutritionTargets } from '../lib/nutritionTargets';
 import { MicronutrientsView } from './MicronutrientsView';
+import { DailyTextEntryModal } from './DailyTextEntryModal';
 
 const MEAL_TYPE_LABELS: Record<LoggedMealItem['mealType'], string> = {
   breakfast: 'Завтрак',
@@ -162,6 +164,10 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
   // AI cross analysis state
   const [aiAnalysisLoading, setAiAnalysisLoading] = useState(false);
   const [aiAnalysisResult, setAiAnalysisResult] = useState<string | null>(null);
+
+  // Свободный текстовый ввод: еда, сон, вода, шаги и вес.
+  const [isDailyTextOpen, setIsDailyTextOpen] = useState(false);
+  const [dailyTextApplied, setDailyTextApplied] = useState('');
 
   // Merge base foods + custom foods. Повторы id/названий не допускаем:
   // одинаковые React-ключи ломают перерисовку списка при фильтрации.
@@ -588,6 +594,152 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
     setTimeout(() => setSleepLoggedToday(false), 3000);
   };
 
+  /**
+   * Применяет черновик текстового ввода к выбранному дню.
+   * Новые продукты сохраняются в личную базу с БЖУ на 100 г.
+   */
+  const applyDailyTextDraft = (draft: DailyTextDraft) => {
+    const day = draft.date || selectedDate;
+    const existing = dailyRecords.find(record => record.date === day);
+    const baseRecord: DailyNutritionRecord = existing || {
+      date: day,
+      meals: [],
+      totalCalories: 0,
+      totalProtein: 0,
+      totalFat: 0,
+      totalCarbs: 0,
+      totalFiber: 0,
+      waterMl: 0,
+      targetCalories: calculatedTargets.calories,
+      targetProtein: calculatedTargets.protein,
+      targetFat: calculatedTargets.fat,
+      targetCarbs: calculatedTargets.carbs,
+      targetFiber: calculatedTargets.fiber,
+      targetWaterMl: calculatedTargets.waterMl,
+      status: 'open',
+    };
+
+    const now = Date.now();
+    const newMeals: LoggedMealItem[] = draft.meals.map((meal, index) => {
+      const grams = Math.max(1, Math.round(Number(meal.grams) || 100));
+      const per100Factor = 100 / grams;
+      const macros = {
+        calories: Math.max(0, Math.round(Number(meal.calories) || 0)),
+        protein: Math.max(0, round1(Number(meal.protein) || 0)),
+        fat: Math.max(0, round1(Number(meal.fat) || 0)),
+        carbs: Math.max(0, round1(Number(meal.carbs) || 0)),
+        fiber: Math.max(0, round1(Number(meal.fiber) || 0)),
+      };
+
+      if (meal.saveToBase && meal.source === 'estimated') {
+        onSaveCustomFood({
+          id: `custom_ai_${now}_${index}`,
+          name: meal.name,
+          category: 'custom',
+          caloriesPer100g: Math.round(macros.calories * per100Factor),
+          proteinPer100g: round1(macros.protein * per100Factor),
+          fatPer100g: round1(macros.fat * per100Factor),
+          carbsPer100g: round1(macros.carbs * per100Factor),
+          fiberPer100g: round1(macros.fiber * per100Factor),
+          defaultGrams: grams,
+          userAdded: true,
+          timesLogged: 1,
+        });
+      }
+
+      return {
+        id: `meal_ai_${day}_${now}_${index}`,
+        foodId: meal.foodId,
+        name: meal.name,
+        grams,
+        ...macros,
+        mealType: meal.mealType,
+        timestamp: new Date().toISOString(),
+      };
+    });
+
+    const meals = [...(baseRecord.meals || []), ...newMeals];
+    const totals = {
+      totalCalories: meals.reduce((sum, meal) => sum + meal.calories, 0),
+      totalProtein: round1(meals.reduce((sum, meal) => sum + meal.protein, 0)),
+      totalFat: round1(meals.reduce((sum, meal) => sum + meal.fat, 0)),
+      totalCarbs: round1(meals.reduce((sum, meal) => sum + meal.carbs, 0)),
+      totalFiber: round1(meals.reduce((sum, meal) => sum + meal.fiber, 0)),
+    };
+
+    const updatedRecord: DailyNutritionRecord = {
+      ...baseRecord,
+      meals,
+      ...totals,
+      targetCalories: calculatedTargets.calories,
+      targetProtein: calculatedTargets.protein,
+      targetFat: calculatedTargets.fat,
+      targetCarbs: calculatedTargets.carbs,
+      targetFiber: calculatedTargets.fiber,
+      targetWaterMl: calculatedTargets.waterMl,
+      ...(draft.waterLiters !== undefined
+        ? { waterMl: Math.max(0, Math.round(draft.waterLiters * 1000)) }
+        : {}),
+      ...(draft.weightKg !== undefined ? { morningWeightKg: draft.weightKg } : {}),
+    };
+
+    const recordExists = dailyRecords.some(record => record.date === day);
+    onUpdateDailyRecords(
+      recordExists
+        ? dailyRecords.map(record => (record.date === day ? updatedRecord : record))
+        : [updatedRecord, ...dailyRecords],
+    );
+
+    if (draft.sleep) {
+      const hours = Math.max(0, Math.min(24, round1(draft.sleep.hours)));
+      const quality = Math.max(1, Math.min(10, Math.round(draft.sleep.quality || 8)));
+      const existingSleep = sleepRecords.find(record => record.date === day);
+      const sleepRecord: SleepRecord = {
+        id: existingSleep?.id || `sleep_ai_${now}`,
+        date: day,
+        bedtime: draft.sleep.bedtime || '23:30',
+        wakeTime: draft.sleep.wakeTime || '07:30',
+        durationHours: hours,
+        qualityScore: quality,
+        feeling: hours >= 7 ? 'rested' : hours >= 6 ? 'normal' : 'exhausted',
+        notes: draft.sleep.notes || existingSleep?.notes,
+      };
+      onUpdateSleepRecords(
+        existingSleep
+          ? sleepRecords.map(record => (record.date === day ? sleepRecord : record))
+          : [sleepRecord, ...sleepRecords],
+      );
+    }
+
+    const userPatch: Partial<UserProfile> = {};
+    if (draft.steps !== undefined) {
+      userPatch.dailySteps = {
+        ...(user.dailySteps || {}),
+        [day]: Math.max(0, Math.min(100000, Math.round(draft.steps))),
+      };
+    }
+    if (draft.weightKg !== undefined) {
+      userPatch.currentWeight = draft.weightKg;
+      setMorningWeightInput(draft.weightKg);
+    }
+    if (Object.keys(userPatch).length > 0) onUpdateUser(userPatch);
+
+    setSelectedDate(day);
+
+    const parts: string[] = [];
+    if (newMeals.length > 0) {
+      parts.push(`${newMeals.length} блюд(а) в питание`);
+      const savedCount = draft.meals.filter(meal => meal.saveToBase && meal.source === 'estimated').length;
+      if (savedCount > 0) parts.push(`новых продуктов: ${savedCount}`);
+    }
+    if (draft.sleep) parts.push(`сон ${round1(draft.sleep.hours)} ч`);
+    if (draft.waterLiters !== undefined) parts.push(`вода ${round1(draft.waterLiters)} л`);
+    if (draft.steps !== undefined) parts.push(`шаги ${Math.round(draft.steps).toLocaleString('ru-RU')}`);
+    if (draft.weightKg !== undefined) parts.push(`вес ${draft.weightKg} кг`);
+    setDailyTextApplied(`Применено за ${day}: ${parts.join(' · ') || 'без изменений'}.`);
+    setTimeout(() => setDailyTextApplied(''), 6000);
+  };
+
   // Deep AI Cross-module analysis
   const handleRunAiCrossAnalysis = async () => {
     setAiAnalysisLoading(true);
@@ -821,6 +973,36 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Свободный ввод: одно поле вместо ручного заполнения разделов */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/25 bg-emerald-950/20 px-3 py-2.5">
+        <div className="flex items-start gap-2 text-[11px] leading-snug text-slate-300">
+          <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+          <span>
+            <strong className="text-slate-100">Опишите день словами.</strong> ИИ разложит еду,
+            сон, воду, шаги и вес по разделам — вы проверите и примените.
+          </span>
+        </div>
+        <button
+          type="button"
+          id="nutrition-ai-open"
+          onClick={() => setIsDailyTextOpen(true)}
+          className="flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-[11px] font-bold text-slate-950 transition-colors hover:bg-emerald-400"
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          Внести текстом
+        </button>
+      </div>
+
+      {dailyTextApplied && (
+        <div
+          id="daily-text-applied"
+          className="flex items-start gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/30 px-3 py-2 text-[11px] text-emerald-200"
+        >
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{dailyTextApplied}</span>
+        </div>
+      )}
 
       {/* Morning weigh-in reminder hint */}
       <div className="bg-[#0e141b] border border-[#1b2533] rounded-xl p-2.5 flex items-start gap-2.5 text-[11px] text-slate-400">
@@ -1948,6 +2130,14 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
           </div>
         </div>
       )}
+      <DailyTextEntryModal
+        isOpen={isDailyTextOpen}
+        onClose={() => setIsDailyTextOpen(false)}
+        date={selectedDate}
+        user={user}
+        customFoods={customFoods}
+        onApply={applyDailyTextDraft}
+      />
     </div>
   );
 };
