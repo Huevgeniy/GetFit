@@ -50,11 +50,13 @@ postgresql://postgres.abcdefgh:ТВОЙ_ПАРОЛЬ@aws-0-eu-central-1.pooler.s
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | токен от @BotFather |
 | `GROQ_API_KEY` | ключ Groq (`gsk_...`) |
+| `DEEPSEEK_API_KEY` | резервный ключ DeepSeek (`sk-...`), также нужен для распознавания фото InBody |
 | `DATABASE_URL` | строка Session pooler из шага 1 |
 | `APP_URL` | публичный адрес сервиса, например `https://getfit-kqhi.onrender.com` |
 
    `SESSION_SECRET` и `TELEGRAM_WEBHOOK_SECRET` Render сгенерирует автоматически — трогать не нужно.
    `GEMINI_API_KEY` можно не заполнять (из России Gemini API недоступен, основной провайдер — Groq).
+   `DEEPSEEK_API_KEY` страхует Groq/Gemini и включает распознавание фото InBody через `deepseek-flash`.
 
 3. Нажми **Apply** и дождись окончания сборки (первый билд ~2-3 минуты).
 

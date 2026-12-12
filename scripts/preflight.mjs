@@ -89,6 +89,14 @@ else {
 if (env('GEMINI_API_KEY')) {
   notes.push('GEMINI_API_KEY задан: это резервный провайдер. Из части сетей Gemini отвечает «location is not supported» — тогда работает Groq');
 }
+if (env('DEEPSEEK_API_KEY')) {
+  notes.push('DEEPSEEK_API_KEY задан: третий текстовый провайдер и Vision для InBody (deepseek-flash)');
+} else if (!env('GEMINI_API_KEY')) {
+  warn(
+    'распознавание фото InBody недоступно',
+    'задай GEMINI_API_KEY или DEEPSEEK_API_KEY — иначе останется только ручной ввод',
+  );
+}
 
 // --- Публичный адрес ---
 const appUrl = env('APP_URL');

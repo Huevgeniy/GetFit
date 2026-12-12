@@ -73,11 +73,12 @@ Numbers. Прямая запись в Google Sheets требует OAuth, поэ
 | `TELEGRAM_BOT_TOKEN` | бот, проверка initData, уведомления |
 | `GROQ_API_KEY` | основной ИИ-провайдер (бесплатный) |
 | `GEMINI_API_KEY` | резервный ИИ-провайдер (недоступен из РФ) |
+| `DEEPSEEK_API_KEY` | третий ИИ-провайдер и Vision для InBody, если бесплатные не ответили |
 | `APP_URL` | публичный адрес Mini App (для webhook и ссылок-приглашений) |
 | `DATABASE_URL` | Postgres/Supabase. Без него — локальный JSON-файл |
 | `SESSION_SECRET` | подпись сессий (если пусто — выводится из токена бота) |
 | `TELEGRAM_WEBHOOK_SECRET` | проверка, что webhook зовёт именно Telegram |
-| `GROQ_MODEL` / `GEMINI_MODEL` | переопределение модели (по умолчанию `qwen/qwen3.8-27b`, `gemini-flash-latest`) |
+| `GROQ_MODEL` / `GEMINI_MODEL` / `DEEPSEEK_MODEL` | переопределение модели (по умолчанию `qwen/qwen3.8-27b`, `gemini-flash-latest`, `deepseek-flash`) |
 
 ## Команды
 

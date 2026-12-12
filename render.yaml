@@ -23,6 +23,10 @@ services:
         sync: false
       - key: GROQ_API_KEY
         sync: false
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: DEEPSEEK_MODEL
+        value: deepseek-flash
       # Строка подключения Supabase (Session pooler, порт 5432)
       - key: DATABASE_URL
         sync: false

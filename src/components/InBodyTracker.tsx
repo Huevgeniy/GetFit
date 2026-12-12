@@ -22,6 +22,105 @@ import { InBodyRecord, UserProfile } from '../types';
 import { apiFetch } from '../lib/api';
 import { localDayKey } from '../lib/date';
 
+const MAX_SCAN_SIDE = 2000;
+const MAX_SCAN_BYTES = 20 * 1024 * 1024;
+const SCAN_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
+
+const readFileAsDataUrl = (blob: Blob): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Не удалось прочитать файл.'));
+    reader.readAsDataURL(blob);
+  });
+
+const fileExtension = (name: string): string =>
+  name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
+
+const isHeicFile = (file: File): boolean =>
+  /^image\/hei[cf]/i.test(file.type) || ['heic', 'heif'].includes(fileExtension(file.name));
+
+const mimeFromFile = (file: File): string => {
+  if (file.type) return file.type.toLowerCase();
+  const extension = fileExtension(file.name);
+  if (extension === 'png') return 'image/png';
+  if (extension === 'webp') return 'image/webp';
+  if (extension === 'gif') return 'image/gif';
+  if (extension === 'heic' || extension === 'heif') return 'image/heic';
+  return 'image/jpeg';
+};
+
+const formatFileSize = (bytes: number): string => {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+  return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
+};
+
+/**
+ * Готовит фото к отправке: HEIC переводит в JPEG, большие снимки уменьшает.
+ * Так 4:3-фото с телефона не упирается в лимит запроса и не теряет текст.
+ */
+async function prepareScanImage(file: File): Promise<{ dataUrl: string; mimeType: string }> {
+  if (file.size > MAX_SCAN_BYTES) {
+    throw new Error('Файл больше 20 МБ. Выбери фото меньшего размера или сделай скриншот.');
+  }
+
+  let source: Blob = file;
+  let mimeType = mimeFromFile(file);
+
+  if (isHeicFile(file)) {
+    try {
+      const heic2any = (await import('heic2any')).default;
+      const converted = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.9 });
+      source = Array.isArray(converted) ? converted[0] : converted;
+      mimeType = 'image/jpeg';
+    } catch {
+      throw new Error('Не удалось открыть HEIC/HEIF. Пересохрани фото в JPEG или сделай скриншот.');
+    }
+  }
+
+  if (!SCAN_MIME_TYPES.has(mimeType)) {
+    throw new Error('Поддерживаются фото JPG, PNG, WebP и HEIC. Другие форматы не открываются.');
+  }
+
+  let bitmap: ImageBitmap;
+  try {
+    try {
+      bitmap = await createImageBitmap(source, { imageOrientation: 'from-image' });
+    } catch {
+      bitmap = await createImageBitmap(source);
+    }
+  } catch {
+    throw new Error('Не удалось открыть изображение. Попробуй другой файл или сделай скриншот.');
+  }
+
+  const scale = Math.min(1, MAX_SCAN_SIDE / Math.max(bitmap.width, bitmap.height));
+  const needsResize = scale < 1 || source.size > 1.5 * 1024 * 1024;
+  if (!needsResize) {
+    bitmap.close?.();
+    return { dataUrl: await readFileAsDataUrl(source), mimeType };
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = canvas.getContext('2d');
+  if (!context) {
+    bitmap.close?.();
+    throw new Error('Браузер не смог подготовить изображение.');
+  }
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+
+  return { dataUrl: canvas.toDataURL('image/jpeg', 0.9), mimeType: 'image/jpeg' };
+}
+
 interface InBodyTrackerProps {
   records: InBodyRecord[];
   user: UserProfile;
@@ -52,6 +151,11 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
 
   // AI Scan State
   const [scanImageBase64, setScanImageBase64] = useState<string | null>(null);
+  const [scanImageMeta, setScanImageMeta] = useState<{
+    name: string;
+    size: number;
+    mimeType: string;
+  } | null>(null);
   const [scanText, setScanText] = useState<string>('');
 
   const latestRecord = records[0] || null;
@@ -99,15 +203,24 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
     confetti({ particleCount: 60, spread: 60 });
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      setScanImageBase64(reader.result as string);
-    };
-    reader.readAsDataURL(file);
+    setScanError(null);
+    try {
+      const prepared = await prepareScanImage(file);
+      setScanImageBase64(prepared.dataUrl);
+      setScanImageMeta({
+        name: file.name,
+        size: file.size,
+        mimeType: prepared.mimeType,
+      });
+    } catch (error: any) {
+      setScanImageBase64(null);
+      setScanImageMeta(null);
+      setScanError(error?.message || 'Не удалось подготовить изображение.');
+    }
   };
 
   const handleAiScanSubmit = async () => {
@@ -122,6 +235,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           imageBase64: scanImageBase64,
+          mimeType: scanImageMeta?.mimeType || 'image/jpeg',
           text: scanText,
           userProfile: user,
         }),
@@ -565,18 +679,37 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
                 <span className="text-xs text-slate-200 font-semibold block">
                   {scanImageBase64 ? 'Фото выбрано (нажми для смены)' : 'Выбрать фото или скриншот'}
                 </span>
-                <span className="text-[10px] text-slate-500 block mt-0.5">JPG, PNG, HEIC</span>
+                <span className="text-[10px] text-slate-500 block mt-0.5">
+                  JPG, PNG, WebP, HEIC
+                </span>
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif"
                   onChange={handleFileUpload}
                   className="hidden"
                 />
               </label>
 
               {scanImageBase64 && (
-                <div className="relative rounded-lg overflow-hidden max-h-36 border border-emerald-500/40">
-                  <img src={scanImageBase64} alt="InBody Preview" className="w-full h-full object-cover" />
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-center rounded-lg border border-emerald-500/40 bg-black/40 p-2">
+                    <img
+                      src={scanImageBase64}
+                      alt="InBody Preview"
+                      className="max-h-52 w-auto max-w-full object-contain"
+                    />
+                  </div>
+                  {scanImageMeta && (
+                    <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
+                      <span className="truncate" title={scanImageMeta.name}>
+                        {scanImageMeta.name}
+                      </span>
+                      <span className="shrink-0 font-mono">
+                        {formatFileSize(scanImageMeta.size)} ·{' '}
+                        {scanImageMeta.mimeType.replace('image/', '').toUpperCase()}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 

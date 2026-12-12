@@ -105,8 +105,12 @@ function getGeminiClient(): GoogleGenAI | null {
   return geminiClient;
 }
 
-// Dual AI Engine configuration (Gemini primary -> Grok/Groq seamless fallback)
+// AI providers: Groq/Grok and Gemini are the free primary options, DeepSeek
+// is the paid fallback when both are unavailable.
 const GROK_KEY = process.env.GROK_API_KEY || process.env.GROQ_API_KEY || '';
+const DEEPSEEK_KEY = process.env.DEEPSEEK_API_KEY || '';
+const DEEPSEEK_BASE_URL = (process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, '');
+const DEEPSEEK_MODEL = process.env.DEEPSEEK_MODEL || 'deepseek-flash';
 
 interface CallAIOptions {
   systemInstruction: string;
@@ -115,15 +119,44 @@ interface CallAIOptions {
   temperature?: number;
   userProfile?: any;
   preferGroq?: boolean;
+  /** Фото для vision-моделей: data URL или чистый base64. */
+  imageBase64?: string;
+  mimeType?: string;
 }
 
 interface CallAIResult {
   text: string;
-  provider: 'gemini' | 'groq' | 'heuristic';
+  provider: 'gemini' | 'groq' | 'deepseek' | 'heuristic';
+}
+
+interface VisionImage {
+  base64: string;
+  mimeType: string;
+  dataUrl: string;
+}
+
+function normalizeVisionImage(imageBase64: string, mimeType?: string): VisionImage {
+  const raw = String(imageBase64 || '').trim();
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(raw);
+  const resolvedMime = (match?.[1] || mimeType || 'image/jpeg').toLowerCase();
+  const base64 = (match?.[2] || raw).replace(/\s+/g, '');
+  return {
+    base64,
+    mimeType: resolvedMime,
+    dataUrl: `data:${resolvedMime};base64,${base64}`,
+  };
 }
 
 async function callUnifiedAI(options: CallAIOptions): Promise<CallAIResult> {
-  const { systemInstruction: baseInstruction, prompt, isJson = false, temperature = 0.4, userProfile, preferGroq = true } = options;
+  const {
+    systemInstruction: baseInstruction,
+    prompt,
+    isJson = false,
+    temperature = 0.4,
+    userProfile,
+    preferGroq = true,
+  } = options;
+  const image = options.imageBase64 ? normalizeVisionImage(options.imageBase64, options.mimeType) : null;
 
   // Personal athlete memory and constraints enrichment
   let personalContext = '';
@@ -149,7 +182,9 @@ async function callUnifiedAI(options: CallAIOptions): Promise<CallAIResult> {
   const fullSystemInstruction = `${baseInstruction}${personalContext}`;
 
   const tryGroq = async (): Promise<string | null> => {
-    if (!GROK_KEY) return null;
+    // Groq/Grok здесь используются как текстовые провайдеры. Картинки
+    // отправляем только Gemini и DeepSeek — у них проверенная поддержка vision.
+    if (!GROK_KEY || image) return null;
     try {
       const isGroq = GROK_KEY.startsWith('gsk_');
       const endpoint = isGroq 
@@ -200,9 +235,15 @@ async function callUnifiedAI(options: CallAIOptions): Promise<CallAIResult> {
     const ai = getGeminiClient();
     if (!ai) return null;
     try {
+      const contents: any = image
+        ? [
+            { inlineData: { mimeType: image.mimeType, data: image.base64 } },
+            { text: prompt },
+          ]
+        : prompt;
       const response = await ai.models.generateContent({
         model: process.env.GEMINI_MODEL || 'gemini-flash-latest',
-        contents: prompt,
+        contents,
         config: {
           systemInstruction: fullSystemInstruction,
           responseMimeType: isJson ? 'application/json' : undefined,
@@ -218,6 +259,63 @@ async function callUnifiedAI(options: CallAIOptions): Promise<CallAIResult> {
     return null;
   };
 
+  const tryDeepSeek = async (): Promise<string | null> => {
+    if (!DEEPSEEK_KEY) return null;
+    try {
+      const messages: any[] = [
+        { role: 'system', content: fullSystemInstruction },
+        {
+          role: 'user',
+          content: image
+            ? [
+                { type: 'text', text: prompt },
+                { type: 'image_url', image_url: { url: image.dataUrl, detail: 'high' } },
+              ]
+            : prompt,
+        },
+      ];
+      const response = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${DEEPSEEK_KEY}`,
+        },
+        body: JSON.stringify({
+          model: DEEPSEEK_MODEL,
+          messages,
+          temperature,
+          response_format: isJson ? { type: 'json_object' } : undefined,
+        }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.warn(
+          `[AI Engine] DeepSeek response error (${response.status}):`,
+          errorText.slice(0, 500),
+        );
+        return null;
+      }
+      const data = await response.json() as any;
+      const content = data.choices?.[0]?.message?.content;
+      return typeof content === 'string' && content.trim() ? content : null;
+    } catch (deepseekError: any) {
+      console.error('[AI Engine] DeepSeek fetch error:', deepseekError?.message || deepseekError);
+      return null;
+    }
+  };
+
+  // Для изображений бесплатный Gemini идёт первым, DeepSeek страхует его.
+  if (image) {
+    const geminiContent = await tryGemini();
+    if (geminiContent) return { text: geminiContent, provider: 'gemini' };
+
+    const deepseekContent = await tryDeepSeek();
+    if (deepseekContent) return { text: deepseekContent, provider: 'deepseek' };
+
+    return { text: '', provider: 'heuristic' };
+  }
+
   // If preferGroq is active and GROK_KEY exists, try Groq first for blazing speed (<500ms) & reliable JSON mode
   if (preferGroq && GROK_KEY) {
     const groqContent = await tryGroq();
@@ -232,6 +330,10 @@ async function callUnifiedAI(options: CallAIOptions): Promise<CallAIResult> {
     const groqContent = await tryGroq();
     if (groqContent) return { text: groqContent, provider: 'groq' };
   }
+
+  // Последний шанс: платный DeepSeek, если бесплатные ключи не ответили.
+  const deepseekContent = await tryDeepSeek();
+  if (deepseekContent) return { text: deepseekContent, provider: 'deepseek' };
 
   return { text: '', provider: 'heuristic' };
 }
@@ -270,6 +372,7 @@ app.get('/api/health', (req, res) => {
     devAuthAllowed: IS_DEV,
     hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
     hasGrokKey: Boolean(GROK_KEY),
+    hasDeepSeekKey: Boolean(DEEPSEEK_KEY),
     hasTelegramToken: Boolean(process.env.TELEGRAM_BOT_TOKEN),
     storage: storageReady ? storageMode() : 'unavailable',
     // Версию видно снаружи: помогает понять, доехал ли деплой до Render.
@@ -468,8 +571,10 @@ app.get('/api/me', (req, res) => {
     ai: {
       groq: Boolean(GROK_KEY),
       gemini: Boolean(process.env.GEMINI_API_KEY),
+      deepseek: Boolean(DEEPSEEK_KEY),
       groqModel: process.env.GROQ_MODEL || 'qwen/qwen3.8-27b',
       geminiModel: process.env.GEMINI_MODEL || 'gemini-flash-latest',
+      deepseekModel: DEEPSEEK_MODEL,
     },
   });
 });
@@ -1619,8 +1724,6 @@ app.post('/api/ai/parse-inbody', async (req, res) => {
       return res.status(400).json({ error: 'Image or text data required' });
     }
 
-    const ai = getGeminiClient();
-
     // Числа, которые человек указал явно, разбираем сами: модель иногда
     // «досчитывает» правдоподобное значение вместо указанного (жир 15.1 → 18.8).
     const explicit = text ? extractInBodyNumbers(String(text)) : {};
@@ -1648,53 +1751,22 @@ app.post('/api/ai/parse-inbody', async (req, res) => {
 Числа, написанные в тексте или на изображении, копируй ровно как есть, с той же точностью
 (например, «жир 15.1» → bodyFatPercent = 15.1, а не пересчитанное значение).`;
 
-    const contents: any[] = [];
+    const cleanText = typeof text === 'string' ? text.trim() : '';
+    const prompt = imageBase64
+      ? `Распознай показатели теста InBody с этого изображения и сформируй JSON.` +
+        (cleanText ? ` Дополнительный текст от пользователя: "${cleanText}"` : '')
+      : `Распознай показатели InBody из следующего текста и сформируй JSON: "${cleanText}"`;
 
-    if (imageBase64) {
-      // Clean base64 string
-      const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, '');
-      contents.push({
-        inlineData: {
-          mimeType,
-          data: cleanBase64,
-        },
-      });
-      contents.push('Распознай показатели теста InBody с этого изображения и сформируй JSON.');
-    } else {
-      contents.push(`Распознай показатели InBody из следующего текста и сформируй JSON: "${text}"`);
-    }
-
-    let responseText = '';
-    let provider = 'none';
-    if (imageBase64 && ai) {
-      try {
-        const response = await ai.models.generateContent({
-          model: process.env.GEMINI_MODEL || 'gemini-flash-latest',
-          contents,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            temperature: 0.2,
-          },
-        });
-        responseText = response.text || '';
-        provider = 'gemini';
-      } catch (err) {
-        console.warn('InBody: распознавание изображения не удалось:', err);
-      }
-    }
-
-    if (!responseText && text) {
-      const unified = await callUnifiedAI({
-        systemInstruction,
-        prompt: `Распознай показатели InBody из следующего текста и сформируй JSON: "${text}"`,
-        isJson: true,
-        temperature: 0.1,
-        userProfile,
-      });
-      responseText = unified.text;
-      provider = unified.provider;
-    }
+    const unified = await callUnifiedAI({
+      systemInstruction,
+      prompt,
+      isJson: true,
+      temperature: 0.1,
+      userProfile,
+      ...(imageBase64 ? { imageBase64, mimeType } : {}),
+    });
+    const responseText = unified.text;
+    const provider = unified.provider;
 
     let parsedData: any = {};
     try {
@@ -1731,12 +1803,15 @@ app.post('/api/ai/parse-inbody', async (req, res) => {
     const coreFields = ['weightKg', 'skeletalMuscleMassKg', 'bodyFatPercent'];
     const foundCore = coreFields.filter((field) => record[field] !== undefined).length;
     if (foundCore === 0) {
-      return res.status(422).json({
+      const noVisionProvider = Boolean(imageBase64) && provider === 'heuristic';
+      return res.status(noVisionProvider ? 503 : 422).json({
         success: false,
         provider,
-        error: imageBase64
-          ? 'Не удалось распознать показатели на изображении. Введи данные текстом, например: «вес 80.5, мышцы 37.2, жир 15.1».'
-          : 'В тексте не нашлось ни одного показателя. Напиши, например: «вес 80.5, мышцы 37.2, жир 15.1».',
+        error: noVisionProvider
+          ? 'Распознавание фото не настроено: добавь на сервере GEMINI_API_KEY или DEEPSEEK_API_KEY.'
+          : imageBase64
+            ? 'Не удалось распознать показатели на изображении. Введи данные текстом, например: «вес 80.5, мышцы 37.2, жир 15.1».'
+            : 'В тексте не нашлось ни одного показателя. Напиши, например: «вес 80.5, мышцы 37.2, жир 15.1».',
       });
     }
 
@@ -1759,6 +1834,7 @@ app.post('/api/ai/parse-inbody', async (req, res) => {
     res.json({
       success: true,
       provider,
+      aiProvider: provider,
       explicitNumbersUsed: Object.keys(explicit),
       record,
     });
