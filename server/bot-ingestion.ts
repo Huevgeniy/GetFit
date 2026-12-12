@@ -484,10 +484,53 @@ function emptyNutritionDay(user: UserProfile, day: string): DailyNutritionRecord
 /* Еда                                                                 */
 /* ------------------------------------------------------------------ */
 
-function findFood(name: string) {
+type BaseFood = (typeof BASE_FOODS_DATABASE)[number];
+
+/** Корень слова для сравнения продуктов: «яйца» и «яйцо» дают «яйц». */
+function foodWordStem(word: string): string {
+  const clean = String(word || '').toLowerCase().replace(/ё/g, 'е');
+  if (!clean) return '';
+  return clean.length <= 4 ? clean.slice(0, 3) : clean.slice(0, 4);
+}
+
+/** Значимые слова названия без чисел и союзов. Скобки не скрывают слова:
+ * «Куриное филе (грудка сырая)» должно совпадать с «курица филе грудки». */
+function foodNameStems(name: string): string[] {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[^a-zа-я0-9]+/gi, ' ')
+    .trim()
+    .split(' ')
+    .filter((word) => word.length >= 3 && !/^\d+$/.test(word))
+    .map(foodWordStem)
+    .filter(Boolean);
+}
+
+/**
+ * Слова-уточнения, которые не делают продукт новым: «макароны обычные» —
+ * всё ещё макароны из базы. Бренд или «протеиновые бомбар» сюда не входят.
+ */
+const GENERIC_FOOD_STEMS = new Set([
+  'обыч', 'прос', 'клас', 'нату', 'варе', 'гото', 'свеж', 'запе', 'жаре',
+  'отва', 'цель', 'твер', 'сухи', 'суха', 'сухо', 'жирн', 'нежи', 'обез',
+  'слад', 'соле', 'копч', 'круп', 'мелк', 'рубл', 'очи', 'кост', 'кожи',
+  'порц',
+]);
+
+function meaningfulFoodStems(name: string): string[] {
+  return foodNameStems(name).filter((stem) => !GENERIC_FOOD_STEMS.has(stem));
+}
+
+/**
+ * Ищет продукт в базе. `stems: true` разрешает мягкое совпадение по корням
+ * слов — нужно для оценки нового продукта по похожему базовому.
+ */
+function findFood(name: string, options: { stems?: boolean } = {}) {
   const target = normalizeName(name);
   if (!target) return null;
-  let best: (typeof BASE_FOODS_DATABASE)[number] | null = null;
+  const targetStems = meaningfulFoodStems(name);
+  let best: BaseFood | null = null;
   let bestScore = 0;
   for (const food of BASE_FOODS_DATABASE) {
     const foodName = normalizeName(food.name);
@@ -500,12 +543,52 @@ function findFood(name: string) {
       const firstWord = foodName.split(' ')[0];
       if (firstWord.length >= 4 && target.includes(firstWord)) score = 20 + firstWord.length;
     }
+    if (options.stems && targetStems.length > 0) {
+      const baseStems = new Set(foodNameStems(food.name));
+      const shared = targetStems.filter((stem) => baseStems.has(stem)).length;
+      if (shared > 0) {
+        const stemScore = 10 + shared * 5 + (baseStems.has(targetStems[0]) ? 10 : 0);
+        score = Math.max(score, stemScore);
+      }
+    }
     if (score > bestScore) {
       bestScore = score;
       best = food;
     }
   }
   return best;
+}
+
+interface BaseFoodMatch {
+  food: BaseFood;
+  /** Название полностью покрыто базовым продуктом. */
+  exact: boolean;
+}
+
+/**
+ * Сопоставление с базой: точное название или близкий вариант.
+ * «Сухари протеиновые бомбар» — близкий вариант базовых сухарей, но точного
+ * продукта в базе нет, поэтому вызывающий код помечает его как новый.
+ */
+function matchBaseFood(name: string): BaseFoodMatch | null {
+  const food = findFood(name, { stems: true });
+  if (!food) return null;
+  const targetStems = meaningfulFoodStems(name);
+  const baseStems = new Set(
+    foodNameStems(food.name).filter((stem) => !GENERIC_FOOD_STEMS.has(stem)),
+  );
+  if (targetStems.length === 0 || baseStems.size === 0) return null;
+  const exact = targetStems.every((stem) => baseStems.has(stem));
+  if (exact) return { food, exact };
+  // Уточнение обычно стоит в конце: «греческий йогурт» — это йогурт, а не
+  // гречка. Если главного слова нет в базовом названии, не подменяем продукт.
+  const headStem = targetStems[targetStems.length - 1];
+  if (!baseStems.has(headStem)) return null;
+  const shared = targetStems.filter((stem) => baseStems.has(stem)).length;
+  const firstKnown = baseStems.has(targetStems[0]);
+  // Не привязываем «йогурт греческий» к гречке только из-за слова «греческий».
+  if (!firstKnown && shared < 2) return null;
+  return { food, exact: false };
 }
 
 /** Свои блюда из облака: только они, без базовой базы и дублей. */
@@ -660,7 +743,20 @@ const ROUGH_100G: Array<[RegExp, number, number, number, number]> = [
   [/хлеб/i, 250, 8, 3, 48],
 ];
 
-function mealMacros(meal: Record<string, any>, grams: number, saved: FoodItem[] = []) {
+function mealMacros(
+  meal: Record<string, any>,
+  grams: number,
+  saved: FoodItem[] = [],
+): {
+  calories: number;
+  protein: number;
+  fat: number;
+  carbs: number;
+  fiber: number;
+  foodId?: string;
+  match: 'saved' | 'base' | 'estimated';
+  estimatedFromBase?: boolean;
+} {
   const name = String(meal?.name || '');
   // Сначала свои блюда: «курица с макаронами» не должна разваливаться
   // на базовую курицу и базовые макароны.
@@ -674,11 +770,13 @@ function mealMacros(meal: Record<string, any>, grams: number, saved: FoodItem[] 
       carbs: round1(savedDish.carbsPer100g * ratio),
       fiber: round1(savedDish.fiberPer100g * ratio),
       foodId: savedDish.id,
+      match: 'saved',
     };
   }
 
-  const food = findFood(name);
-  if (food) {
+  const baseMatch = matchBaseFood(name);
+  if (baseMatch) {
+    const food = baseMatch.food;
     const ratio = grams / 100;
     return {
       calories: Math.round(food.caloriesPer100g * ratio),
@@ -686,7 +784,11 @@ function mealMacros(meal: Record<string, any>, grams: number, saved: FoodItem[] 
       fat: round1(food.fatPer100g * ratio),
       carbs: round1(food.carbsPer100g * ratio),
       fiber: round1(food.fiberPer100g * ratio),
-      foodId: food.id,
+      // Новый продукт только оцениваем по похожему базовому, но не привязываем
+      // к чужому foodId — иначе он выглядит как продукт из базы.
+      foodId: baseMatch.exact ? food.id : undefined,
+      match: baseMatch.exact ? 'base' : 'estimated',
+      estimatedFromBase: !baseMatch.exact,
     };
   }
 
@@ -707,6 +809,7 @@ function mealMacros(meal: Record<string, any>, grams: number, saved: FoodItem[] 
       carbs: round1(providedCarbs || 0),
       fiber: round1(numOpt(meal?.fiber) || 0),
       foodId: undefined,
+      match: 'estimated',
     };
   }
 
@@ -720,6 +823,7 @@ function mealMacros(meal: Record<string, any>, grams: number, saved: FoodItem[] 
     carbs: round1(per100.carbs * ratio),
     fiber: 0,
     foodId: undefined,
+    match: 'estimated',
   };
 }
 
@@ -976,26 +1080,57 @@ function gramsFromNumberUnit(valueText: string, unitText: string): number | unde
   return Math.max(1, Math.min(5000, Math.round(grams)));
 }
 
+interface GramMatch {
+  grams: number;
+  start: number;
+  end: number;
+}
+
 /**
  * Граммовка после названия продукта. Между ними может быть несколько слов:
  * «курица филе грудки 200 г», «молоке 2.5% 300 мл», «сухари бомбар 50 г».
  * Предлоги «с/и/на» останавливают поиск — иначе яйцам достались бы граммы сыра.
  */
-function gramsAfterWord(text: string, wordEnd: number): number | undefined {
+function gramsAfterWord(text: string, wordEnd: number): GramMatch | undefined {
   const rest = text.slice(wordEnd, wordEnd + 80);
   const clause = rest.split(/[;!?]|[,](?=\s|$)|[.](?=\s|$)/)[0];
   const tokens = clause.trim().split(/\s+/).filter(Boolean);
+  let cursor = 0;
   for (let index = 0; index < tokens.length && index < 8; index += 1) {
-    const token = tokens[index].replace(CLEAN_TOKEN_EDGE, '');
+    const rawToken = tokens[index];
+    const token = rawToken.replace(CLEAN_TOKEN_EDGE, '');
+    const tokenStart = clause.indexOf(rawToken, cursor);
+    if (tokenStart < 0) continue;
+    cursor = tokenStart + rawToken.length;
     if (!token) continue;
     if (GRAM_STOP_WORDS.has(token.toLowerCase())) return undefined;
     const compact = /^(\d{1,4}(?:[.,]\d+)?)(г|гр|грамм[а-яё]*|мл|миллилитр[а-яё]*|л|литр[а-яё]*)$/i.exec(
       token,
     );
-    if (compact) return gramsFromNumberUnit(compact[1], compact[2]);
+    if (compact) {
+      const grams = gramsFromNumberUnit(compact[1], compact[2]);
+      if (grams !== undefined) {
+        return {
+          grams,
+          start: wordEnd + tokenStart,
+          end: wordEnd + tokenStart + rawToken.length,
+        };
+      }
+    }
     if (NUMBER_TOKEN.test(token)) {
-      const next = (tokens[index + 1] || '').replace(CLEAN_TOKEN_EDGE, '');
-      if (GRAM_UNIT_TOKEN.test(next)) return gramsFromNumberUnit(token, next);
+      const nextRaw = tokens[index + 1] || '';
+      const next = nextRaw.replace(CLEAN_TOKEN_EDGE, '');
+      const nextStart = nextRaw ? clause.indexOf(nextRaw, cursor) : -1;
+      if (GRAM_UNIT_TOKEN.test(next) && nextStart >= 0) {
+        const grams = gramsFromNumberUnit(token, next);
+        if (grams !== undefined) {
+          return {
+            grams,
+            start: wordEnd + tokenStart,
+            end: wordEnd + nextStart + nextRaw.length,
+          };
+        }
+      }
     }
   }
   return undefined;
@@ -1008,13 +1143,62 @@ function gramsBeforeWord(text: string, index: number): number | undefined {
   return before ? gramsFromNumberUnit(before[1], before[2]) : undefined;
 }
 
-function gramsNearTextIndex(text: string, index: number, length: number): number | undefined {
+function wordEndAt(text: string, index: number, length: number): number {
   // Паттерн может совпасть только с корнем слова («овсян» в «овсянка»).
   // Продлеваем совпадение до конца слова, иначе «ка 80 г» не распознаётся.
   let wordEnd = index + length;
   while (wordEnd < text.length && /[A-Za-zА-Яа-яЁё]/.test(text[wordEnd])) wordEnd += 1;
+  return wordEnd;
+}
 
-  return gramsAfterWord(text, wordEnd) ?? gramsBeforeWord(text, index);
+const PHRASE_STOP_WORDS = new Set([
+  ...GRAM_STOP_WORDS,
+  'завтрак', 'завтраком', 'обед', 'обедом', 'ужин', 'ужином',
+  'перекус', 'перекусом', 'полдник', 'утром', 'днем', 'вечером', 'ночью',
+  'еще', 'также', 'пачка', 'пачку', 'порция', 'порцию', 'шт', 'штук',
+]);
+
+function cleanPhraseToken(token: string): string {
+  return String(token || '').replace(/^[«"'([{]+|[»"'),\]}:;.]+$/g, '').trim();
+}
+
+/**
+ * Название продукта так, как его написал человек. Нужно, чтобы
+ * «сухари протеиновые бомбар» не превращались в базовые «Сухари / хлебцы».
+ */
+function extractProductPhrase(text: string, matchStart: number, matchEnd: number): string {
+  const after = gramsAfterWord(text, matchEnd);
+  const phraseEnd = after ? after.start : matchEnd;
+  let phrase = text.slice(matchStart, phraseEnd);
+
+  // Забираем 1–2 слова перед продуктом, если это уточнение, а не «на ужин».
+  const before = text.slice(0, matchStart);
+  const boundary = Math.max(...['.', ',', ';', '!', '?', '+'].map((char) => before.lastIndexOf(char)));
+  const beforeWords = before.slice(boundary + 1).trim().split(/\s+/).filter(Boolean);
+  const prefix: string[] = [];
+  for (let index = beforeWords.length - 1; index >= 0 && prefix.length < 2; index -= 1) {
+    const token = cleanPhraseToken(beforeWords[index]);
+    if (!token) continue;
+    if (PHRASE_STOP_WORDS.has(token.toLowerCase()) || /^\d/.test(token)) break;
+    prefix.unshift(token);
+  }
+  if (prefix.length > 0) phrase = `${prefix.join(' ')} ${phrase}`;
+
+  return phrase
+    .replace(/\s+/g, ' ')
+    .replace(/^[«"'([{]+|[»"'),\]}:;.]+$/g, '')
+    .trim();
+}
+
+/** Если уточнений нет — оставляем понятное название из базы. */
+function displayMealName(phrase: string, canonical: string): string {
+  const cleaned = phrase.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return canonical;
+  const phraseStems = meaningfulFoodStems(cleaned);
+  if (phraseStems.length === 0) return canonical;
+  const canonicalStems = new Set(foodNameStems(canonical));
+  if (phraseStems.every((stem) => canonicalStems.has(stem))) return canonical;
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
 interface HeuristicMeal {
@@ -1022,6 +1206,8 @@ interface HeuristicMeal {
   grams: number;
   index: number;
   mealType?: MealType;
+  /** Название содержит бренд/уточнение, которого нет в базовом продукте. */
+  specific?: boolean;
 }
 
 export function heuristicMeals(
@@ -1049,7 +1235,7 @@ export function heuristicMeals(
       mention?.end ?? index + dish.name.length,
       markers,
     );
-    found.push({ name: dish.name, grams: savedDishGrams(text, dish), index, mealType });
+    found.push({ name: dish.name, grams: savedDishGrams(text, dish), index, mealType, specific: true });
     seen.add(key);
     savedNames.add(key);
   }
@@ -1062,7 +1248,8 @@ export function heuristicMeals(
     if (coveredByDish) continue;
     // Граммовка ищем рядом с конкретным продуктом, а не по всему сообщению:
     // иначе «овсянка 80 г и два яйца» получит 80 г и для яиц.
-    const gramsFromText = gramsNearTextIndex(text, match.index, match[0].length);
+    const wordEnd = wordEndAt(text, match.index, match[0].length);
+    const gramsFromText = gramsAfterWord(text, wordEnd)?.grams ?? gramsBeforeWord(text, match.index);
     let grams = gramsFromText ?? defaultGrams;
     if (gramsFromText === undefined && /яйц|яиц/i.test(name)) {
       const countMatch =
@@ -1080,7 +1267,15 @@ export function heuristicMeals(
       match.index + match[0].length,
       markers,
     );
-    found.push({ name, grams, index: match.index, mealType });
+    const phrase = extractProductPhrase(text, match.index, wordEnd);
+    const displayName = displayMealName(phrase, name);
+    found.push({
+      name: displayName,
+      grams,
+      index: match.index,
+      mealType,
+      specific: displayName !== name,
+    });
     seen.add(name);
     if (found.length >= 12) break;
   }
@@ -1143,11 +1338,7 @@ export function buildDailyPreview(
     const grams = resolveMealGrams(raw, savedDish, rawText);
     const mealType = resolveMealType(raw, rawText, name);
     const macros = mealMacros(raw, grams, dishes);
-    const source: DailyTextMealDraft['source'] = savedDish
-      ? 'saved'
-      : findFood(name)
-        ? 'base'
-        : 'estimated';
+    const source: DailyTextMealDraft['source'] = macros.match;
     draft.meals.push({
       name,
       grams,
@@ -1159,7 +1350,8 @@ export function buildDailyPreview(
       fiber: macros.fiber,
       foodId: macros.foodId,
       source,
-      saveToBase: source === 'estimated',
+      // Новый продукт не сохраняем без отдельного согласия пользователя.
+      saveToBase: source === 'estimated' ? false : undefined,
     });
   }
 
@@ -1196,7 +1388,7 @@ export function describeDailyPreview(preview: DailyTextDraft): string[] {
     const macros = `${meal.calories} ккал · Б ${meal.protein} / Ж ${meal.fat} / У ${meal.carbs}`;
     const note =
       meal.source === 'estimated'
-        ? ' — БЖУ средние, сохраню продукт в базу'
+        ? ' — новый продукт, БЖУ оценены'
         : meal.source === 'saved'
           ? ' — из моих блюд'
           : ' — из базы продуктов';
@@ -1237,7 +1429,7 @@ function applyMeals(state: StoredState, day: string, meals: any[], notices: stri
 
   const dishes = savedFoods(state);
   const added: string[] = [];
-  const learned: string[] = [];
+  const newProducts: string[] = [];
   for (const raw of meals) {
     const name = String(raw?.name || raw?.dish || '').trim();
     if (!name) continue;
@@ -1247,33 +1439,11 @@ function applyMeals(state: StoredState, day: string, meals: any[], notices: stri
     const grams = resolveMealGrams(raw, savedDish, rawText);
     const mealType = resolveMealType(raw, rawText, name);
     const macros = mealMacros(raw, grams, dishes);
-    let foodId = macros.foodId;
+    const foodId = macros.foodId;
 
-    // Новый продукт/блюдо: БЖУ уже оценены или названы человеком. Сохраняем
-    // в личную базу, чтобы в следующий раз не оценивать заново.
-    if (!foodId && name.length >= 2) {
-      const factor = 100 / grams;
-      const dish: FoodItem = {
-        id: `dish_${hashId('dish', normalizeName(name))}`,
-        name,
-        category: 'custom',
-        caloriesPer100g: Math.max(0, Math.round(macros.calories * factor)),
-        proteinPer100g: Math.max(0, round1(macros.protein * factor)),
-        fatPer100g: Math.max(0, round1(macros.fat * factor)),
-        carbsPer100g: Math.max(0, round1(macros.carbs * factor)),
-        fiberPer100g: Math.max(0, round1(macros.fiber * factor)),
-        userAdded: true,
-        timesLogged: 1,
-        defaultGrams: grams,
-      };
-      dishes.push(dish);
-      foodId = dish.id;
-      learned.push(
-        `🆕 «${name}» — ${grams} г, ~${macros.calories} ккал ` +
-          `(Б ${macros.protein} / Ж ${macros.fat} / У ${macros.carbs}). ` +
-          'БЖУ сохранил в личную базу — дальше буду считать по ним.',
-      );
-    }
+    // Новый продукт не сохраняем в личную базу молча: это отдельное решение
+    // человека. БЖУ остаются оценочными, foodId не привязываем.
+    if (!foodId) newProducts.push(name);
 
     const id = `meal_tg_${day}_${hashId(name.toLowerCase(), grams, mealType)}`;
     if (record.meals.some((meal) => meal.id === id)) continue;
@@ -1304,6 +1474,15 @@ function applyMeals(state: StoredState, day: string, meals: any[], notices: stri
     return;
   }
 
+  if (newProducts.length > 0) {
+    const unique = [...new Set(newProducts)];
+    notices.push(
+      `🆕 ${unique.length === 1 ? 'Новый продукт' : 'Новые продукты'}: ` +
+        `${unique.map((name) => `«${name}»`).join(', ')}. ` +
+        'БЖУ оценочные, в личную базу не сохранял. Скажи «сохрани в базу», если захочешь добавить.',
+    );
+  }
+
   state.customFoods = dishes;
   record.totalCalories = record.meals.reduce((sum, meal) => sum + meal.calories, 0);
   record.totalProtein = round1(record.meals.reduce((sum, meal) => sum + meal.protein, 0));
@@ -1318,7 +1497,6 @@ function applyMeals(state: StoredState, day: string, meals: any[], notices: stri
   record.targetFiber = targets.fiber;
 
   notices.push(`🍽 Записано в питание: ${added.join(', ')} (${record.totalCalories} ккал за день)`);
-  notices.push(...learned);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2200,7 +2378,8 @@ export async function ingestBotTurn(options: IngestTurnOptions): Promise<IngestT
         for (const meal of estimated) {
           preview.push(
             `   • ${meal.name}: ${meal.grams} г, ~${meal.calories} ккал ` +
-              `(Б ${meal.protein} / Ж ${meal.fat} / У ${meal.carbs}). После «внеси» сохраню в базу.`,
+              `(Б ${meal.protein} / Ж ${meal.fat} / У ${meal.carbs}). В базу не сохраняю — ` +
+              'скажи «сохрани в базу», если захочешь добавить.',
           );
         }
       }

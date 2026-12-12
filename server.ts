@@ -2064,17 +2064,56 @@ function mergeDailyFallbacks(
     grams: meal.grams,
     ...(meal.mealType ? { meal_type: meal.mealType } : {}),
     text_index: meal.index,
+    ...(meal.specific ? { specific: true } : {}),
   }));
 
   // ИИ мог пропустить молоко, сыр или йогурт — добавляем то, чего нет в его ответе.
+  // Если ИИ назвал продукт обобщённо («Сухари»), а человек уточнил бренд
+  // («Сухари протеиновые бомбар»), оставляем формулировку человека.
   let meals: any[] = [];
   if (hasMeals) {
-    const known = new Set(aiMeals.flatMap((meal) => mealNameStems(meal?.name)));
-    const additions = heuristicActions.filter((meal) => {
-      const stems = mealNameStems(meal.name);
-      return stems.length > 0 && !stems.some((stem) => known.has(stem));
-    });
-    meals = [...aiMeals, ...additions];
+    const merged = aiMeals.map((meal) => ({ ...meal }));
+    const additions: any[] = [];
+    for (const candidate of heuristicActions) {
+      const stems = mealNameStems(candidate.name);
+      if (stems.length === 0) continue;
+      let bestIndex = -1;
+      let bestShared = 0;
+      merged.forEach((meal, index) => {
+        const known = new Set(mealNameStems(meal?.name));
+        const shared = stems.filter((stem) => known.has(stem)).length;
+        if (shared > bestShared) {
+          bestShared = shared;
+          bestIndex = index;
+        }
+      });
+      if (bestIndex < 0) {
+        additions.push(candidate);
+        continue;
+      }
+      if (candidate.specific) {
+        const target = merged[bestIndex];
+        const known = new Set(mealNameStems(target?.name));
+        const addsDetail = stems.some((stem) => !known.has(stem));
+        if (addsDetail) {
+          target.name = candidate.name;
+          target.grams = candidate.grams;
+          target.text_index = candidate.text_index;
+          if (candidate.meal_type) target.meal_type = candidate.meal_type;
+          // БЖУ от ИИ считались для общего названия — для уточнённого
+          // продукта честнее пересчитать по базе или оценке.
+          delete target.calories;
+          delete target.kcal;
+          delete target.protein;
+          delete target.fat;
+          delete target.carbs;
+          delete target.fiber;
+          delete target.food_id;
+          delete target.foodId;
+        }
+      }
+    }
+    meals = [...merged, ...additions];
   } else {
     meals = heuristicActions;
   }

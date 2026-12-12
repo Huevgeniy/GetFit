@@ -49,7 +49,7 @@ const MEAL_TYPE_LABELS: Record<LoggedMealItem['mealType'], string> = {
 const SOURCE_LABELS: Record<DailyTextMealDraft['source'], string> = {
   saved: 'из моих блюд',
   base: 'из базы',
-  estimated: 'оценка ИИ',
+  estimated: 'новый продукт · БЖУ оценены',
 };
 
 const num = (value: unknown, fallback = 0): number => {
@@ -285,8 +285,18 @@ export const DailyTextEntryModal: React.FC<DailyTextEntryModalProps> = ({
                     className="space-y-2 rounded-xl border border-[#223442] bg-[#0b1218] p-2.5"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="truncate text-[11px] font-bold text-slate-100">{meal.name}</div>
+                      <div className="min-w-0 flex-1">
+                        {meal.source === 'estimated' ? (
+                          <input
+                            type="text"
+                            value={meal.name}
+                            aria-label="Название нового продукта"
+                            onChange={(event) => updateMeal(index, { name: event.target.value })}
+                            className="w-full rounded-lg border border-[#263546] bg-[#121c26] px-2 py-1 text-[11px] font-bold text-slate-100 focus:border-emerald-500 focus:outline-none"
+                          />
+                        ) : (
+                          <div className="truncate text-[11px] font-bold text-slate-100">{meal.name}</div>
+                        )}
                         <div className="text-[9px] text-slate-500">
                           {MEAL_TYPE_LABELS[meal.mealType]} · {SOURCE_LABELS[meal.source]}
                         </div>
@@ -370,7 +380,7 @@ export const DailyTextEntryModal: React.FC<DailyTextEntryModalProps> = ({
                         <label className="flex items-center gap-2 text-[10px] text-slate-300">
                           <input
                             type="checkbox"
-                            checked={meal.saveToBase !== false}
+                            checked={meal.saveToBase === true}
                             onChange={(event) => updateMeal(index, { saveToBase: event.target.checked })}
                             className="h-3.5 w-3.5 accent-emerald-500"
                           />

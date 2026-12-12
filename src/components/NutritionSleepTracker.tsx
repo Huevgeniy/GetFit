@@ -42,6 +42,16 @@ import { BASE_FOODS_DATABASE } from '../data/foodsData';
 import { apiFetch } from '../lib/api';
 import { localDayKey, parseLocalDayKey } from '../lib/date';
 import { ACTIVITY_LEVELS, calculateNutritionTargets } from '../lib/nutritionTargets';
+import {
+  groupMealsForDay,
+  mealGroupKey,
+  mealsWord,
+  productsWord,
+  removeMealGroup,
+  removeMealGroupItem,
+  type MealGroup,
+  type MealGroupItem,
+} from '../lib/mealGroups';
 import { MicronutrientsView } from './MicronutrientsView';
 import { DailyTextEntryModal } from './DailyTextEntryModal';
 
@@ -136,7 +146,7 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
   const [isComposingMeal, setIsComposingMeal] = useState(false);
   const [compositeName, setCompositeName] = useState('');
   const [compositeItems, setCompositeItems] = useState<CompositeIngredient[]>([]);
-  const [expandedMealId, setExpandedMealId] = useState<string | null>(null);
+  const [expandedMealGroupKey, setExpandedMealGroupKey] = useState<string | null>(null);
 
   // New product custom creation
   const [newProdName, setNewProdName] = useState('');
@@ -209,6 +219,11 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
     );
   }, [dailyRecords, selectedDate]);
 
+  const currentDayMealGroups = useMemo(
+    () => groupMealsForDay(currentDayRecord.meals),
+    [currentDayRecord.meals],
+  );
+
   // Норма питания: базовый обмен по формуле Миффлина — Сан Жеора,
   // затем поправка на активность и цель по весу.
   const calculatedTargets = useMemo(() => calculateNutritionTargets(user), [user]);
@@ -260,6 +275,11 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
   const yesterdayMeals = useMemo(
     () => dailyRecords.find(record => record.date === previousDayKey)?.meals || [],
     [dailyRecords, previousDayKey],
+  );
+
+  const yesterdayMealGroups = useMemo(
+    () => groupMealsForDay(yesterdayMeals),
+    [yesterdayMeals],
   );
 
   // Итоги составного приёма пищи: считаем по каждому ингредиенту.
@@ -378,7 +398,7 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
     };
 
     updateDayRecord([...currentDayRecord.meals, newMeal]);
-    setExpandedMealId(newMeal.id);
+    setExpandedMealGroupKey(mealGroupKey(newMeal));
     closeAddFoodModal();
   };
 
@@ -407,10 +427,25 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
     setIsAddingFoodModal(false);
   };
 
-  // Handle removing meal
-  const handleRemoveMealItem = (mealId: string) => {
-    const updatedMeals = currentDayRecord.meals.filter(m => m.id !== mealId);
-    updateDayRecord(updatedMeals);
+  // Удаление продукта внутри приёма: у составного блюда — одного ингредиента,
+  // у обычной записи — всей строки.
+  const handleRemoveMealGroupItem = (item: MealGroupItem) => {
+    updateDayRecord(
+      removeMealGroupItem(currentDayRecord.meals, item.mealId, item.componentIndex),
+    );
+  };
+
+  /** Удаляет весь приём целиком после подтверждения. */
+  const handleRemoveMealGroup = (group: MealGroup) => {
+    const confirmed =
+      typeof window === 'undefined' ||
+      typeof window.confirm !== 'function' ||
+      window.confirm(
+        `Удалить весь приём «${group.label}»? В нём ${group.items.length} ${productsWord(group.items.length)}.`,
+      );
+    if (!confirmed) return;
+    updateDayRecord(removeMealGroup(currentDayRecord.meals, group));
+    setExpandedMealGroupKey(null);
   };
 
   /** Повторяет все приёмы предыдущего дня на выбранную дату. */
@@ -904,7 +939,7 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
           }`}
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>Приемы пищи ({currentDayRecord.meals.length})</span>
+          <span>Приемы пищи ({currentDayMealGroups.length})</span>
         </button>
 
         <button
@@ -1347,14 +1382,14 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
               >
                 <Copy className="w-3.5 h-3.5 text-emerald-400" />
                 <span>
-                  Повторить вчерашний день · {yesterdayMeals.length}{' '}
-                  {yesterdayMeals.length === 1 ? 'приём' : 'приёмов'}
+                  Повторить вчерашний день · {yesterdayMealGroups.length}{' '}
+                  {mealsWord(yesterdayMealGroups.length)}
                 </span>
               </button>
             )}
           </div>
 
-          {currentDayRecord.meals.length === 0 ? (
+          {currentDayMealGroups.length === 0 ? (
             <div className="bg-[#12181f] border border-[#1e293b] rounded-2xl p-8 text-center text-xs text-slate-400 space-y-3">
               <Utensils className="w-8 h-8 text-slate-600 mx-auto" />
               <p>На эту дату пока нет записей о еде.</p>
@@ -1377,61 +1412,66 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
             </div>
           ) : (
             <div className="space-y-2">
-              {currentDayRecord.meals.map(meal => {
-                const components = Array.isArray(meal.components) ? meal.components : [];
-                const hasComponents = components.length > 0;
-                const isExpanded = expandedMealId === meal.id;
+              {currentDayMealGroups.map(group => {
+                const isExpanded = expandedMealGroupKey === group.key;
+                const subtitle =
+                  group.meals.length === 1
+                    ? group.meals[0].name
+                    : `${group.items.length} ${productsWord(group.items.length)}`;
                 return (
                   <div
-                    key={meal.id}
+                    key={group.key}
                     className="bg-[#12181f] border border-[#1e293b] rounded-xl p-3 text-xs hover:border-[#27374a] transition-colors"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-bold text-slate-100 truncate">{meal.name}</span>
-                          <span className="text-[10px] text-slate-400 font-mono">({meal.grams} г)</span>
-                          <span className="text-[9px] uppercase font-bold text-slate-500 bg-[#18232f] px-1.5 py-0.5 rounded">
-                            {MEAL_TYPE_LABELS[meal.mealType] || meal.mealType}
-                          </span>
+                          <span className="font-bold text-slate-100">{group.label}</span>
+                          <span className="text-[10px] text-slate-400 truncate">{subtitle}</span>
                         </div>
                         <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-400 font-mono flex-wrap">
-                          <span className="text-emerald-400 font-bold">{meal.calories} ккал</span>
+                          <span className="text-emerald-400 font-bold">{group.totals.calories} ккал</span>
                           <span>•</span>
-                          <span>Б: {meal.protein}г</span>
+                          <span>Б: {group.totals.protein}г</span>
                           <span>•</span>
-                          <span>Ж: {meal.fat}г</span>
+                          <span>Ж: {group.totals.fat}г</span>
                           <span>•</span>
-                          <span>У: {meal.carbs}г</span>
+                          <span>У: {group.totals.carbs}г</span>
                           <span>•</span>
-                          <span className="text-teal-400">Клетчатка: {meal.fiber}г</span>
+                          <span className="text-teal-400">Клетчатка: {group.totals.fiber}г</span>
                         </div>
 
-                        {hasComponents && (
-                          <button
-                            onClick={() => setExpandedMealId(isExpanded ? null : meal.id)}
-                            className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-teal-300 hover:text-teal-200 transition-colors"
-                            aria-expanded={isExpanded}
-                          >
-                            {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                            <span>Состав ({components.length})</span>
-                          </button>
-                        )}
+                        <button
+                          onClick={() => setExpandedMealGroupKey(isExpanded ? null : group.key)}
+                          className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-teal-300 hover:text-teal-200 transition-colors"
+                          aria-expanded={isExpanded}
+                        >
+                          {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                          <span>Состав ({group.items.length})</span>
+                        </button>
 
-                        {hasComponents && isExpanded && (
+                        {isExpanded && (
                           <div className="mt-2 space-y-1.5 border-t border-[#233345] pt-2">
-                            {components.map((component, index) => (
+                            {group.items.map(item => (
                               <div
-                                key={`${meal.id}_component_${index}`}
+                                key={item.key}
                                 className="flex items-start justify-between gap-2 text-[10px]"
                               >
                                 <span className="text-slate-300 min-w-0">
-                                  {component.name}
-                                  <span className="text-slate-500 font-mono"> — {component.grams} г</span>
+                                  {item.name}
+                                  <span className="text-slate-500 font-mono"> — {item.grams} г</span>
                                 </span>
                                 <span className="text-right font-mono text-slate-400 whitespace-nowrap">
-                                  {component.calories} ккал • Б {component.protein} / Ж {component.fat} / У {component.carbs}
+                                  {item.calories} ккал • Б {item.protein} / Ж {item.fat} / У {item.carbs}
                                 </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveMealGroupItem(item)}
+                                  className="shrink-0 p-0.5 text-slate-500 hover:text-rose-400 transition-colors"
+                                  title={`Удалить «${item.name}»`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
                               </div>
                             ))}
                           </div>
@@ -1439,9 +1479,9 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
                       </div>
 
                       <button
-                        onClick={() => handleRemoveMealItem(meal.id)}
+                        onClick={() => handleRemoveMealGroup(group)}
                         className="p-1.5 text-slate-500 hover:text-rose-400 transition-colors"
-                        title="Удалить"
+                        title={`Удалить весь приём «${group.label}»`}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>

@@ -529,6 +529,23 @@ check(
   wrongTypeOats?.mealType === 'breakfast' && wrongTypeChicken?.mealType === 'dinner',
   JSON.stringify(wrongTypePreview.meals.map((meal) => [meal.name, meal.mealType])),
 );
+const previewCrackers = wrongTypePreview.meals.find((meal) => /сухар/i.test(meal.name));
+const previewChicken = wrongTypePreview.meals.find((meal) => /филе/i.test(meal.name));
+const previewYogurt = wrongTypePreview.meals.find((meal) => /йогурт/i.test(meal.name));
+check(
+  'новый продукт не выглядит как базовый: своё название, оценка, без foodId',
+  previewCrackers?.name === 'Сухари протеиновые бомбар' &&
+    previewCrackers?.source === 'estimated' &&
+    !previewCrackers?.foodId &&
+    previewYogurt?.source === 'estimated' &&
+    !previewYogurt?.foodId,
+  JSON.stringify({ previewCrackers, previewYogurt }),
+);
+check(
+  'базовый продукт по-прежнему узнаётся и получает foodId',
+  previewChicken?.source === 'base' && Boolean(previewChicken?.foodId),
+  JSON.stringify(previewChicken),
+);
 const detailedLines = ingest.describeDailyPreview(wrongTypePreview).join('\n');
 check(
   'предпросмотр подписывает приёмы пищи',
@@ -574,9 +591,9 @@ check(
   JSON.stringify(dailyPreview),
 );
 check(
-  'новый продукт помечен как оценка и сохраняется в базу',
+  'новый продукт помечен как оценка, но не сохраняется без согласия',
   previewMeal?.source === 'estimated' &&
-    previewMeal?.saveToBase === true &&
+    previewMeal?.saveToBase === false &&
     previewMeal?.calories === 450 &&
     previewMeal?.protein === 6,
   JSON.stringify(previewMeal),
@@ -612,7 +629,8 @@ check(
   'дневные данные ждут подтверждения и показывают новый продукт',
   stagedDaily.mode === 'staged' &&
     stagedDaily.preview.some((line) => line.includes('Вода')) &&
-    stagedDaily.preview.some((line) => line.includes('Новые продукты')),
+    stagedDaily.preview.some((line) => line.includes('Новые продукты')) &&
+    stagedDaily.preview.some((line) => line.includes('В базу не сохраняю')),
   JSON.stringify(stagedDaily.preview),
 );
 
@@ -641,13 +659,16 @@ const learnedDish = dailyState.customFoods.find((food) => food.name === 'Тор�
 const dailySleep = dailyState.sleepRecords.find((record) => record.date === today);
 check('вода записана в дневной рацион', dailyRecord?.waterMl === 2000, JSON.stringify(dailyRecord?.waterMl));
 check(
-  'новый продукт попал в личную базу с БЖУ на 100 г',
-  learnedDish?.caloriesPer100g === 300 &&
-    learnedDish?.proteinPer100g === 4 &&
-    learnedDish?.fatPer100g === 16.7 &&
-    learnedDish?.carbsPer100g === 33.3 &&
-    learnedDish?.defaultGrams === 150,
-  JSON.stringify(learnedDish),
+  'новый продукт не попал в личную базу без отдельного согласия',
+  !learnedDish && (dailyState.customFoods || []).length === 0,
+  JSON.stringify({ learnedDish, customFoods: dailyState.customFoods }),
+);
+check(
+  'новый продукт записан в дневник без чужого foodId',
+  dailyRecord?.meals?.some(
+    (meal) => meal.name === 'Торт наполеон' && meal.calories === 450 && !meal.foodId,
+  ),
+  JSON.stringify(dailyRecord?.meals),
 );
 check(
   'сон, шаги и вес применились из того же текста',

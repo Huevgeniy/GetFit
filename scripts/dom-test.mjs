@@ -282,7 +282,52 @@ globalThis.fetch = async (url, init = {}) => {
             carbs: 55,
             fiber: 6,
             source: 'estimated',
-            saveToBase: true,
+            saveToBase: false,
+          },
+          {
+            name: 'Молоко 2.5%',
+            grams: 300,
+            mealType: 'breakfast',
+            calories: 156,
+            protein: 8.4,
+            fat: 7.5,
+            carbs: 14.1,
+            fiber: 0,
+            source: 'base',
+          },
+          {
+            name: 'Курица филе грудки',
+            grams: 200,
+            mealType: 'dinner',
+            calories: 226,
+            protein: 47.2,
+            fat: 3.8,
+            carbs: 0.8,
+            fiber: 0,
+            source: 'base',
+          },
+          {
+            name: 'Яблоко',
+            grams: 150,
+            mealType: 'snack',
+            calories: 78,
+            protein: 0.5,
+            fat: 0.3,
+            carbs: 20.7,
+            fiber: 3.6,
+            source: 'base',
+          },
+          {
+            name: 'Торт наполеон',
+            grams: 100,
+            mealType: 'snack',
+            calories: 300,
+            protein: 4,
+            fat: 17,
+            carbs: 33,
+            fiber: 1,
+            source: 'estimated',
+            saveToBase: false,
           },
         ],
         sleep: { hours: 7.5, quality: 8, bedtime: '23:30', wakeTime: '07:00' },
@@ -295,6 +340,8 @@ globalThis.fetch = async (url, init = {}) => {
   return json({});
 };
 window.fetch = globalThis.fetch;
+// jsdom не реализует confirm: для теста удаления приёма считаем, что пользователь подтвердил.
+window.confirm = () => true;
 
 /* ---------------- Рендер в DOM ---------------- */
 const require_ = createRequire(import.meta.url);
@@ -326,6 +373,8 @@ if (renderError) console.log(renderError.stack?.split('\n').slice(0, 6).join('\n
 
 const text = () => container.textContent || '';
 const buttons = () => [...container.querySelectorAll('button')];
+const buttonByTitle = (title) =>
+  buttons().find((el) => el.getAttribute('title') === title);
 const labels = () => buttons().map((el) => (el.textContent || '').trim().slice(0, 20));
 const navLabels = () =>
   [...container.querySelectorAll('nav button')].map((el) => (el.textContent || '').trim().slice(0, 20));
@@ -800,13 +849,23 @@ if (nutritionSwitched) {
       });
 
       check(
-        'предпросмотр показывает еду, сон, воду, шаги и вес',
+        'предпросмотр показывает новые продукты и источники',
         text().includes('Овсянка с бананом') &&
+          text().includes('новый продукт · БЖУ оценены') &&
           text().includes('Сохранить «Овсянка с бананом»') &&
           text().includes('Вода, л') &&
           text().includes('Шаги') &&
           text().includes('Вес, кг'),
         text().slice(-400),
+      );
+      const saveLabel = [...container.querySelectorAll('label')].find((el) =>
+        String(el.textContent || '').includes('Сохранить «Овсянка с бананом»'),
+      );
+      const saveCheckbox = saveLabel?.querySelector('input[type="checkbox"]');
+      check(
+        'галочка сохранения нового продукта снята по умолчанию',
+        Boolean(saveCheckbox) && saveCheckbox.checked === false,
+        String(saveCheckbox?.checked),
       );
 
       const dailyApply = container.querySelector('#daily-text-entry-apply');
@@ -825,7 +884,7 @@ if (nutritionSwitched) {
           Boolean(appliedBanner) &&
             String(appliedBanner.textContent || '').includes('вода 2 л') &&
             String(appliedBanner.textContent || '').includes('сон 7.5 ч') &&
-            String(appliedBanner.textContent || '').includes('новых продуктов: 1'),
+            !String(appliedBanner.textContent || '').includes('новых продуктов'),
           String(appliedBanner?.textContent || text().slice(-200)),
         );
         check(
@@ -841,10 +900,71 @@ if (nutritionSwitched) {
         );
         await clickByText('Приемы пищи');
         check(
-          'новое блюдо попало в приёмы пищи',
-          text().includes('Овсянка с бананом'),
+          'счётчик считает приёмы, а не продукты',
+          text().includes('Приемы пищи (5)'),
           text().slice(-300),
         );
+        check(
+          'завтрак, обед, ужин и перекусы показаны отдельными карточками',
+          text().includes('Завтрак') &&
+            text().includes('3 продукта') &&
+            text().includes('Обед') &&
+            text().includes('Ужин') &&
+            text().includes('2 продукта') &&
+            text().includes('Яблоко') &&
+            text().includes('Торт наполеон'),
+          text().slice(-400),
+        );
+
+        const breakfastComposition = buttons().find((el) =>
+          String(el.textContent || '').includes('Состав (3)'),
+        );
+        check('у завтрака раскрывается состав', Boolean(breakfastComposition));
+        if (breakfastComposition) {
+          await act(async () => {
+            breakfastComposition.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+          });
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 80));
+          });
+          check(
+            'в раскрытом завтраке видны продукты',
+            text().includes('Овсянка с бананом') && text().includes('Молоко 2.5%'),
+            text().slice(-400),
+          );
+
+          const removeOats = buttonByTitle('Удалить «Овсянка с бананом»');
+          check('у продукта есть удаление', Boolean(removeOats));
+          if (removeOats) {
+            await act(async () => {
+              removeOats.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+            });
+            await act(async () => {
+              await new Promise((resolve) => setTimeout(resolve, 80));
+            });
+            check(
+              'удаление продукта не удаляет весь приём',
+              !text().includes('Овсянка с бананом') && text().includes('Приемы пищи (5)'),
+              text().slice(-300),
+            );
+          }
+        }
+
+        const removeBreakfast = buttonByTitle('Удалить весь приём «Завтрак»');
+        check('у приёма есть удаление целиком', Boolean(removeBreakfast));
+        if (removeBreakfast) {
+          await act(async () => {
+            removeBreakfast.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+          });
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 80));
+          });
+          check(
+            'удаление всего приёма убирает карточку завтрака',
+            text().includes('Приемы пищи (4)') && !text().includes('Завтрак'),
+            text().slice(-300),
+          );
+        }
       }
     }
   }

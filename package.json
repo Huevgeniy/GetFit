@@ -29,6 +29,7 @@
     "test:foods": "node scripts/food-filter-test.mjs",
     "test:inbody": "node scripts/inbody-test.mjs",
     "test:parser": "node scripts/entry-parser-test.mjs",
+    "test:meals": "node scripts/meal-groups-test.mjs",
     "test:body": "node scripts/body-test.mjs",
     "test:progress": "node scripts/progress-test.mjs",
     "test:features": "node scripts/feature-test.mjs",
