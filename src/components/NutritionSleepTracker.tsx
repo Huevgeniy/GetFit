@@ -6,6 +6,7 @@ import {
   Sparkles, 
   CheckCircle2, 
   Plus, 
+  Camera,
   Search, 
   ChevronDown, 
   ChevronUp, 
@@ -54,6 +55,7 @@ import {
 } from '../lib/mealGroups';
 import { MicronutrientsView } from './MicronutrientsView';
 import { DailyTextEntryModal } from './DailyTextEntryModal';
+import { FoodPhotoModal } from './FoodPhotoModal';
 
 const MEAL_TYPE_LABELS: Record<LoggedMealItem['mealType'], string> = {
   breakfast: 'Завтрак',
@@ -178,6 +180,9 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
   // Свободный текстовый ввод: еда, сон, вода, шаги и вес.
   const [isDailyTextOpen, setIsDailyTextOpen] = useState(false);
   const [dailyTextApplied, setDailyTextApplied] = useState('');
+
+  // Распознавание еды по фото: блюдо или таблица КБЖУ с упаковки.
+  const [isFoodPhotoOpen, setIsFoodPhotoOpen] = useState(false);
 
   // Merge base foods + custom foods. Повторы id/названий не допускаем:
   // одинаковые React-ключи ломают перерисовку списка при фильтрации.
@@ -1018,15 +1023,26 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
             сон, воду, шаги и вес по разделам — вы проверите и примените.
           </span>
         </div>
-        <button
-          type="button"
-          id="nutrition-ai-open"
-          onClick={() => setIsDailyTextOpen(true)}
-          className="flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-[11px] font-bold text-slate-950 transition-colors hover:bg-emerald-400"
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          Внести текстом
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            id="nutrition-photo-open"
+            onClick={() => setIsFoodPhotoOpen(true)}
+            className="flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-[11px] font-bold text-emerald-300 transition-colors hover:bg-emerald-900/50"
+          >
+            <Camera className="h-3.5 w-3.5" />
+            Фото еды
+          </button>
+          <button
+            type="button"
+            id="nutrition-ai-open"
+            onClick={() => setIsDailyTextOpen(true)}
+            className="flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-[11px] font-bold text-slate-950 transition-colors hover:bg-emerald-400"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Внести текстом
+          </button>
+        </div>
       </div>
 
       {dailyTextApplied && (
@@ -1374,6 +1390,15 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
                 <span>Добавить блюдо</span>
               </button>
             </div>
+            <button
+              type="button"
+              id="nutrition-photo-open-meals"
+              onClick={() => setIsFoodPhotoOpen(true)}
+              className="w-full px-3 py-2 bg-[#18232f] hover:bg-[#223142] text-emerald-300 border border-emerald-500/30 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>Сфотографировать блюдо или состав</span>
+            </button>
             {yesterdayMeals.length > 0 && (
               <button
                 type="button"
@@ -2176,6 +2201,13 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
         date={selectedDate}
         user={user}
         customFoods={customFoods}
+        onApply={applyDailyTextDraft}
+      />
+      <FoodPhotoModal
+        isOpen={isFoodPhotoOpen}
+        onClose={() => setIsFoodPhotoOpen(false)}
+        date={selectedDate}
+        user={user}
         onApply={applyDailyTextDraft}
       />
     </div>

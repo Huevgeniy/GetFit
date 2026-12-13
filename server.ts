@@ -49,6 +49,14 @@ import {
 } from './server/knowledge.ts';
 import { extractInBodyNumbers } from './server/inbody.ts';
 import {
+  FOOD_PHOTO_SYSTEM_PROMPT,
+  buildFoodPhotoPrompt,
+  normalizeFoodPhoto,
+  normalizeMealType,
+  parseFoodPhotoJson,
+  type FoodPhotoMode,
+} from './server/foodPhoto.ts';
+import {
   normalizeParsedDraft,
   parseEntryText,
   type EntryParseContext,
@@ -1842,6 +1850,102 @@ app.post('/api/ai/parse-inbody', async (req, res) => {
     console.error('InBody Parse Error:', error);
     res.status(500).json({
       error: 'Ошибка при анализе InBody скана',
+      details: error?.message,
+    });
+  }
+});
+
+/**
+ * Распознавание еды по фото: готовое блюдо или таблица КБЖУ с упаковки.
+ * Модель только читает цифры, сервер проверяет и пересчитывает их.
+ * Ничего не сохраняет: клиент показывает редактируемый черновик.
+ */
+app.post('/api/ai/parse-food-photo', async (req, res) => {
+  try {
+    const {
+      imageBase64,
+      mimeType = 'image/jpeg',
+      mode = 'dish',
+      mealType,
+      hint,
+      userProfile,
+    } = req.body || {};
+
+    if (!imageBase64 || typeof imageBase64 !== 'string') {
+      return res.status(400).json({
+        success: false,
+        error: 'Добавьте фото блюда или упаковки.',
+      });
+    }
+
+    // ~15 МБ лимита express на JSON: data URL длиннее уже не пройдёт.
+    if (imageBase64.length > 14 * 1024 * 1024) {
+      return res.status(413).json({
+        success: false,
+        error: 'Фото слишком большое. Сфотографируйте ближе или уменьшите снимок.',
+      });
+    }
+
+    const photoMode: FoodPhotoMode = mode === 'label' ? 'label' : 'dish';
+    const resolvedMealType = normalizeMealType(mealType);
+    const cleanHint = typeof hint === 'string' ? hint : '';
+
+    const unified = await callUnifiedAI({
+      systemInstruction: FOOD_PHOTO_SYSTEM_PROMPT,
+      prompt: buildFoodPhotoPrompt(photoMode, cleanHint),
+      isJson: true,
+      temperature: 0.15,
+      userProfile,
+      imageBase64,
+      mimeType,
+    });
+
+    if (!unified.text) {
+      return res.status(503).json({
+        success: false,
+        provider: unified.provider,
+        error:
+          'Распознавание фото не настроено: добавьте на сервере GEMINI_API_KEY или DEEPSEEK_API_KEY.',
+      });
+    }
+
+    const parsed = parseFoodPhotoJson(unified.text);
+    if (!parsed) {
+      return res.status(422).json({
+        success: false,
+        provider: unified.provider,
+        error:
+          'Модель вернула ответ, который не удалось разобрать. Попробуйте сфотографировать ещё раз.',
+      });
+    }
+
+    const normalized = normalizeFoodPhoto(parsed, photoMode, resolvedMealType);
+    if (!normalized) {
+      return res.status(422).json({
+        success: false,
+        provider: unified.provider,
+        error:
+          photoMode === 'label'
+            ? 'Не удалось прочитать таблицу КБЖУ. Сфотографируйте состав крупнее и ровнее, чтобы были видны все цифры.'
+            : 'Не удалось оценить блюдо по фото. Попробуйте снять порцию целиком сверху.',
+      });
+    }
+
+    return res.json({
+      success: true,
+      provider: unified.provider,
+      aiProvider: unified.provider,
+      mode: photoMode,
+      meal: normalized.meal,
+      ...(normalized.label ? { label: normalized.label } : {}),
+      confidence: normalized.confidence,
+      ...(normalized.notes ? { notes: normalized.notes } : {}),
+    });
+  } catch (error: any) {
+    console.error('Food Photo Parse Error:', error);
+    return res.status(500).json({
+      success: false,
+      error: 'Ошибка при анализе фото еды',
       details: error?.message,
     });
   }

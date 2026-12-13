@@ -28,6 +28,7 @@
     "test:assistant": "node scripts/assistant-test.mjs",
     "test:foods": "node scripts/food-filter-test.mjs",
     "test:inbody": "node scripts/inbody-test.mjs",
+    "test:food-photo": "node scripts/food-photo-test.mjs",
     "test:parser": "node scripts/entry-parser-test.mjs",
     "test:meals": "node scripts/meal-groups-test.mjs",
     "test:body": "node scripts/body-test.mjs",

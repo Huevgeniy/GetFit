@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { 
   Activity, 
   Plus, 
@@ -15,111 +15,14 @@ import {
   Dumbbell, 
   ShieldCheck,
   ChevronDown,
-  Loader2
+  Loader2,
+  Trash2
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { InBodyRecord, UserProfile } from '../types';
 import { apiFetch } from '../lib/api';
 import { localDayKey } from '../lib/date';
-
-const MAX_SCAN_SIDE = 2000;
-const MAX_SCAN_BYTES = 20 * 1024 * 1024;
-const SCAN_MIME_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-]);
-
-const readFileAsDataUrl = (blob: Blob): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Не удалось прочитать файл.'));
-    reader.readAsDataURL(blob);
-  });
-
-const fileExtension = (name: string): string =>
-  name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
-
-const isHeicFile = (file: File): boolean =>
-  /^image\/hei[cf]/i.test(file.type) || ['heic', 'heif'].includes(fileExtension(file.name));
-
-const mimeFromFile = (file: File): string => {
-  if (file.type) return file.type.toLowerCase();
-  const extension = fileExtension(file.name);
-  if (extension === 'png') return 'image/png';
-  if (extension === 'webp') return 'image/webp';
-  if (extension === 'gif') return 'image/gif';
-  if (extension === 'heic' || extension === 'heif') return 'image/heic';
-  return 'image/jpeg';
-};
-
-const formatFileSize = (bytes: number): string => {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
-  return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
-};
-
-/**
- * Готовит фото к отправке: HEIC переводит в JPEG, большие снимки уменьшает.
- * Так 4:3-фото с телефона не упирается в лимит запроса и не теряет текст.
- */
-async function prepareScanImage(file: File): Promise<{ dataUrl: string; mimeType: string }> {
-  if (file.size > MAX_SCAN_BYTES) {
-    throw new Error('Файл больше 20 МБ. Выбери фото меньшего размера или сделай скриншот.');
-  }
-
-  let source: Blob = file;
-  let mimeType = mimeFromFile(file);
-
-  if (isHeicFile(file)) {
-    try {
-      const heic2any = (await import('heic2any')).default;
-      const converted = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.9 });
-      source = Array.isArray(converted) ? converted[0] : converted;
-      mimeType = 'image/jpeg';
-    } catch {
-      throw new Error('Не удалось открыть HEIC/HEIF. Пересохрани фото в JPEG или сделай скриншот.');
-    }
-  }
-
-  if (!SCAN_MIME_TYPES.has(mimeType)) {
-    throw new Error('Поддерживаются фото JPG, PNG, WebP и HEIC. Другие форматы не открываются.');
-  }
-
-  let bitmap: ImageBitmap;
-  try {
-    try {
-      bitmap = await createImageBitmap(source, { imageOrientation: 'from-image' });
-    } catch {
-      bitmap = await createImageBitmap(source);
-    }
-  } catch {
-    throw new Error('Не удалось открыть изображение. Попробуй другой файл или сделай скриншот.');
-  }
-
-  const scale = Math.min(1, MAX_SCAN_SIDE / Math.max(bitmap.width, bitmap.height));
-  const needsResize = scale < 1 || source.size > 1.5 * 1024 * 1024;
-  if (!needsResize) {
-    bitmap.close?.();
-    return { dataUrl: await readFileAsDataUrl(source), mimeType };
-  }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  const context = canvas.getContext('2d');
-  if (!context) {
-    bitmap.close?.();
-    throw new Error('Браузер не смог подготовить изображение.');
-  }
-  context.fillStyle = '#ffffff';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close?.();
-
-  return { dataUrl: canvas.toDataURL('image/jpeg', 0.9), mimeType: 'image/jpeg' };
-}
+import { formatFileSize, IMAGE_ACCEPT, prepareImageForAI } from '../lib/image';
 
 interface InBodyTrackerProps {
   records: InBodyRecord[];
@@ -157,6 +60,20 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
     mimeType: string;
   } | null>(null);
   const [scanText, setScanText] = useState<string>('');
+  const scanInputRef = useRef<HTMLInputElement | null>(null);
+
+  const clearScanPhoto = () => {
+    setScanImageBase64(null);
+    setScanImageMeta(null);
+    setScanError(null);
+    if (scanInputRef.current) scanInputRef.current.value = '';
+  };
+
+  const closeScanModal = () => {
+    setShowScanModal(false);
+    setScanText('');
+    clearScanPhoto();
+  };
 
   const latestRecord = records[0] || null;
   const previousRecord = records[1] || null;
@@ -204,12 +121,13 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
 
     setScanError(null);
     try {
-      const prepared = await prepareScanImage(file);
+      const prepared = await prepareImageForAI(file);
       setScanImageBase64(prepared.dataUrl);
       setScanImageMeta({
         name: file.name,
@@ -220,6 +138,9 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
       setScanImageBase64(null);
       setScanImageMeta(null);
       setScanError(error?.message || 'Не удалось подготовить изображение.');
+    } finally {
+      // Позволяем выбрать тот же файл повторно после удаления или замены.
+      input.value = '';
     }
   };
 
@@ -255,6 +176,8 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
         setVisceralFat(Number(parsed.visceralFatLevel) || 0);
         setBmrKcal(Number(parsed.bmrKcal) || 0);
         setFormError(null);
+        clearScanPhoto();
+        setScanText('');
         setShowScanModal(false);
         setShowManualModal(true);
       } else {
@@ -660,8 +583,9 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
                 <span>ИИ-распознавание InBody</span>
               </h3>
               <button
-                onClick={() => setShowScanModal(false)}
+                onClick={closeScanModal}
                 className="text-slate-400 hover:text-slate-200 font-bold text-sm"
+                aria-label="Закрыть распознавание InBody"
               >
                 ✕
               </button>
@@ -683,8 +607,9 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
                   JPG, PNG, WebP, HEIC
                 </span>
                 <input
+                  ref={scanInputRef}
                   type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif"
+                  accept={IMAGE_ACCEPT}
                   onChange={handleFileUpload}
                   className="hidden"
                 />
@@ -701,13 +626,24 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
                   </div>
                   {scanImageMeta && (
                     <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
-                      <span className="truncate" title={scanImageMeta.name}>
+                      <span className="min-w-0 truncate" title={scanImageMeta.name}>
                         {scanImageMeta.name}
                       </span>
-                      <span className="shrink-0 font-mono">
-                        {formatFileSize(scanImageMeta.size)} ·{' '}
-                        {scanImageMeta.mimeType.replace('image/', '').toUpperCase()}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="font-mono">
+                          {formatFileSize(scanImageMeta.size)} ·{' '}
+                          {scanImageMeta.mimeType.replace('image/', '').toUpperCase()}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={clearScanPhoto}
+                          aria-label="Удалить фото"
+                          className="flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-950/30 px-1.5 py-0.5 text-rose-300 transition-colors hover:bg-rose-900/40"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>Удалить</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -736,7 +672,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
             <div className="pt-2 flex gap-2">
               <button
                 type="button"
-                onClick={() => setShowScanModal(false)}
+                onClick={closeScanModal}
                 className="flex-1 py-2.5 rounded-xl bg-[#1a2430] text-slate-300 font-semibold text-xs"
               >
                 Отмена

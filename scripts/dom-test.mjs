@@ -263,6 +263,32 @@ globalThis.fetch = async (url, init = {}) => {
   if (target === '/api/nutrition/micronutrients/explain') {
     return json({ explanation: 'Тестовое объяснение готовых цифр без пересчёта.', aiProvider: 'test' });
   }
+  if (target === '/api/ai/parse-food-photo') {
+    return json({
+      success: true,
+      provider: 'test',
+      mode: 'label',
+      confidence: 'high',
+      meal: {
+        name: 'Батончик Bombbar',
+        grams: 60,
+        mealType: 'snack',
+        calories: 228,
+        protein: 12,
+        fat: 6,
+        carbs: 30,
+        fiber: 3,
+        source: 'estimated',
+        saveToBase: false,
+      },
+      label: {
+        per100g: { calories: 380, protein: 20, fat: 10, carbs: 50, fiber: 5 },
+        basis: 'per_100g',
+        packageGrams: 60,
+      },
+      notes: 'Цифры прочитаны с упаковки.',
+    });
+  }
   if (target === '/api/ai/parse-daily') {
     return json({
       success: true,
@@ -810,7 +836,55 @@ if (nutritionSwitched) {
     }
   }
 
-  // 3a-2. Текстовый ввод в «Режиме»: разбор и предпросмотр перед применением.
+  // 3a-2. Фото еды: окно с двумя режимами, закрытие и защита без фото.
+  const foodPhotoOpen = container.querySelector('#nutrition-photo-open');
+  check('в «Режиме» есть кнопка «Фото еды»', Boolean(foodPhotoOpen));
+  if (foodPhotoOpen) {
+    await act(async () => {
+      foodPhotoOpen.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+
+    const photoModal = container.querySelector('#food-photo-modal');
+    const dishMode = container.querySelector('#food-photo-mode-dish');
+    const labelMode = container.querySelector('#food-photo-mode-label');
+    const photoParse = container.querySelector('#food-photo-parse');
+    check(
+      'окно фото еды открывается',
+      Boolean(photoModal) && Boolean(dishMode) && Boolean(labelMode) && Boolean(photoParse),
+      text().slice(-200),
+    );
+    check(
+      'кнопка распознавания заблокирована без фото',
+      Boolean(photoParse) && photoParse.disabled === true,
+    );
+
+    if (labelMode) {
+      await act(async () => {
+        labelMode.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      });
+      check('режим упаковки объясняет, что снимать', text().includes('Таблица состава.'));
+    }
+
+    const photoClose = container.querySelector('#food-photo-close');
+    check('у окна фото еды есть кнопка закрытия', Boolean(photoClose));
+    if (photoClose) {
+      await act(async () => {
+        photoClose.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      });
+      check('окно фото еды закрывается', !container.querySelector('#food-photo-modal'));
+    }
+  }
+
+  // 3a-3. Текстовый ввод в «Режиме»: разбор и предпросмотр перед применением.
   const dailyTextOpen = container.querySelector('#nutrition-ai-open');
   check('в «Режиме» есть кнопка «Внести текстом»', Boolean(dailyTextOpen));
   if (dailyTextOpen) {
@@ -903,6 +977,10 @@ if (nutritionSwitched) {
           'счётчик считает приёмы, а не продукты',
           text().includes('Приемы пищи (5)'),
           text().slice(-300),
+        );
+        check(
+          'в разделе приёмов есть кнопка фото еды',
+          Boolean(container.querySelector('#nutrition-photo-open-meals')),
         );
         check(
           'завтрак, обед, ужин и перекусы показаны отдельными карточками',
