@@ -26,7 +26,6 @@ import {
   ChevronDown,
   Download,
   Upload,
-  Swords,
   Bell,
   BellOff,
   Send,
@@ -35,9 +34,8 @@ import {
   RotateCcw,
   Layers
 } from 'lucide-react';
-import { UserProfile, Achievement, InBodyRecord, PersonalRecord, PersonalRecordMetric, ProgressVariant, ProgressVariantKind, RecordHistoryItem, FriendBattle, AiProvidersInfo, DailyNutritionRecord, SleepRecord, WorkoutRecord } from '../types';
+import { UserProfile, Achievement, InBodyRecord, PersonalRecord, PersonalRecordMetric, ProgressVariant, ProgressVariantKind, RecordHistoryItem, AiProvidersInfo, DailyNutritionRecord, SleepRecord, WorkoutRecord } from '../types';
 import { InBodyTracker } from './InBodyTracker';
-import { FriendsAndBattlesView } from './FriendsAndBattlesView';
 import { AiEntryModal } from './AiEntryModal';
 import type { ParsedEntryDraft } from '../lib/entryParser';
 import { ACTIVITY_LEVELS } from '../lib/nutritionTargets';
@@ -58,7 +56,7 @@ import { FEATURES, FeatureKey, getFeatureFlags, isAdvancedMode } from '../lib/fe
 import { TourId } from '../lib/tours';
 import { localDayKey } from '../lib/steps';
 
-type ProfileTab = 'general' | 'records' | 'disciplines' | 'inbody' | 'achievements' | 'friends_battles' | 'settings';
+type ProfileTab = 'general' | 'records' | 'disciplines' | 'inbody' | 'achievements' | 'settings';
 
 interface ProfileViewProps {
   user: UserProfile;
@@ -80,9 +78,6 @@ interface ProfileViewProps {
   onResetAllData: () => void;
   onExportData?: () => Promise<{ ok: boolean; size?: number; text?: string; error?: string }> | void;
   onImportData?: (jsonStr: string) => { success: boolean; error?: string };
-  battles?: FriendBattle[];
-  onAddBattle?: (battle: FriendBattle) => void;
-  onUpdateBattleProgress?: (battleId: string, amount: number) => void;
   onOpenAiSettings?: () => void;
   /** Текущий тур: нужен, чтобы показать «идёт сейчас» и не запускать два сразу. */
   activeTour?: TourId | null;
@@ -142,9 +137,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onResetAllData,
   onExportData,
   onImportData,
-  battles = [],
-  onAddBattle = () => {},
-  onUpdateBattleProgress = () => {},
   onOpenAiSettings,
   activeTour,
   tourStatus,
@@ -165,13 +157,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   // Базовый режим: четыре вкладки. Дополнительные разделы включает пользователь.
   const advancedMode = isAdvancedMode(user);
   const features = getFeatureFlags(user);
-  const canUseBattles = advancedMode && features.battles;
   const canUseAchievements = advancedMode && features.discipline;
 
   useEffect(() => {
-    if (profileTab === 'friends_battles' && !canUseBattles) setProfileTab('general');
     if (profileTab === 'achievements' && !canUseAchievements) setProfileTab('general');
-  }, [profileTab, canUseBattles, canUseAchievements]);
+  }, [profileTab, canUseAchievements]);
 
   const handleToggleAdvanced = () => {
     hapticImpact('light');
@@ -782,7 +772,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       </div>
 
       {/* Sub-Navigation Tabs inside Profile */}
-      <div className="grid grid-cols-4 gap-1 rounded-xl border border-[#1d2734] bg-[#0f141a] p-1 text-[10px]">
+      <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#1d2734] bg-[#0f141a] p-1 text-[10px]">
         <button
           onClick={() => setProfileTab('general')}
           className={`min-w-0 flex-1 py-2 px-1 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
@@ -794,20 +784,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <User className="w-3 h-3" />
           <span>Параметры</span>
         </button>
-
-        {canUseBattles && (
-          <button
-            onClick={() => setProfileTab('friends_battles')}
-            className={`min-w-0 flex-1 py-2 px-1 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
-              profileTab === 'friends_battles'
-                ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Swords className="w-3 h-3" />
-            <span>Друзья</span>
-          </button>
-        )}
 
         <button
           onClick={() => setProfileTab('records')}
@@ -830,7 +806,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           }`}
         >
           <Dumbbell className="w-3 h-3" />
-          <span>Спорт ({selectedDisciplines.length})</span>
+          <span>Мои дисциплины</span>
         </button>
 
         <button
@@ -1215,7 +1191,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <span className="text-slate-200 font-semibold">Что остаётся в базовом режиме:</span>{' '}
                   тренировки и шаблоны, прогресс с кнопкой{' '}
                   <span className="text-cyan-300 font-semibold">«Отчёт за период»</span>, питание и сон,
-                  профиль, InBody, рекорды и спорт. Марафоны, зарубы, дисциплина, разряды, тело,
+                  профиль, InBody, рекорды и мои дисциплины. Марафоны, зарубы, дисциплина, разряды, тело,
                   лаборатория и циклы выключены.
                 </>
               ) : (
@@ -1503,17 +1479,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </button>
           </div>
         </div>
-      )}
-
-      {/* TAB: Friends & Battles (from Screenshot 3) */}
-      {profileTab === 'friends_battles' && (
-        <FriendsAndBattlesView
-          user={user}
-          onUpdateUser={onUpdateUser}
-          battles={battles}
-          onAddBattle={onAddBattle}
-          onUpdateBattleProgress={onUpdateBattleProgress}
-        />
       )}
 
       {/* TAB 2: Personal Records & Complexes */}

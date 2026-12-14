@@ -2816,9 +2816,6 @@ export default function App() {
                   onResetAllData={handleResetAllData}
                   onExportData={handleExportData}
                   onImportData={handleImportData}
-                  battles={battles}
-                  onAddBattle={handleAddBattle}
-                  onUpdateBattleProgress={handleUpdateBattleProgress}
                   onOpenAiSettings={() => setIsAiSettingsOpen(true)}
                   activeTour={activeTour}
                   tourStatus={tourStatus}
@@ -2850,7 +2847,7 @@ export default function App() {
         {!isLiveWorkoutOpen && (
           <button
             onClick={() => setIsGlobalAiChatOpen(true)}
-            className="fixed bottom-[68px] right-2 z-30 flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-tr from-emerald-600 to-emerald-400 text-slate-950 shadow-lg shadow-emerald-500/25 hover:scale-105 active:scale-95 transition-all border border-emerald-300/40"
+            className="fixed bottom-[calc(68px_+_var(--tg-safe-bottom))] right-2 z-30 flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-tr from-emerald-600 to-emerald-400 text-slate-950 shadow-lg shadow-emerald-500/25 hover:scale-105 active:scale-95 transition-all border border-emerald-300/40"
             title="ИИ-помощник"
             aria-label="ИИ-помощник"
           >

@@ -450,6 +450,10 @@ check(
   'в базовом профиле нет вкладки «Друзья»',
   !basicProfileHtml.includes('Друзья'),
 );
+check(
+  'в базовом профиле есть вкладка «Мои дисциплины»',
+  basicProfileHtml.includes('Мои дисциплины'),
+);
 const stepsProfileHtml = renderToString(
   React.createElement(
     ProfileViewMod.ProfileView,
@@ -499,8 +503,10 @@ check(
     advancedProfileHtml.includes('Блоки роста мышц'),
 );
 check(
-  'расширенный профиль возвращает вкладки «Друзья» и «Награды»',
-  advancedProfileHtml.includes('Друзья') && advancedProfileHtml.includes('Награды'),
+  'в расширенном профиле нет вкладки «Друзья», но есть «Мои дисциплины» и «Награды»',
+  !advancedProfileHtml.includes('Друзья') &&
+    advancedProfileHtml.includes('Мои дисциплины') &&
+    advancedProfileHtml.includes('Награды'),
 );
 
 // --- Экран «Тело и биомеханика» ---
