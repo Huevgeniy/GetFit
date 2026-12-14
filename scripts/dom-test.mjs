@@ -171,7 +171,24 @@ globalThis.fetch = async (url, init = {}) => {
     return json({
       found: true,
       data: {
-        user: { name: CLOUD_USER, currentWeight: 77, telegramUsername: '@fromcloud' },
+        user: {
+          name: CLOUD_USER,
+          currentWeight: 77,
+          telegramUsername: '@fromcloud',
+          inBodyRecords: [
+            {
+              id: 'dom_inbody_1',
+              date: '2026-12-01',
+              weightKg: 77,
+              skeletalMuscleMassKg: 36,
+              bodyFatMassKg: 12,
+              bodyFatPercent: 15.6,
+              totalBodyWaterL: 42,
+              coachNotes: 'Замер добавлен вручную.',
+              source: 'manual',
+            },
+          ],
+        },
         progressVariants: [
           {
             id: 'dom-bench',
@@ -287,6 +304,22 @@ globalThis.fetch = async (url, init = {}) => {
         packageGrams: 60,
       },
       notes: 'Цифры прочитаны с упаковки.',
+    });
+  }
+  if (target === '/api/ai/inbody-review') {
+    return json({
+      success: true,
+      provider: 'test',
+      review: {
+        summary: 'Тестовый разбор замера: динамика спокойная.',
+        comparison: 'С прошлого замера без резких изменений.',
+        pace: 'Здоровый темп.',
+        goalFit: 'Соответствует цели поддержания.',
+        explanations: ['Белок в рационе достаточный.'],
+        actions: ['Повторить замер через 3 недели.'],
+        generatedAt: new Date().toISOString(),
+        provider: 'test',
+      },
     });
   }
   if (target === '/api/ai/parse-daily') {
@@ -760,6 +793,40 @@ const profileSwitched = await clickNav('Профиль');
 check('профиль открывается из нижней панели без падения', profileSwitched && !renderError);
 check('в профиле видны данные из облака', text().includes(CLOUD_USER));
 
+// 2b. InBody: ручной замер не выдаёт заглушку за заключение ИИ, разбор строится по кнопке.
+const bodyTab = await clickByText('Состав тела');
+check('в профиле открывается состав тела', Boolean(bodyTab), text().slice(-200));
+if (bodyTab) {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  });
+  check(
+    'заглушка ручного замера не показывается как заключение ИИ',
+    !text().includes('Замер добавлен вручную.') && !text().includes('ИИ-тренера'),
+    text().slice(-300),
+  );
+  const reviewButton = buttons().find((el) =>
+    (el.textContent || '').includes('Получить разбор ИИ'),
+  );
+  check('есть кнопка получить разбор ИИ', Boolean(reviewButton));
+  if (reviewButton) {
+    await act(async () => {
+      reviewButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 180));
+    });
+    check(
+      'разбор ИИ показывает сравнение, причины и действия',
+      text().includes('Разбор тренера') &&
+        text().includes('Тестовый разбор замера') &&
+        text().includes('Что изменилось') &&
+        text().includes('Что делать дальше'),
+      text().slice(-500),
+    );
+  }
+}
+
 // 3a. Микронутриенты: экран, период, объяснение ИИ и проверка UL добавки
 const nutritionSwitched = await clickNav('Режим');
 check('переключение на «Режим» не падает', nutritionSwitched && !renderError);
@@ -777,6 +844,15 @@ if (nutritionSwitched) {
     );
     await clickByText('28 дн');
     check('период 28 дней переключается', text().includes('последние 28 дней'), text().slice(0, 200));
+    check(
+      'электролиты не показаны отдельной группой',
+      !text().includes('Электролиты') && text().includes('Минералы'),
+    );
+    check(
+      'в «Подробнее» видно, откуда засчитаны нутриенты',
+      text().includes('Откуда засчитано за 28 дн.') && text().includes('Брокколи'),
+      text().slice(-600),
+    );
 
     const explainButton = buttons().find((el) => (el.textContent || '').includes('Объяснить цифры'));
     if (explainButton) {

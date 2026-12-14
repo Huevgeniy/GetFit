@@ -1856,6 +1856,130 @@ app.post('/api/ai/parse-inbody', async (req, res) => {
 });
 
 /**
+ * Заключение по замеру InBody: сравнение с историей, темп, соответствие цели
+ * и объяснение через питание, сон и тренировки. Цифры не пересчитываются —
+ * модель получает готовые значения и не должна их выдумывать.
+ */
+app.post('/api/ai/inbody-review', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const pickRecord = (value: any): Record<string, number | string> | null => {
+      if (!value || typeof value !== 'object') return null;
+      const numeric = [
+        'weightKg',
+        'skeletalMuscleMassKg',
+        'bodyFatMassKg',
+        'bodyFatPercent',
+        'totalBodyWaterL',
+        'proteinKg',
+        'mineralsKg',
+        'visceralFatLevel',
+        'bmrKcal',
+        'inBodyScore',
+      ];
+      const out: Record<string, number | string> = {};
+      for (const key of numeric) {
+        const parsed = Number(value[key]);
+        if (Number.isFinite(parsed) && parsed > 0) out[key] = Math.round(parsed * 100) / 100;
+      }
+      if (typeof value.date === 'string' && value.date) out.date = value.date.slice(0, 10);
+      return Object.keys(out).length > 0 ? out : null;
+    };
+
+    const current = pickRecord(body.record);
+    if (!current) {
+      return res.status(400).json({ success: false, error: 'Нужны показатели текущего замера.' });
+    }
+    const previous = pickRecord(body.previous);
+    const history = Array.isArray(body.history)
+      ? body.history.map(pickRecord).filter(Boolean).slice(0, 8)
+      : [];
+    const context =
+      body.context && typeof body.context === 'object' ? body.context : null;
+
+    const systemInstruction = `Ты — внимательный тренер по составу тела и питанию. Тебе дают текущий замер InBody, предыдущий замер, историю и контекст: цель пользователя, средние КБЖУ, сон, шаги и тренировки.
+
+Правила:
+- Используй только переданные числа. Ничего не пересчитывай и не выдумывай.
+- Биоимпеданс имеет погрешность: не делай выводов из разницы меньше 1 кг мышц или 2–3% жира, говори о тренде.
+- Если предыдущего замера нет — не придумывай динамику, опиши исходную точку и что отслеживать.
+- Не ставь медицинских диагнозов. При опасных сигналах советуй врача.
+- Пиши по-русски, коротко и по делу, без воды и эмодзи.
+- Если данных о питании, сне или тренировках нет — честно скажи, что контекста недостаточно.
+
+Верни строго JSON:
+{
+  "summary": "1–2 предложения: главный вывод по замеру",
+  "comparison": "сравнение с предыдущим замером по ключевым показателям; пустая строка, если сравнивать не с чем",
+  "pace": "здоровый темп / слишком быстро / застой с опорой на срок между замерами; пустая строка, если нет динамики",
+  "goalFit": "насколько результат соответствует цели пользователя (похудение, набор, поддержание, рекомпозиция)",
+  "explanations": ["1–3 причины, почему результат такой: белок, калории, сон, тренировки, вода"],
+  "actions": ["2–3 конкретных действия на следующие 2–4 недели"]
+}`;
+
+    const prompt = `Данные для разбора:\n${JSON.stringify(
+      { current, previous, history, context },
+      null,
+      2,
+    )}`;
+
+    const aiResult = await callUnifiedAI({
+      systemInstruction,
+      prompt,
+      isJson: true,
+      temperature: 0.3,
+      userProfile: body.userProfile,
+    });
+
+    if (!aiResult.text || aiResult.provider === 'heuristic') {
+      return res.status(503).json({
+        success: false,
+        error: 'Разбор ИИ недоступен: на сервере не задан ключ провайдера.',
+      });
+    }
+
+    const parsed = parseJsonLoose(aiResult.text) || {};
+    const asText = (value: unknown): string =>
+      typeof value === 'string' ? value.trim().slice(0, 1200) : '';
+    const asList = (value: unknown): string[] =>
+      Array.isArray(value)
+        ? value
+            .map((item) => (typeof item === 'string' ? item.trim().slice(0, 500) : ''))
+            .filter(Boolean)
+            .slice(0, 5)
+        : [];
+
+    const summary = asText(parsed.summary);
+    if (!summary) {
+      return res.status(502).json({
+        success: false,
+        error: 'ИИ вернул пустое заключение. Попробуйте ещё раз.',
+      });
+    }
+
+    const review = {
+      summary,
+      ...(asText(parsed.comparison) ? { comparison: asText(parsed.comparison) } : {}),
+      ...(asText(parsed.pace) ? { pace: asText(parsed.pace) } : {}),
+      ...(asText(parsed.goalFit) ? { goalFit: asText(parsed.goalFit) } : {}),
+      explanations: asList(parsed.explanations),
+      actions: asList(parsed.actions),
+      generatedAt: new Date().toISOString(),
+      provider: aiResult.provider,
+    };
+
+    res.json({ success: true, provider: aiResult.provider, aiProvider: aiResult.provider, review });
+  } catch (error: any) {
+    console.error('InBody Review Error:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Не удалось получить заключение по замеру.',
+      details: error?.message,
+    });
+  }
+});
+
+/**
  * Распознавание еды по фото: готовое блюдо или таблица КБЖУ с упаковки.
  * Модель только читает цифры, сервер проверяет и пересчитывает их.
  * Ничего не сохраняет: клиент показывает редактируемый черновик.

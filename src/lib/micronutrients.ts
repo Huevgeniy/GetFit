@@ -14,7 +14,7 @@ import { calculateNutritionTargets } from './nutritionTargets';
 /* Справочники                                                         */
 /* ------------------------------------------------------------------ */
 
-export type MicronutrientGroup = 'vitamin' | 'mineral' | 'electrolyte' | 'fat' | 'fiber';
+export type MicronutrientGroup = 'vitamin' | 'mineral' | 'fat' | 'fiber';
 export type MicronutrientStatus = 'unknown' | 'risk_low' | 'below_target' | 'ok' | 'high';
 
 export const MICRONUTRIENT_STATUS_LABELS: Record<MicronutrientStatus, string> = {
@@ -28,7 +28,6 @@ export const MICRONUTRIENT_STATUS_LABELS: Record<MicronutrientStatus, string> = 
 export const MICRONUTRIENT_GROUP_LABELS: Record<MicronutrientGroup, string> = {
   vitamin: 'Витамины',
   mineral: 'Минералы',
-  electrolyte: 'Электролиты',
   fat: 'Омега-3',
   fiber: 'Клетчатка',
 };
@@ -280,7 +279,7 @@ export function getMicronutrientDefinitions(user: UserProfile): MicronutrientDef
       label: 'Калий',
       short: 'K',
       unit: 'мг',
-      group: 'electrolyte',
+      group: 'mineral',
       kind: 'target',
       target: potassium,
       note: 'Ориентир по калию; при болезнях почек и приёме некоторых лекарств дозу обсуждают с врачом.',
@@ -290,12 +289,12 @@ export function getMicronutrientDefinitions(user: UserProfile): MicronutrientDef
       label: 'Натрий',
       short: 'Na',
       unit: 'мг',
-      group: 'electrolyte',
+      group: 'mineral',
       kind: 'limit',
       target: 1500,
       upperLimit: 2300,
       upperLimitScope: 'total',
-      note: 'Верхний ориентир 2300 мг натрия в день. Соль — основной источник; учитывайте также готовые продукты.',
+      note: 'Верхний ориентир 2300 мг натрия в день. Соль — основной источник; учитывайте также готовые продукты. Это пищевой минерал, а не трекер регидратации: солевые напитки и растворы нужны ситуативно.',
     },
     {
       key: 'omega3',
@@ -380,6 +379,22 @@ export interface FoodSourceSuggestion {
   percentOfTarget?: number;
 }
 
+/** Фактический вклад продукта или блюда из дневника в поступление нутриента. */
+export interface MicronutrientIntakeSource {
+  foodId: string;
+  name: string;
+  /** Всего граммов за период. */
+  grams: number;
+  /** Всего нутриента за период. */
+  amount: number;
+  /** Сколько дней продукт встречался в дневнике. */
+  days: number;
+  /** Доля в общем поступлении нутриента, 0..1. */
+  share: number;
+  /** Среднее за день к ориентиру, %. */
+  percentOfTarget?: number;
+}
+
 const DEFAULT_PORTION_GRAMS: Record<FoodItem['category'], number> = {
   meat: 150,
   fish: 150,
@@ -460,6 +475,38 @@ function buildFiberSources(foods: FoodItem[]): FoodSourceSuggestion[] {
     .slice(0, 3);
 }
 
+interface IntakeAccumulator {
+  foodId: string;
+  name: string;
+  grams: number;
+  amount: number;
+  days: Set<string>;
+}
+
+function buildIntakeSources(
+  buckets: Map<string, IntakeAccumulator> | undefined,
+  total: number,
+  target: number | undefined,
+  daysWithFood: number,
+): MicronutrientIntakeSource[] {
+  if (!buckets || buckets.size === 0) return [];
+  return Array.from(buckets.values())
+    .filter((bucket) => bucket.amount > 0)
+    .map((bucket) => ({
+      foodId: bucket.foodId,
+      name: bucket.name,
+      grams: roundValue(bucket.grams),
+      amount: roundValue(bucket.amount),
+      days: bucket.days.size,
+      share: total > 0 ? bucket.amount / total : 0,
+      ...(target && daysWithFood > 0
+        ? { percentOfTarget: (bucket.amount / daysWithFood / target) * 100 }
+        : {}),
+    }))
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, 50);
+}
+
 /* ------------------------------------------------------------------ */
 /* Расчёт                                                              */
 /* ------------------------------------------------------------------ */
@@ -476,7 +523,10 @@ export interface MicronutrientRow extends MicronutrientDefinition {
   /** Доля массы продуктов, для которых есть значение этого нутриента. */
   coverage: number;
   status: MicronutrientStatus;
+  /** Подсказка: чем добрать нутриент до ориентира. */
   sources: FoodSourceSuggestion[];
+  /** Фактический вклад продуктов и блюд из дневника. */
+  intakeSources: MicronutrientIntakeSource[];
 }
 
 export interface FiberAnalysis {
@@ -490,6 +540,7 @@ export interface FiberAnalysis {
   /** Расщепление на растворимую/нерастворимую — оценка по типу продукта. */
   estimatedSplit: boolean;
   sources: FoodSourceSuggestion[];
+  intakeSources: MicronutrientIntakeSource[];
   note: string;
 }
 
@@ -592,10 +643,34 @@ export function analyzeMicronutrients(
   const keys = getMicronutrientDefinitions(user).map((definition) => definition.key);
   const foodTotals = new Map<MicronutrientKey, number>();
   const coveredGrams = new Map<MicronutrientKey, number>();
+  const intakeByKey = new Map<MicronutrientKey, Map<string, IntakeAccumulator>>();
   keys.forEach((key) => {
     foodTotals.set(key, 0);
     coveredGrams.set(key, 0);
+    intakeByKey.set(key, new Map());
   });
+  const fiberIntake = new Map<string, IntakeAccumulator>();
+  const addIntake = (
+    buckets: Map<string, IntakeAccumulator>,
+    id: string,
+    name: string,
+    grams: number,
+    amount: number,
+    day: string,
+  ) => {
+    if (!id || !name || grams <= 0 || amount <= 0) return;
+    const bucket = buckets.get(id) || {
+      foodId: id,
+      name,
+      grams: 0,
+      amount: 0,
+      days: new Set<string>(),
+    };
+    bucket.grams += grams;
+    bucket.amount += amount;
+    bucket.days.add(day);
+    buckets.set(id, bucket);
+  };
 
   let weighedGrams = 0;
   let coveredMassGrams = 0;
@@ -622,8 +697,19 @@ export function analyzeMicronutrients(
         for (const key of keys) {
           const per100 = profile?.[key];
           if (per100 === undefined) continue;
-          foodTotals.set(key, (foodTotals.get(key) || 0) + (per100 * ref.grams) / 100);
+          const amount = (per100 * ref.grams) / 100;
+          foodTotals.set(key, (foodTotals.get(key) || 0) + amount);
           coveredGrams.set(key, (coveredGrams.get(key) || 0) + ref.grams);
+          if (ref.food) {
+            addIntake(
+              intakeByKey.get(key)!,
+              ref.food.id,
+              ref.food.name,
+              ref.grams,
+              amount,
+              record.date,
+            );
+          }
         }
 
         // Клетчатка: берём значение из записи, а если его нет — из продукта.
@@ -640,6 +726,14 @@ export function analyzeMicronutrients(
             : 0.25;
           solubleFiberTotal += fiber * ratio;
           insolubleFiberTotal += fiber * (1 - ratio);
+          addIntake(
+            fiberIntake,
+            ref.food?.id || `meal:${normalizeName(meal.name)}`,
+            ref.food?.name || meal.name,
+            ref.grams,
+            fiber,
+            record.date,
+          );
         }
       }
     }
@@ -661,6 +755,14 @@ export function analyzeMicronutrients(
         fiberTotal += fiber;
         solubleFiberTotal += fiber * ratio;
         insolubleFiberTotal += fiber * (1 - ratio);
+        addIntake(
+          fiberIntake,
+          ref?.food?.id || `meal:${normalizeName(meal.name)}`,
+          ref?.food?.name || meal.name,
+          grams,
+          fiber,
+          record.date,
+        );
       }
     }
   }
@@ -708,6 +810,16 @@ export function analyzeMicronutrients(
         definition.kind === 'target' && definition.target
           ? buildFoodSources(definition.key, definition.target, foods)
           : [],
+      intakeSources: buildIntakeSources(
+        intakeByKey.get(definition.key),
+        total,
+        definition.kind === 'target'
+          ? definition.target
+          : definition.kind === 'limit'
+            ? definition.upperLimit ?? definition.target
+            : undefined,
+        daysWithFood,
+      ),
     };
   });
 
@@ -733,6 +845,7 @@ export function analyzeMicronutrients(
     status: fiberStatus,
     estimatedSplit: true,
     sources: buildFiberSources(foods),
+    intakeSources: buildIntakeSources(fiberIntake, fiberTotal, fiberTarget, daysWithFood),
     note:
       'Общую клетчатку считаем по дневнику. Деление на растворимую и нерастворимую — оценка по типу продукта: точных значений в большинстве справочников нет.',
   };

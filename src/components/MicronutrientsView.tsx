@@ -28,6 +28,7 @@ import {
   getMicronutrientDefinitions,
   MicronutrientAnalysis,
   MicronutrientGroup,
+  MicronutrientIntakeSource,
   MicronutrientRow,
   MICRONUTRIENT_GROUP_LABELS,
   MICRONUTRIENT_STATUS_LABELS,
@@ -45,12 +46,12 @@ interface MicronutrientsViewProps {
 
 const PERIODS: Array<7 | 14 | 28> = [7, 14, 28];
 
-const GROUP_ORDER: MicronutrientGroup[] = ['vitamin', 'mineral', 'electrolyte', 'fat'];
+const GROUP_ORDER: MicronutrientGroup[] = ['vitamin', 'mineral', 'fat'];
 
 const GROUP_HINTS: Record<MicronutrientGroup, string> = {
   vitamin: 'Жиро- и водорастворимые витамины. Нормы RDA/AI, верхние пределы UL.',
-  mineral: 'Макро- и микроэлементы. Для железа и магния UL относится к добавкам.',
-  electrolyte: 'Калий и натрий. Натрий ограничиваем сверху, калий — ориентир.',
+  mineral:
+    'Макро- и микроэлементы. Для железа и магния UL относится к добавкам. Калий — ориентир, натрий ограничиваем сверху: это пищевые минералы, а не ежедневный трекер регидратации.',
   fat: 'Омега-3: суммарно и отдельно EPA+DHA. Растительная ALA не равна рыбе.',
   fiber: 'Общая клетчатка из дневника и оценка растворимой/нерастворимой.',
 };
@@ -94,6 +95,67 @@ function foodSourceLabel(source: MicronutrientRow['sources'][number], unit: stri
   return `${source.name} · ${Math.round(source.grams)} г · ${formatMicronutrientAmount(source.amount, unit)}`;
 }
 
+/** Фактический вклад продуктов и блюд из дневника. */
+const IntakeSourceList: React.FC<{
+  sources: MicronutrientIntakeSource[];
+  unit: string;
+  periodDays: number;
+}> = ({ sources, unit, periodDays }) => {
+  const [expanded, setExpanded] = useState(false);
+
+  if (sources.length === 0) {
+    return (
+      <div className="mt-2 rounded-lg border border-[#223142] bg-[#0b1118] p-2 text-[9px] leading-snug text-slate-500">
+        В дневнике нет продуктов с профилем этого нутриента. Это не ноль — просто нечего разложить
+        по источникам.
+      </div>
+    );
+  }
+
+  const visible = expanded ? sources : sources.slice(0, 5);
+
+  return (
+    <div className="mt-2 rounded-lg border border-sky-500/20 bg-sky-500/5 p-2">
+      <div className="mb-1 flex items-center justify-between gap-2 text-[9px] font-bold text-sky-300">
+        <span>Откуда засчитано за {periodDays} дн.</span>
+        <span className="font-normal text-slate-500">{sources.length} поз.</span>
+      </div>
+      <div className="space-y-1">
+        {visible.map((source) => (
+          <div key={source.foodId} className="flex items-baseline justify-between gap-2 text-[9px]">
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-slate-200">{source.name}</div>
+              <div className="text-[8px] text-slate-500">
+                {Math.round(source.grams)} г · {source.days} дн. · {Math.round(source.share * 100)}%
+                поступления
+              </div>
+            </div>
+            <div className="shrink-0 text-right">
+              <div className="font-mono text-[9px] text-slate-100">
+                {formatMicronutrientAmount(source.amount, unit)}
+              </div>
+              {source.percentOfTarget !== undefined ? (
+                <div className="text-[8px] text-slate-500">
+                  {Math.round(source.percentOfTarget)}% нормы в день
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ))}
+      </div>
+      {sources.length > 5 ? (
+        <button
+          type="button"
+          onClick={() => setExpanded((value) => !value)}
+          className="mt-1.5 text-[9px] font-semibold text-sky-300 transition-colors hover:text-sky-200"
+        >
+          {expanded ? 'Скрыть лишнее' : `Показать все (${sources.length})`}
+        </button>
+      ) : null}
+    </div>
+  );
+};
+
 /** Компактный payload для ИИ: только готовые цифры, без сырых записей дневника. */
 function buildAiPayload(analysis: MicronutrientAnalysis, user: UserProfile) {
   return {
@@ -129,6 +191,12 @@ function buildAiPayload(analysis: MicronutrientAnalysis, user: UserProfile) {
         grams: Math.round(source.grams),
         amount: source.amount,
       })),
+      intakeSources: row.intakeSources.slice(0, 5).map((source) => ({
+        name: source.name,
+        grams: Math.round(source.grams),
+        amount: source.amount,
+        sharePercent: Math.round(source.share * 100),
+      })),
     })),
     fiber: {
       averageTotal: analysis.fiber.averageTotal,
@@ -156,7 +224,7 @@ const StatusBadge: React.FC<{ row: MicronutrientRow }> = ({ row }) => (
 const rowHasIssue = (row: MicronutrientRow): boolean =>
   row.status === 'risk_low' || row.status === 'below_target' || row.status === 'high';
 
-const NutrientRow: React.FC<{ row: MicronutrientRow }> = ({ row }) => {
+const NutrientRow: React.FC<{ row: MicronutrientRow; periodDays: number }> = ({ row, periodDays }) => {
   const isLimit = row.kind === 'limit';
   const isInfo = row.kind === 'info';
   const denominator = isLimit ? row.upperLimit : row.target;
@@ -192,11 +260,13 @@ const NutrientRow: React.FC<{ row: MicronutrientRow }> = ({ row }) => {
         </div>
       ) : null}
 
+      <IntakeSourceList sources={row.intakeSources} unit={row.unit} periodDays={periodDays} />
+
       {showSources && row.sources.length > 0 ? (
         <div className="mt-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-2">
           <div className="mb-1 flex items-center gap-1 text-[9px] font-bold text-amber-300">
             <Fish className="h-3 w-3" />
-            Что добавить в рацион
+            Чем добрать до ориентира
           </div>
           <div className="flex flex-wrap gap-1">
             {row.sources.map((source) => (
@@ -596,16 +666,7 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
 
         <p className="mt-2 text-[9px] leading-snug text-slate-500">{analysis.fiber.note}</p>
 
-        <div className="mt-2 flex flex-wrap gap-1">
-          {analysis.fiber.sources.map((source) => (
-            <span
-              key={source.foodId}
-              className="rounded-md border border-[#263546] bg-[#111a23] px-1.5 py-0.5 text-[9px] text-slate-300"
-            >
-              {source.name} · {Math.round(source.grams)} г · {Math.round(source.amount * 10) / 10} г
-            </span>
-          ))}
-        </div>
+        <IntakeSourceList sources={analysis.fiber.intakeSources} unit="г" periodDays={period} />
       </div>
 
       {/* Группы нутриентов: по умолчанию раскрыты только отклонения */}
@@ -676,7 +737,7 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
             {open && (
               <div className="mt-2 space-y-2">
                 {rows.map((row) => (
-                  <NutrientRow key={row.key} row={row} />
+                  <NutrientRow key={row.key} row={row} periodDays={period} />
                 ))}
               </div>
             )}

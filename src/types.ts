@@ -56,6 +56,20 @@ export interface SportMovement {
   standardRanks?: SportRankCriteria[];
 }
 
+export type InBodyRecordSource = 'ai' | 'manual';
+
+/** Структурированный разбор замера: сравнение, темп и план действий. */
+export interface InBodyCoachReview {
+  summary: string;
+  comparison?: string;
+  pace?: string;
+  goalFit?: string;
+  explanations: string[];
+  actions: string[];
+  generatedAt: string;
+  provider?: string;
+}
+
 export interface InBodyRecord {
   id: string;
   date: string; // '2026-09-10'
@@ -71,6 +85,10 @@ export interface InBodyRecord {
   inBodyScore?: number;         // Оценка InBody / 100
   scanImageUrl?: string;
   coachNotes?: string;
+  /** Откуда замер: распознан ИИ или введён вручную. */
+  source?: InBodyRecordSource;
+  /** Разбор с историей, целью и режимом тренировок/питания. */
+  coachReview?: InBodyCoachReview;
 }
 
 /** Своя метрика тела: название, единица и значения по датам. */

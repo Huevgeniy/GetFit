@@ -172,6 +172,20 @@ check(
   `${def(maleDefs, 'copper').unit} / ${def(maleDefs, 'copper').target}`,
 );
 check('EPA+DHA — цель 250 мг', def(maleDefs, 'omega3EpaDha').target === 250);
+check(
+  'калий относится к минералам, а не к отдельной группе электролитов',
+  def(maleDefs, 'potassium').group === 'mineral',
+  def(maleDefs, 'potassium').group,
+);
+check(
+  'натрий относится к минералам',
+  def(maleDefs, 'sodium').group === 'mineral',
+  def(maleDefs, 'sodium').group,
+);
+check(
+  'отдельной группы «электролиты» больше нет',
+  maleDefs.every((item) => item.group !== 'electrolyte'),
+);
 
 /* ------------------------------------------------------------------ */
 /* 2. Пустой дневник: данных нет, а не нули                            */
@@ -307,6 +321,60 @@ check(
 check(
   'полный рацион: все нутриенты имеют числовое среднее',
   full.rows.every((row) => row.average !== null),
+);
+
+/* ------------------------------------------------------------------ */
+/* 6a. Фактический вклад продуктов в нутриенты                         */
+/* ------------------------------------------------------------------ */
+
+const vitaminCSources = rowFor(full, 'vitaminC').intakeSources;
+check(
+  'витамин C: вклад разложен по продуктам из дневника',
+  vitaminCSources.length > 0,
+  JSON.stringify(vitaminCSources.map((source) => source.name)),
+);
+const orangeSource = vitaminCSources.find((source) => source.name.includes('Апельсин'));
+check(
+  'витамин C: апельсин указан с граммами и количеством',
+  Boolean(orangeSource) && orangeSource.grams > 0 && orangeSource.amount > 0,
+  JSON.stringify(orangeSource),
+);
+check(
+  'витамин C: источник встречается все 7 дней',
+  orangeSource?.days === 7,
+  String(orangeSource?.days),
+);
+check(
+  'витамин C: у источника есть процент от нормы в день',
+  typeof orangeSource?.percentOfTarget === 'number' && orangeSource.percentOfTarget > 0,
+);
+check(
+  'витамин C: доли источников складываются в 100%',
+  Math.abs(vitaminCSources.reduce((sum, source) => sum + source.share, 0) - 1) < 0.01,
+  vitaminCSources.reduce((sum, source) => sum + source.share, 0),
+);
+check(
+  'источники отсортированы по вкладу',
+  vitaminCSources.every(
+    (source, index) => index === 0 || vitaminCSources[index - 1].amount >= source.amount,
+  ),
+);
+check(
+  'калий раскладывается по продуктам',
+  rowFor(full, 'potassium').intakeSources.length > 0,
+);
+check(
+  'натрий остаётся ограничением, но показывает фактический вклад',
+  rowFor(full, 'sodium').kind === 'limit' && rowFor(full, 'sodium').intakeSources.length > 0,
+);
+check(
+  'клетчатка раскладывается по продуктам',
+  full.fiber.intakeSources.some((source) => source.name.includes('Овсяная')),
+  JSON.stringify(full.fiber.intakeSources.map((source) => source.name)),
+);
+check(
+  'неизвестный продукт не даёт выдуманных источников',
+  unknown.rows.every((row) => row.intakeSources.length === 0),
 );
 
 const monthRecords = days(28, fullDayMeals);

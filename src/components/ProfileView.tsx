@@ -35,7 +35,7 @@ import {
   RotateCcw,
   Layers
 } from 'lucide-react';
-import { UserProfile, Achievement, InBodyRecord, PersonalRecord, PersonalRecordMetric, ProgressVariant, ProgressVariantKind, RecordHistoryItem, FriendBattle, AiProvidersInfo } from '../types';
+import { UserProfile, Achievement, InBodyRecord, PersonalRecord, PersonalRecordMetric, ProgressVariant, ProgressVariantKind, RecordHistoryItem, FriendBattle, AiProvidersInfo, DailyNutritionRecord, SleepRecord, WorkoutRecord } from '../types';
 import { InBodyTracker } from './InBodyTracker';
 import { FriendsAndBattlesView } from './FriendsAndBattlesView';
 import { AiEntryModal } from './AiEntryModal';
@@ -65,7 +65,9 @@ interface ProfileViewProps {
   achievements: Achievement[];
   personalRecords: PersonalRecord[];
   progressVariants?: ProgressVariant[];
-  onUpdateUser: (updated: Partial<UserProfile>) => void;
+  onUpdateUser: (
+    updated: Partial<UserProfile> | ((current: UserProfile) => Partial<UserProfile>),
+  ) => void;
   onAddPersonalRecord: (record: PersonalRecord) => void;
   onUpdatePersonalRecord: (
     recordId: string,
@@ -93,6 +95,10 @@ interface ProfileViewProps {
   storageMode?: 'postgres' | 'file' | 'unavailable' | null;
   /** Реально подключённые на сервере провайдеры ИИ. */
   aiProviders?: AiProvidersInfo | null;
+  /** Контекст для разбора InBody: питание, сон и тренировки. */
+  dailyRecords?: DailyNutritionRecord[];
+  sleepRecords?: SleepRecord[];
+  pastWorkouts?: WorkoutRecord[];
   /** Начальная под-вкладка: удобно для прямых ссылок и тестов. */
   initialTab?: ProfileTab;
 }
@@ -145,6 +151,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   syncStatus = 'idle',
   storageMode = null,
   aiProviders,
+  dailyRecords = [],
+  sleepRecords = [],
+  pastWorkouts = [],
   initialTab = 'general',
 }) => {
   const [profileTab, setProfileTab] = useState<ProfileTab>(initialTab);
@@ -476,12 +485,41 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     onUpdateUser({ selectedDisciplines: updated });
   };
 
+  const updateUser = (
+    updater:
+      | ((current: UserProfile | undefined) => Partial<UserProfile>)
+      | Partial<UserProfile>,
+  ) => {
+    if (typeof updater === 'function') {
+      onUpdateUser(updater(user));
+    } else {
+      onUpdateUser(updater);
+    }
+  };
+
   const handleAddInBodyRecord = (newRecord: InBodyRecord) => {
-    const existing = user?.inBodyRecords || [];
-    const updatedList = [newRecord, ...existing];
-    onUpdateUser({
-      inBodyRecords: updatedList,
-      currentWeight: newRecord.weightKg,
+    updateUser((current) => {
+      const existing = current?.inBodyRecords || [];
+      return {
+        inBodyRecords: [newRecord, ...existing],
+        currentWeight: newRecord.weightKg,
+      };
+    });
+  };
+
+  // Разбор приходит асинхронно: берём актуальный список из состояния,
+  // чтобы не затереть только что сохранённый замер устаревшим снимком.
+  const handleUpdateInBodyRecord = (updatedRecord: InBodyRecord) => {
+    updateUser((current) => {
+      const list = current?.inBodyRecords || [];
+      if (!list.some((record) => record.id === updatedRecord.id)) {
+        return { inBodyRecords: [updatedRecord, ...list] };
+      }
+      return {
+        inBodyRecords: list.map((record) =>
+          record.id === updatedRecord.id ? updatedRecord : record,
+        ),
+      };
     });
   };
 
@@ -1778,6 +1816,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           records={user?.inBodyRecords || []}
           user={user}
           onAddRecord={handleAddInBodyRecord}
+          onUpdateRecord={handleUpdateInBodyRecord}
+          dailyRecords={dailyRecords}
+          sleepRecords={sleepRecords}
+          pastWorkouts={pastWorkouts}
         />
       )}
 

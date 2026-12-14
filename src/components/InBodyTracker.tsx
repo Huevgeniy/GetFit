@@ -1,39 +1,58 @@
-import React, { useRef, useState } from 'react';
-import { 
-  Activity, 
-  Plus, 
-  Upload, 
-  Calendar, 
-  TrendingUp, 
-  TrendingDown, 
-  Sparkles, 
-  Camera, 
-  Check, 
-  Info, 
-  Flame, 
-  Droplet, 
-  Dumbbell, 
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  Plus,
+  Upload,
+  Calendar,
+  TrendingUp,
+  TrendingDown,
+  Sparkles,
+  Camera,
+  Check,
+  Info,
+  Flame,
+  Droplet,
+  Dumbbell,
   ShieldCheck,
   ChevronDown,
   Loader2,
-  Trash2
+  Trash2,
+  RefreshCw,
+  AlertTriangle,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { InBodyRecord, UserProfile } from '../types';
+import {
+  DailyNutritionRecord,
+  InBodyCoachReview,
+  InBodyRecord,
+  SleepRecord,
+  UserProfile,
+  WorkoutRecord,
+} from '../types';
 import { apiFetch } from '../lib/api';
-import { localDayKey } from '../lib/date';
+import { localDayKey, localDayKeyFromValue, localDayKeyOffset } from '../lib/date';
+import { calculateNutritionTargets } from '../lib/nutritionTargets';
 import { formatFileSize, IMAGE_ACCEPT, prepareImageForAI } from '../lib/image';
 
 interface InBodyTrackerProps {
   records: InBodyRecord[];
   user: UserProfile;
   onAddRecord: (record: InBodyRecord) => void;
+  /** Дописывает разбор ИИ к уже сохранённому замеру. */
+  onUpdateRecord?: (record: InBodyRecord) => void;
+  dailyRecords?: DailyNutritionRecord[];
+  sleepRecords?: SleepRecord[];
+  pastWorkouts?: WorkoutRecord[];
 }
 
 export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
   records,
   user,
   onAddRecord,
+  onUpdateRecord,
+  dailyRecords = [],
+  sleepRecords = [],
+  pastWorkouts = [],
 }) => {
   const [showManualModal, setShowManualModal] = useState(false);
   const [showScanModal, setShowScanModal] = useState(false);
@@ -61,6 +80,83 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
   } | null>(null);
   const [scanText, setScanText] = useState<string>('');
   const scanInputRef = useRef<HTMLInputElement | null>(null);
+  /** Черновик после распознавания: сохраняем заключение и не выдаём его за ручной ввод. */
+  const [scanDraft, setScanDraft] = useState<{ coachNotes?: string } | null>(null);
+
+  // Разбор ИИ: сравнение с прошлым замером и контекстом режима.
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const reviewRequestRef = useRef(0);
+
+  const reviewContext = useMemo(() => {
+    const keys = new Set<string>();
+    for (let offset = 13; offset >= 0; offset -= 1) keys.add(localDayKeyOffset(-offset));
+    const targets = calculateNutritionTargets(user);
+    const average = (values: number[]): number | null =>
+      values.length > 0 ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+    const round = (value: number | null, digits = 1): number | null =>
+      value === null ? null : Math.round(value * 10 ** digits) / 10 ** digits;
+
+    const nutritionDays = dailyRecords.filter((record) => keys.has(record.date));
+    const sleepDays = sleepRecords.filter((record) => keys.has(record.date));
+    const workouts = pastWorkouts.filter((workout) => {
+      const date = localDayKeyFromValue(workout.startedAt);
+      return Boolean(date && keys.has(date)) && workout.status !== 'abandoned';
+    });
+    const steps = Object.entries(user.dailySteps || {})
+      .filter(([date]) => keys.has(date))
+      .map(([, value]) => Number(value) || 0);
+
+    return {
+      periodDays: 14,
+      goal: {
+        type: user.weightGoalType,
+        currentWeightKg: user.currentWeight || null,
+        targetWeightKg: user.targetWeight || null,
+      },
+      nutrition:
+        nutritionDays.length > 0
+          ? {
+              days: nutritionDays.length,
+              avgCalories: round(average(nutritionDays.map((record) => record.totalCalories)), 0),
+              avgProtein: round(average(nutritionDays.map((record) => record.totalProtein))),
+              avgFat: round(average(nutritionDays.map((record) => record.totalFat))),
+              avgCarbs: round(average(nutritionDays.map((record) => record.totalCarbs))),
+              avgFiber: round(average(nutritionDays.map((record) => record.totalFiber))),
+              targets: {
+                calories: targets.calories,
+                protein: targets.protein,
+                fat: targets.fat,
+                carbs: targets.carbs,
+                fiber: targets.fiber,
+              },
+            }
+          : null,
+      sleep:
+        sleepDays.length > 0
+          ? {
+              days: sleepDays.length,
+              avgHours: round(average(sleepDays.map((record) => record.durationHours))),
+              avgQuality: round(average(sleepDays.map((record) => record.qualityScore))),
+            }
+          : null,
+      workouts: {
+        count: workouts.length,
+        avgDurationMin: round(
+          average(workouts.map((workout) => Number(workout.durationMinutes) || 0)),
+          0,
+        ),
+        totalTonnageKg: round(
+          workouts.reduce((sum, workout) => sum + (Number(workout.totalTonnageKg) || 0), 0),
+          0,
+        ),
+      },
+      steps:
+        steps.length > 0
+          ? { days: steps.length, avgSteps: round(average(steps), 0) }
+          : null,
+    };
+  }, [dailyRecords, sleepRecords, pastWorkouts, user]);
 
   const clearScanPhoto = () => {
     setScanImageBase64(null);
@@ -91,6 +187,43 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
     ? Math.round((latestRecord.weightKg - previousRecord.weightKg) * 10) / 10
     : 0;
 
+  const generateReview = async (record: InBodyRecord, previous: InBodyRecord | null) => {
+    if (!onUpdateRecord) return;
+    const requestId = reviewRequestRef.current + 1;
+    reviewRequestRef.current = requestId;
+    setReviewLoading(true);
+    setReviewError(null);
+    try {
+      const response = await apiFetch('/api/ai/inbody-review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          record,
+          previous,
+          history: records.slice(0, 7),
+          context: reviewContext,
+          userProfile: user,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.review) {
+        throw new Error(data?.error || 'Разбор сейчас недоступен. Попробуйте позже.');
+      }
+      if (reviewRequestRef.current !== requestId) return;
+      const review = data.review as InBodyCoachReview;
+      onUpdateRecord({
+        ...record,
+        coachReview: review,
+        coachNotes: review.summary || record.coachNotes,
+      });
+    } catch (error: any) {
+      if (reviewRequestRef.current !== requestId) return;
+      setReviewError(error?.message || 'Не удалось получить разбор.');
+    } finally {
+      if (reviewRequestRef.current === requestId) setReviewLoading(false);
+    }
+  };
+
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (weightKg <= 0 || smmKg <= 0 || bodyFatPercent <= 0) {
@@ -99,6 +232,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
     }
     setFormError(null);
     const fatMass = Math.round((weightKg * (bodyFatPercent / 100)) * 10) / 10;
+    const recognizedNotes = scanDraft?.coachNotes?.trim();
     const newRecord: InBodyRecord = {
       id: `inbody_${Date.now()}`,
       date: recordDate || localDayKey(),
@@ -112,12 +246,16 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
       ...(visceralFat > 0 ? { visceralFatLevel: visceralFat } : {}),
       ...(bmrKcal > 0 ? { bmrKcal } : {}),
       inBodyScore: Math.min(100, Math.round(80 + (smmKg / weightKg) * 20 - (bodyFatPercent - 12))),
-      coachNotes: 'Замер добавлен вручную.',
+      source: scanDraft ? 'ai' : 'manual',
+      coachNotes: recognizedNotes || 'Замер добавлен вручную.',
     };
 
     onAddRecord(newRecord);
     setShowManualModal(false);
+    setScanDraft(null);
     confetti({ particleCount: 60, spread: 60 });
+    // Разбор строим после сохранения, чтобы карточка появилась сразу.
+    void generateReview(newRecord, previousRecord);
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -176,6 +314,9 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
         setVisceralFat(Number(parsed.visceralFatLevel) || 0);
         setBmrKcal(Number(parsed.bmrKcal) || 0);
         setFormError(null);
+        setScanDraft({
+          coachNotes: typeof parsed.coachNotes === 'string' ? parsed.coachNotes : undefined,
+        });
         clearScanPhoto();
         setScanText('');
         setShowScanModal(false);
@@ -223,6 +364,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
             onClick={() => {
               setRecordDate(localDayKey());
               setFormError(null);
+              setScanDraft(null);
               setShowManualModal(true);
             }}
             className="py-2.5 px-3 bg-[#17222e] hover:bg-[#202e3d] text-emerald-300 border border-emerald-500/30 font-semibold text-xs rounded-xl transition-all flex items-center justify-center gap-1.5"
@@ -377,16 +519,150 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
               )}
             </div>
 
-            {/* Coach AI Insights / Notes */}
-            {latestRecord.coachNotes && (
-              <div className="mt-2 p-3 bg-gradient-to-r from-emerald-950/40 to-[#12181f] rounded-xl border border-emerald-500/20 text-xs">
-                <div className="flex items-center gap-1.5 text-emerald-400 font-semibold mb-1">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Заключение и рекомендации ИИ-тренера:</span>
+            {/* Разбор замера: сравнение с историей, цель и действия. */}
+            {latestRecord.coachReview ? (
+              <div className="mt-2 rounded-xl border border-emerald-500/20 bg-gradient-to-r from-emerald-950/40 to-[#12181f] p-3">
+                <div className="mb-1.5 flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Разбор тренера</span>
+                  </div>
+                  <span className="text-[8px] text-slate-500">
+                    {new Date(latestRecord.coachReview.generatedAt).toLocaleDateString('ru-RU', {
+                      day: 'numeric',
+                      month: 'short',
+                    })}
+                  </span>
                 </div>
-                <p className="text-slate-300 leading-relaxed text-[11px]">
-                  {latestRecord.coachNotes}
+                <p className="text-[11px] leading-relaxed text-slate-200">
+                  {latestRecord.coachReview.summary}
                 </p>
+
+                {latestRecord.coachReview.comparison ||
+                latestRecord.coachReview.pace ||
+                latestRecord.coachReview.goalFit ? (
+                  <div className="mt-2 space-y-1.5">
+                    {latestRecord.coachReview.comparison ? (
+                      <div className="rounded-lg border border-[#223142] bg-[#0b1118] p-2 text-[10px] leading-snug text-slate-300">
+                        <div className="text-[8px] font-bold uppercase tracking-wide text-slate-500">
+                          Что изменилось
+                        </div>
+                        {latestRecord.coachReview.comparison}
+                      </div>
+                    ) : null}
+                    {latestRecord.coachReview.pace ? (
+                      <div className="rounded-lg border border-[#223142] bg-[#0b1118] p-2 text-[10px] leading-snug text-slate-300">
+                        <div className="text-[8px] font-bold uppercase tracking-wide text-slate-500">
+                          Темп
+                        </div>
+                        {latestRecord.coachReview.pace}
+                      </div>
+                    ) : null}
+                    {latestRecord.coachReview.goalFit ? (
+                      <div className="rounded-lg border border-[#223142] bg-[#0b1118] p-2 text-[10px] leading-snug text-slate-300">
+                        <div className="text-[8px] font-bold uppercase tracking-wide text-slate-500">
+                          Соответствие цели
+                        </div>
+                        {latestRecord.coachReview.goalFit}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {latestRecord.coachReview.explanations.length > 0 ? (
+                  <div className="mt-2">
+                    <div className="text-[8px] font-bold uppercase tracking-wide text-slate-500">
+                      Почему так
+                    </div>
+                    <ul className="mt-1 space-y-1">
+                      {latestRecord.coachReview.explanations.map((item, index) => (
+                        <li
+                          key={`explain_${index}`}
+                          className="flex items-start gap-1.5 text-[10px] leading-snug text-slate-300"
+                        >
+                          <Info className="mt-0.5 h-3 w-3 shrink-0 text-sky-400" />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {latestRecord.coachReview.actions.length > 0 ? (
+                  <div className="mt-2">
+                    <div className="text-[8px] font-bold uppercase tracking-wide text-emerald-500">
+                      Что делать дальше
+                    </div>
+                    <ul className="mt-1 space-y-1">
+                      {latestRecord.coachReview.actions.map((item, index) => (
+                        <li
+                          key={`action_${index}`}
+                          className="flex items-start gap-1.5 text-[10px] leading-snug text-slate-200"
+                        >
+                          <Check className="mt-0.5 h-3 w-3 shrink-0 text-emerald-400" />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {onUpdateRecord ? (
+                  <button
+                    type="button"
+                    onClick={() => void generateReview(latestRecord, previousRecord)}
+                    disabled={reviewLoading}
+                    className="mt-2 inline-flex items-center gap-1 text-[9px] font-semibold text-slate-400 transition-colors hover:text-slate-200 disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${reviewLoading ? 'animate-spin' : ''}`} />
+                    {reviewLoading ? 'Обновляю…' : 'Обновить разбор'}
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <div className="mt-2 rounded-xl border border-[#223142] bg-[#0b1118] p-3">
+                {reviewLoading ? (
+                  <div className="flex items-center gap-2 text-[10px] text-slate-400">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                    Сравниваю с прошлым замером и режимом…
+                  </div>
+                ) : (
+                  <>
+                    {latestRecord.coachNotes &&
+                    latestRecord.coachNotes !== 'Замер добавлен вручную.' ? (
+                      <>
+                        <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold text-slate-300">
+                          <Info className="h-3.5 w-3.5 text-slate-400" />
+                          Заключение по замеру
+                        </div>
+                        <p className="text-[10px] leading-relaxed text-slate-400">
+                          {latestRecord.coachNotes}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-[10px] leading-snug text-slate-500">
+                        Пока нет разбора: сравним замер с прошлым, целью и режимом питания,
+                        сна и тренировок.
+                      </p>
+                    )}
+                    {reviewError ? (
+                      <div className="mt-2 flex items-start gap-1.5 text-[9px] leading-snug text-rose-300">
+                        <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                        {reviewError}
+                      </div>
+                    ) : null}
+                    {onUpdateRecord ? (
+                      <button
+                        type="button"
+                        onClick={() => void generateReview(latestRecord, previousRecord)}
+                        className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[9px] font-bold text-emerald-300 transition-colors hover:bg-emerald-500/20"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        {reviewError ? 'Повторить разбор' : 'Получить разбор ИИ'}
+                      </button>
+                    ) : null}
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -436,7 +712,10 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
                 <span>Ввод показателей InBody</span>
               </h3>
               <button
-                onClick={() => setShowManualModal(false)}
+                onClick={() => {
+                  setShowManualModal(false);
+                  setScanDraft(null);
+                }}
                 className="text-slate-400 hover:text-slate-200 font-bold text-sm"
               >
                 ✕
@@ -556,7 +835,10 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
               <div className="pt-2 flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowManualModal(false)}
+                  onClick={() => {
+                  setShowManualModal(false);
+                  setScanDraft(null);
+                }}
                   className="flex-1 py-2.5 rounded-xl bg-[#1a2430] text-slate-300 font-semibold"
                 >
                   Отмена

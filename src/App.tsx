@@ -2768,7 +2768,12 @@ export default function App() {
                   achievements={achievements}
                   personalRecords={personalRecords}
                   progressVariants={progressVariants}
-                  onUpdateUser={updated => setUser(prev => ({ ...prev, ...updated }))}
+                  onUpdateUser={updated =>
+                    setUser(prev => ({
+                      ...prev,
+                      ...(typeof updated === 'function' ? updated(prev) : updated),
+                    }))
+                  }
                   onAddPersonalRecord={handleAddPersonalRecord}
                   onUpdatePersonalRecord={handleUpdatePersonalRecord}
                   onShareRecordToCommunity={handleShareRecordToCommunity}
@@ -2789,6 +2794,9 @@ export default function App() {
                   syncStatus={syncStatus}
                   storageMode={storageMode}
                   aiProviders={aiProviders}
+                  dailyRecords={dailyNutritionRecords}
+                  sleepRecords={sleepRecords}
+                  pastWorkouts={pastWorkouts}
                 />
               )}
             </>
