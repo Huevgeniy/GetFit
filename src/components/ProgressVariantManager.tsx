@@ -157,7 +157,7 @@ export const ProgressVariantManager: React.FC<ProgressVariantManagerProps> = ({
                 className="rounded-xl border border-[#223040] bg-[#0e151c] p-2.5"
               >
                 <div className="flex items-center gap-2">
-                  <span className="rounded bg-[#18232f] px-1.5 py-0.5 text-[8px] font-bold uppercase text-slate-400">
+                  <span className="rounded bg-[#18232f] px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-400">
                     {KIND_LABELS[variant.kind]}
                   </span>
                   {editing ? (
@@ -195,7 +195,7 @@ export const ProgressVariantManager: React.FC<ProgressVariantManagerProps> = ({
                         {variant.name}
                       </span>
                       {variant.isCustom && (
-                        <span className="rounded bg-violet-500/15 px-1 py-0.5 text-[8px] font-bold text-violet-300">
+                        <span className="rounded bg-violet-500/15 px-1 py-0.5 text-[10px] font-bold text-violet-300">
                           свой
                         </span>
                       )}
@@ -227,7 +227,7 @@ export const ProgressVariantManager: React.FC<ProgressVariantManagerProps> = ({
 
                 {mergeSourceId === variant.id && (
                   <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-500/8 p-1.5">
-                    <span className="text-[9px] font-semibold text-amber-200">Влить в:</span>
+                    <span className="text-[10px] font-semibold text-amber-200">Влить в:</span>
                     <select
                       defaultValue=""
                       onChange={(event) => {

@@ -105,7 +105,7 @@ const IntakeSourceList: React.FC<{
 
   if (sources.length === 0) {
     return (
-      <div className="mt-2 rounded-lg border border-[#223142] bg-[#0b1118] p-2 text-[9px] leading-snug text-slate-500">
+      <div className="mt-2 rounded-lg border border-[#223142] bg-[#0b1118] p-2 text-[10px] leading-snug text-slate-500">
         В дневнике нет продуктов с профилем этого нутриента. Это не ноль — просто нечего разложить
         по источникам.
       </div>
@@ -116,26 +116,26 @@ const IntakeSourceList: React.FC<{
 
   return (
     <div className="mt-2 rounded-lg border border-sky-500/20 bg-sky-500/5 p-2">
-      <div className="mb-1 flex items-center justify-between gap-2 text-[9px] font-bold text-sky-300">
+      <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-bold text-sky-300">
         <span>Откуда засчитано за {periodDays} дн.</span>
         <span className="font-normal text-slate-500">{sources.length} поз.</span>
       </div>
       <div className="space-y-1">
         {visible.map((source) => (
-          <div key={source.foodId} className="flex items-baseline justify-between gap-2 text-[9px]">
+          <div key={source.foodId} className="flex items-baseline justify-between gap-2 text-[10px]">
             <div className="min-w-0 flex-1">
               <div className="truncate text-slate-200">{source.name}</div>
-              <div className="text-[8px] text-slate-500">
+              <div className="text-[10px] text-slate-500">
                 {Math.round(source.grams)} г · {source.days} дн. · {Math.round(source.share * 100)}%
                 поступления
               </div>
             </div>
             <div className="shrink-0 text-right">
-              <div className="font-mono text-[9px] text-slate-100">
+              <div className="font-mono text-[10px] text-slate-100">
                 {formatMicronutrientAmount(source.amount, unit)}
               </div>
               {source.percentOfTarget !== undefined ? (
-                <div className="text-[8px] text-slate-500">
+                <div className="text-[10px] text-slate-500">
                   {Math.round(source.percentOfTarget)}% нормы в день
                 </div>
               ) : null}
@@ -147,7 +147,7 @@ const IntakeSourceList: React.FC<{
         <button
           type="button"
           onClick={() => setExpanded((value) => !value)}
-          className="mt-1.5 text-[9px] font-semibold text-sky-300 transition-colors hover:text-sky-200"
+          className="mt-1.5 text-[10px] font-semibold text-sky-300 transition-colors hover:text-sky-200"
         >
           {expanded ? 'Скрыть лишнее' : `Показать все (${sources.length})`}
         </button>
@@ -216,7 +216,7 @@ function buildAiPayload(analysis: MicronutrientAnalysis, user: UserProfile) {
 }
 
 const StatusBadge: React.FC<{ row: MicronutrientRow }> = ({ row }) => (
-  <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[8px] font-bold ${statusTone(row)}`}>
+  <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-bold ${statusTone(row)}`}>
     {statusLabel(row)}
   </span>
 );
@@ -236,7 +236,7 @@ const NutrientRow: React.FC<{ row: MicronutrientRow; periodDays: number }> = ({ 
 
   const details = (
     <>
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[9px] text-slate-500">
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500">
         <span>Данные: {Math.round(row.coverage * 100)}% массы продуктов</span>
         {row.supplementDaily > 0 ? (
           <span className="text-cyan-300">
@@ -255,7 +255,7 @@ const NutrientRow: React.FC<{ row: MicronutrientRow; periodDays: number }> = ({ 
       </div>
 
       {showNote ? (
-        <div className="mt-1.5 rounded-lg border border-[#223142] bg-[#0b1118] px-2 py-1.5 text-[9px] leading-snug text-slate-400">
+        <div className="mt-1.5 rounded-lg border border-[#223142] bg-[#0b1118] px-2 py-1.5 text-[10px] leading-snug text-slate-400">
           {row.note}
         </div>
       ) : null}
@@ -264,7 +264,7 @@ const NutrientRow: React.FC<{ row: MicronutrientRow; periodDays: number }> = ({ 
 
       {showSources && row.sources.length > 0 ? (
         <div className="mt-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-2">
-          <div className="mb-1 flex items-center gap-1 text-[9px] font-bold text-amber-300">
+          <div className="mb-1 flex items-center gap-1 text-[10px] font-bold text-amber-300">
             <Fish className="h-3 w-3" />
             Чем добрать до ориентира
           </div>
@@ -272,7 +272,7 @@ const NutrientRow: React.FC<{ row: MicronutrientRow; periodDays: number }> = ({ 
             {row.sources.map((source) => (
               <span
                 key={source.foodId}
-                className="rounded-md border border-[#2b3d51] bg-[#111a23] px-1.5 py-0.5 text-[9px] text-slate-300"
+                className="rounded-md border border-[#2b3d51] bg-[#111a23] px-1.5 py-0.5 text-[10px] text-slate-300"
                 title={foodSourceLabel(source, row.unit)}
               >
                 {source.name} · {Math.round(source.grams)} г
@@ -292,7 +292,7 @@ const NutrientRow: React.FC<{ row: MicronutrientRow; periodDays: number }> = ({ 
             <span className="text-[11px] font-bold text-slate-100">{row.label}</span>
             <StatusBadge row={row} />
           </div>
-          <div className="mt-0.5 text-[9px] text-slate-500">
+          <div className="mt-0.5 text-[10px] text-slate-500">
             {isInfo
               ? 'Суммарная омега-3 без отдельного ориентира'
               : isLimit
@@ -307,7 +307,7 @@ const NutrientRow: React.FC<{ row: MicronutrientRow; periodDays: number }> = ({ 
           <div className="font-mono text-sm font-bold text-slate-100">
             {formatMicronutrientAmount(row.average, row.unit)}
           </div>
-          <div className="text-[9px] text-slate-500">
+          <div className="text-[10px] text-slate-500">
             {isInfo ? 'справочно' : `${percentText(percent)} от ориентира`}
           </div>
         </div>
@@ -326,7 +326,7 @@ const NutrientRow: React.FC<{ row: MicronutrientRow; periodDays: number }> = ({ 
         details
       ) : (
         <details className="mt-1.5">
-          <summary className="cursor-pointer text-[9px] text-slate-500 transition-colors hover:text-slate-300">
+          <summary className="cursor-pointer text-[10px] text-slate-500 transition-colors hover:text-slate-300">
             Подробнее
           </summary>
           {details}
@@ -506,25 +506,25 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
 
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
           <div className="rounded-xl border border-[#223142] bg-[#101820] p-2">
-            <div className="text-[8px] uppercase tracking-wide text-slate-500">Дней с едой</div>
+            <div className="text-[10px] uppercase tracking-wide text-slate-500">Дней с едой</div>
             <div className="font-mono text-sm font-bold text-slate-100">
               {analysis.daysWithFood} / {analysis.periodDays}
             </div>
           </div>
           <div className="rounded-xl border border-[#223142] bg-[#101820] p-2">
-            <div className="text-[8px] uppercase tracking-wide text-slate-500">Покрытие по дням</div>
+            <div className="text-[10px] uppercase tracking-wide text-slate-500">Покрытие по дням</div>
             <div className="font-mono text-sm font-bold text-slate-100">
               {Math.round(analysis.dayCoverage * 100)}%
             </div>
           </div>
           <div className="rounded-xl border border-[#223142] bg-[#101820] p-2">
-            <div className="text-[8px] uppercase tracking-wide text-slate-500">Покрытие по массе</div>
+            <div className="text-[10px] uppercase tracking-wide text-slate-500">Покрытие по массе</div>
             <div className="font-mono text-sm font-bold text-slate-100">
               {Math.round(analysis.massCoverage * 100)}%
             </div>
           </div>
           <div className="rounded-xl border border-[#223142] bg-[#101820] p-2">
-            <div className="text-[8px] uppercase tracking-wide text-slate-500">Взвешено</div>
+            <div className="text-[10px] uppercase tracking-wide text-slate-500">Взвешено</div>
             <div className="font-mono text-sm font-bold text-slate-100">
               {Math.round(analysis.weighedGrams / 1000 * 10) / 10} кг
             </div>
@@ -547,14 +547,14 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
         </div>
 
         {analysis.unweighedMeals > 0 ? (
-          <p className="mt-1.5 text-[9px] text-slate-500">
+          <p className="mt-1.5 text-[10px] text-slate-500">
             Приёмов без веса: {analysis.unweighedMeals}. Они не попали в расчёт — отсутствие граммовки
             не считается нулём.
           </p>
         ) : null}
 
         {!user.age || !user.gender ? (
-          <p className="mt-1.5 flex items-start gap-1.5 text-[9px] leading-snug text-amber-300/90">
+          <p className="mt-1.5 flex items-start gap-1.5 text-[10px] leading-snug text-amber-300/90">
             <Info className="mt-0.5 h-3 w-3 shrink-0" />
             Пол или возраст не указаны — ориентиры взяты для взрослого мужчины 30 лет. Уточните
             профиль, чтобы нормы были точнее.
@@ -571,7 +571,7 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
             {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
             {aiLoading ? 'ИИ объясняет…' : aiAvailable ? 'Объяснить цифры' : 'ИИ не настроен'}
           </button>
-          <span className="text-[9px] text-slate-500">
+          <span className="text-[10px] text-slate-500">
             ИИ не пересчитывает нутриенты, а объясняет готовый расчёт.
             {!aiAvailable && ' Ключ ИИ на сервере не задан — объяснение недоступно, но анализ работает.'}
           </span>
@@ -587,13 +587,13 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
         {aiText ? (
           <div className="mt-2 rounded-xl border border-[#2b3d51] bg-[#0b1118] p-2.5 text-[10px] leading-relaxed text-slate-300">
             <div className="mb-1 flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-wide text-emerald-400">
+              <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-emerald-400">
                 <Sparkles className="h-3 w-3" /> Разбор ИИ
               </span>
               <button
                 type="button"
                 onClick={() => setAiText('')}
-                className="text-[9px] text-slate-500 hover:text-slate-300"
+                className="text-[10px] text-slate-500 hover:text-slate-300"
               >
                 Скрыть
               </button>
@@ -612,11 +612,11 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
             </div>
             <div>
               <div className="text-[11px] font-bold text-slate-100">Клетчатка</div>
-              <div className="text-[9px] text-slate-500">Общая, растворимая и нерастворимая</div>
+              <div className="text-[10px] text-slate-500">Общая, растворимая и нерастворимая</div>
             </div>
           </div>
           <span
-            className={`rounded-full border px-1.5 py-0.5 text-[8px] font-bold ${micronutrientStatusTone(
+            className={`rounded-full border px-1.5 py-0.5 text-[10px] font-bold ${micronutrientStatusTone(
               analysis.fiber.status,
             )}`}
           >
@@ -646,7 +646,7 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
         </div>
 
         <div className="mt-2 grid grid-cols-2 gap-2">
-          <div className="rounded-lg border border-[#223142] bg-[#101820] p-2 text-[9px]">
+          <div className="rounded-lg border border-[#223142] bg-[#101820] p-2 text-[10px]">
             <div className="text-slate-500">Растворимая (оценка)</div>
             <div className="font-mono text-xs font-bold text-slate-200">
               {analysis.fiber.averageSoluble === null
@@ -654,7 +654,7 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
                 : `${Math.round(analysis.fiber.averageSoluble * 10) / 10} г`}
             </div>
           </div>
-          <div className="rounded-lg border border-[#223142] bg-[#101820] p-2 text-[9px]">
+          <div className="rounded-lg border border-[#223142] bg-[#101820] p-2 text-[10px]">
             <div className="text-slate-500">Нерастворимая (оценка)</div>
             <div className="font-mono text-xs font-bold text-slate-200">
               {analysis.fiber.averageInsoluble === null
@@ -664,7 +664,7 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
           </div>
         </div>
 
-        <p className="mt-2 text-[9px] leading-snug text-slate-500">{analysis.fiber.note}</p>
+        <p className="mt-2 text-[10px] leading-snug text-slate-500">{analysis.fiber.note}</p>
 
         <IntakeSourceList sources={analysis.fiber.intakeSources} unit="г" periodDays={period} />
       </div>
@@ -716,15 +716,15 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
                     {MICRONUTRIENT_GROUP_LABELS[group]}
                   </span>
                   {issues > 0 && (
-                    <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[8px] font-bold text-amber-300">
+                    <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
                       {issues} откл.
                     </span>
                   )}
                 </div>
-                <div className="text-[9px] text-slate-500">{GROUP_HINTS[group]}</div>
+                <div className="text-[10px] text-slate-500">{GROUP_HINTS[group]}</div>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
-                <span className="rounded-full border border-[#22303f] bg-[#101820] px-1.5 py-0.5 font-mono text-[8px] text-slate-500">
+                <span className="rounded-full border border-[#22303f] bg-[#101820] px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
                   {rows.length}
                 </span>
                 {open ? (
@@ -754,7 +754,7 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
             </div>
             <div>
               <div className="text-[11px] font-bold text-slate-100">Добавки</div>
-              <div className="text-[9px] text-slate-500">
+              <div className="text-[10px] text-slate-500">
                 Структурированная доза включается в расчёт и проверяется по UL
               </div>
             </div>
@@ -790,7 +790,7 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
                     <div className="truncate text-[10px] font-semibold text-slate-200">
                       {entry.label || definition?.label || entry.nutrient}
                     </div>
-                    <div className="text-[9px] text-slate-500">
+                    <div className="text-[10px] text-slate-500">
                       {formatMicronutrientAmount(entry.amount, definition?.unit || '')} ·{' '}
                       {entry.daysPerWeek ?? 7} дн/нед
                     </div>
@@ -848,13 +848,13 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
         </div>
 
         {currentDefinition?.key === 'vitaminD' ? (
-          <p className="mt-1 text-[9px] text-slate-500">
+          <p className="mt-1 text-[10px] text-slate-500">
             Витамин D удобно переводить так: 1 мкг = 40 МЕ. Например, 1000 МЕ = 25 мкг.
           </p>
         ) : null}
 
         {supplementError ? (
-          <div className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-[9px] text-rose-200">
+          <div className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-[10px] text-rose-200">
             <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
             {supplementError}
           </div>
@@ -877,7 +877,7 @@ export const MicronutrientsView: React.FC<MicronutrientsViewProps> = ({
           <Info className="h-3.5 w-3.5 text-slate-500" />
           Методика и ограничения
         </summary>
-        <div className="mt-2 space-y-1.5 text-[9px] leading-snug text-slate-400">
+        <div className="mt-2 space-y-1.5 text-[10px] leading-snug text-slate-400">
           <p>
             Нормы: RDA/AI и UL для взрослых по USDA Dietary Reference Intakes, EFSA и WHO. Для железа,
             магния, ниацина и фолата UL относится к добавкам, а не к продуктам.

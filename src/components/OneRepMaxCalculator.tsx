@@ -222,9 +222,9 @@ export const OneRepMaxCalculator: React.FC<OneRepMaxCalculatorProps> = ({ user }
                   <div className="text-[10px] font-bold text-emerald-400">{item.percentage}%</div>
                   <div className="font-bold text-slate-100">{formatProgressNumber(item.weight)} кг</div>
                   {extra !== null && (
-                    <div className="text-[9px] text-cyan-300">+{formatProgressNumber(extra)} кг</div>
+                    <div className="text-[10px] text-cyan-300">+{formatProgressNumber(extra)} кг</div>
                   )}
-                  <div className="text-[9px] text-slate-400">~{item.targetReps} повт.</div>
+                  <div className="text-[10px] text-slate-400">~{item.targetReps} повт.</div>
                 </div>
               );
             })}

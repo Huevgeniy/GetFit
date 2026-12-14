@@ -118,7 +118,7 @@ export const AiEntryModal: React.FC<AiEntryModalProps> = ({
         />
 
         <div className="mt-1 flex items-center justify-between gap-2">
-          <span className="text-[9px] text-slate-500">
+          <span className="text-[10px] text-slate-500">
             Без подтверждения ничего не сохраняется
           </span>
           <button
@@ -141,7 +141,7 @@ export const AiEntryModal: React.FC<AiEntryModalProps> = ({
               <span className="text-[10px] font-bold uppercase tracking-wider text-violet-300">
                 Предпросмотр
               </span>
-              <span className="text-[9px] text-slate-500">
+              <span className="text-[10px] text-slate-500">
                 {fallback ? 'локальный разбор' : `ИИ: ${provider}`}
               </span>
             </div>
@@ -159,7 +159,7 @@ export const AiEntryModal: React.FC<AiEntryModalProps> = ({
                 Данные не распознаны. Попробуйте добавить числа и названия.
               </p>
             )}
-            <p className="mt-2 text-[9px] leading-relaxed text-slate-500">
+            <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
               Это черновик. После нажатия откроется форма с заполненными полями — проверьте
               значения и сохраните вручную.
             </p>

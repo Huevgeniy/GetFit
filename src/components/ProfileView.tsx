@@ -99,6 +99,8 @@ interface ProfileViewProps {
   dailyRecords?: DailyNutritionRecord[];
   sleepRecords?: SleepRecord[];
   pastWorkouts?: WorkoutRecord[];
+  /** Открыть «Прогресс» на графике веса из разбора InBody. */
+  onOpenBodyProgress?: () => void;
   /** Начальная под-вкладка: удобно для прямых ссылок и тестов. */
   initialTab?: ProfileTab;
 }
@@ -154,6 +156,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   dailyRecords = [],
   sleepRecords = [],
   pastWorkouts = [],
+  onOpenBodyProgress,
   initialTab = 'general',
 }) => {
   const [profileTab, setProfileTab] = useState<ProfileTab>(initialTab);
@@ -674,6 +677,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     { id: 'lab', label: 'Лаборатория', enabled: Boolean(features.lab) },
     { id: 'periodization', label: 'Циклы тренировок', enabled: Boolean(features.periodization) },
     { id: 'body', label: 'Тело и биомеханика', enabled: Boolean(features.body) },
+    { id: 'knowledge', label: 'База знаний', enabled: Boolean(features.knowledge) },
   ];
   const visibleTourItems = tourItems.filter(item => item.enabled);
 
@@ -778,10 +782,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       </div>
 
       {/* Sub-Navigation Tabs inside Profile */}
-      <div className="flex bg-[#0f141a] p-1 rounded-xl border border-[#1d2734] gap-1 text-[11px] overflow-x-auto">
+      <div className="grid grid-cols-4 gap-1 rounded-xl border border-[#1d2734] bg-[#0f141a] p-1 text-[10px]">
         <button
           onClick={() => setProfileTab('general')}
-          className={`flex-1 py-2 px-2.5 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
+          className={`min-w-0 flex-1 py-2 px-1 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
             profileTab === 'general'
               ? 'bg-emerald-500 text-slate-950 shadow-sm'
               : 'text-slate-400 hover:text-slate-200'
@@ -794,20 +798,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         {canUseBattles && (
           <button
             onClick={() => setProfileTab('friends_battles')}
-            className={`flex-1 py-2 px-2.5 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
+            className={`min-w-0 flex-1 py-2 px-1 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
               profileTab === 'friends_battles'
                 ? 'bg-emerald-500 text-slate-950 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             <Swords className="w-3 h-3" />
-            <span>Друзья и зарубы</span>
+            <span>Друзья</span>
           </button>
         )}
 
         <button
           onClick={() => setProfileTab('records')}
-          className={`flex-1 py-2 px-2.5 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
+          className={`min-w-0 flex-1 py-2 px-1 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
             profileTab === 'records'
               ? 'bg-emerald-500 text-slate-950 shadow-sm'
               : 'text-slate-400 hover:text-slate-200'
@@ -819,7 +823,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
         <button
           onClick={() => setProfileTab('disciplines')}
-          className={`flex-1 py-2 px-2.5 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
+          className={`min-w-0 flex-1 py-2 px-1 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
             profileTab === 'disciplines'
               ? 'bg-emerald-500 text-slate-950 shadow-sm'
               : 'text-slate-400 hover:text-slate-200'
@@ -831,7 +835,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
         <button
           onClick={() => setProfileTab('inbody')}
-          className={`flex-1 py-2 px-2.5 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
+          className={`min-w-0 flex-1 py-2 px-1 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
             profileTab === 'inbody'
               ? 'bg-emerald-500 text-slate-950 shadow-sm'
               : 'text-slate-400 hover:text-slate-200'
@@ -844,7 +848,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         {canUseAchievements && (
           <button
             onClick={() => setProfileTab('achievements')}
-            className={`flex-1 py-2 px-2.5 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
+            className={`min-w-0 flex-1 py-2 px-1 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
               profileTab === 'achievements'
                 ? 'bg-emerald-500 text-slate-950 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
@@ -859,7 +863,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           type="button"
           id="profile-tab-settings"
           onClick={() => setProfileTab('settings')}
-          className={`flex-1 py-2 px-2.5 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
+          className={`min-w-0 flex-1 py-2 px-1 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
             profileTab === 'settings'
               ? 'bg-emerald-500 text-slate-950 shadow-sm'
               : 'text-slate-400 hover:text-slate-200'
@@ -1027,7 +1031,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div>
                   <h3 className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
                     <span>ИИ-помощник</span>
-                    <span className="text-[9px] bg-cyan-950 text-cyan-400 font-mono px-1.5 py-0.5 rounded border border-cyan-500/30">
+                    <span className="text-[10px] bg-cyan-950 text-cyan-400 font-mono px-1.5 py-0.5 rounded border border-cyan-500/30">
                       настройки
                     </span>
                   </h3>
@@ -1267,7 +1271,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
                           <span className="text-xs font-bold text-slate-200">{feature.label}</span>
-                          <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded border ${
+                          <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
                             enabled
                               ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                               : 'bg-[#151f2b] text-slate-500 border-[#243447]'
@@ -1302,7 +1306,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <div className={`text-[10px] ${syncInfo.tone}`}>{syncInfo.title}</div>
                 </div>
               </div>
-              <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded border border-[#243447] bg-[#0b1016] ${syncInfo.tone}`}>
+              <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border border-[#243447] bg-[#0b1016] ${syncInfo.tone}`}>
                 {syncInfo.badge}
               </span>
             </div>
@@ -1333,7 +1337,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     >
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold text-slate-200 truncate">{item.label}</div>
-                        <div className={`text-[9px] font-mono ${
+                        <div className={`text-[10px] font-mono ${
                           isActive ? 'text-cyan-400' : isDone ? 'text-emerald-400' : 'text-slate-500'
                         }`}>
                           {isActive ? 'идёт сейчас' : isDone ? 'пройдено' : 'не пройдено'}
@@ -1580,7 +1584,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             (побит: {rec.history[0]?.date || 'сегодня'})
                           </span>
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-2 text-[9px] text-slate-500">
+                        <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-slate-500">
                           <span>{recordMetricLabel(defaultRecordMetric(rec))}</span>
                           <span>·</span>
                           <span>{rec.recordDate || 'дата не указана'}</span>
@@ -1600,7 +1604,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             type="button"
                             id={`record-progress-${rec.id}`}
                             onClick={() => onOpenProgressRecord(rec.id, rec.variantId)}
-                            className="mt-1 inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[9px] font-bold text-emerald-300 hover:bg-emerald-500/15"
+                            className="mt-1 inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/15"
                           >
                             <TrendingUp className="h-3 w-3" />
                             Посмотреть прогресс
@@ -1632,7 +1636,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       <div className="px-3.5 pb-3.5 pt-1 border-t border-[#1b2532] bg-[#0b1016] space-y-2 text-xs">
                         <div className="grid grid-cols-2 gap-2">
                           <label className="block">
-                            <span className="text-[9px] uppercase font-bold text-slate-500 block mb-0.5">
+                            <span className="text-[10px] uppercase font-bold text-slate-500 block mb-0.5">
                               Метрика
                             </span>
                             <select
@@ -1656,7 +1660,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             </select>
                           </label>
                           <label className="block">
-                            <span className="text-[9px] uppercase font-bold text-slate-500 block mb-0.5">
+                            <span className="text-[10px] uppercase font-bold text-slate-500 block mb-0.5">
                               Дата рекорда
                             </span>
                             <input
@@ -1675,7 +1679,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
                         {defaultRecordMetric(rec) === 'weight_for_reps' && (
                           <label className="block">
-                            <span className="text-[9px] uppercase font-bold text-slate-500 block mb-0.5">
+                            <span className="text-[10px] uppercase font-bold text-slate-500 block mb-0.5">
                               Целевые повторения
                             </span>
                             <input
@@ -1694,7 +1698,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
                         {defaultRecordMetric(rec) === 'reps_at_weight' && (
                           <label className="block">
-                            <span className="text-[9px] uppercase font-bold text-slate-500 block mb-0.5">
+                            <span className="text-[10px] uppercase font-bold text-slate-500 block mb-0.5">
                               Целевой вес, кг
                             </span>
                             <input
@@ -1724,7 +1728,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           />
                         </label>
 
-                        <p className="text-[9px] text-slate-500">
+                        <p className="text-[10px] text-slate-500">
                           Дата и настройки синхронизируются с разделом «Прогресс».
                         </p>
 
@@ -1820,6 +1824,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           dailyRecords={dailyRecords}
           sleepRecords={sleepRecords}
           pastWorkouts={pastWorkouts}
+          onOpenProgress={onOpenBodyProgress}
         />
       )}
 
@@ -2024,7 +2029,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         </option>
                       ))}
                     </select>
-                    <div className="mt-1 rounded-lg border border-cyan-500/20 bg-cyan-500/5 px-2 py-1.5 text-[9px] leading-relaxed text-cyan-200/80">
+                    <div className="mt-1 rounded-lg border border-cyan-500/20 bg-cyan-500/5 px-2 py-1.5 text-[10px] leading-relaxed text-cyan-200/80">
                       <b>{ACTIVITY_LEVELS[editActivity].label}:</b> {ACTIVITY_LEVELS[editActivity].description}
                       <div className="mt-0.5 text-slate-400">Пример: {ACTIVITY_LEVELS[editActivity].examples}</div>
                     </div>
@@ -2112,7 +2117,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       placeholder="авто"
                       className="w-full bg-[#18232f] border border-[#263546] rounded-xl px-3 py-2 text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
                     />
-                    <div className="mt-0.5 text-[8px] leading-snug text-slate-500">
+                    <div className="mt-0.5 text-[10px] leading-snug text-slate-500">
                       Цель по напиткам. Пусто — рассчитаем от веса и активности.
                     </div>
                   </div>
@@ -2265,7 +2270,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     <Sparkles className="h-3.5 w-3.5" />
                     Записать рекорд текстом
                   </span>
-                  <span className="text-[9px] font-normal text-violet-300/70">
+                  <span className="text-[10px] font-normal text-violet-300/70">
                     «жим 120 на 3»
                   </span>
                 </button>
@@ -2337,7 +2342,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <div className="grid grid-cols-2 gap-2 mt-2">
                     {recordMetric === 'weight_for_reps' && (
                       <label className="block">
-                        <span className="text-[9px] text-slate-500 uppercase font-bold block mb-0.5">
+                        <span className="text-[10px] text-slate-500 uppercase font-bold block mb-0.5">
                           На повторения
                         </span>
                         <input
@@ -2352,7 +2357,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     )}
                     {recordMetric === 'reps_at_weight' && (
                       <label className="block">
-                        <span className="text-[9px] text-slate-500 uppercase font-bold block mb-0.5">
+                        <span className="text-[10px] text-slate-500 uppercase font-bold block mb-0.5">
                           На вес, кг
                         </span>
                         <input
@@ -2367,7 +2372,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       </label>
                     )}
                     <label className="block">
-                      <span className="text-[9px] text-slate-500 uppercase font-bold block mb-0.5">
+                      <span className="text-[10px] text-slate-500 uppercase font-bold block mb-0.5">
                         Дата рекорда
                       </span>
                       <input
@@ -2417,7 +2422,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     className="h-4 w-4 accent-emerald-500"
                   />
                 </label>
-                <p className="text-[9px] leading-relaxed text-slate-500">
+                <p className="text-[10px] leading-relaxed text-slate-500">
                   Новый рекорд сразу появится в «Прогрессе» с выбранной датой. Автообновление
                   затрагивает только этот рекорд.
                 </p>

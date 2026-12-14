@@ -639,10 +639,10 @@ export const GlobalAiChatModal: React.FC<GlobalAiChatModalProps> = ({
                   </div>
                 )}
               </div>
-              <div className="flex items-center gap-1.5 text-[9px] font-mono text-slate-500 mt-1 px-1">
+              <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-500 mt-1 px-1">
                 <span>{msg.timestamp}</span>
                 {msg.aiProvider && (
-                  <span className="text-[8px] px-1 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700/50">
+                  <span className="text-[10px] px-1 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700/50">
                     {msg.aiProvider === 'heuristic' ? 'встроенный разбор' : 'ИИ-тренер'}
                   </span>
                 )}

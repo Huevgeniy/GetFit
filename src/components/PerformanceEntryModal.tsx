@@ -479,7 +479,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
             <Sparkles className="h-3.5 w-3.5" />
             Записать текстом
           </span>
-          <span className="text-[9px] font-normal text-violet-300/70">
+          <span className="text-[10px] font-normal text-violet-300/70">
             «50 подтягиваний, 3 круга, 12:30»
           </span>
         </button>
@@ -583,7 +583,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
                 placeholder="24:10"
                 className="w-full rounded-xl border border-[#263546] bg-[#18232f] px-3 py-2 font-mono text-sm font-semibold text-slate-100 outline-none focus:border-emerald-500"
               />
-              <span className="mt-0.5 block text-[9px] text-slate-500">мм:сс или ч:мм:сс</span>
+              <span className="mt-0.5 block text-[10px] text-slate-500">мм:сс или ч:мм:сс</span>
             </label>
             <div>
               <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -618,7 +618,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
                     placeholder="5"
                     className="w-full rounded-xl border border-[#263546] bg-[#18232f] px-3 py-2 font-mono text-sm font-semibold text-slate-100 outline-none focus:border-emerald-500"
                   />
-                  <span className="mt-0.5 block text-[9px] text-slate-500">километры</span>
+                  <span className="mt-0.5 block text-[10px] text-slate-500">километры</span>
                 </label>
                 <div>
                   <span className="mb-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -631,7 +631,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
                   >
                     {paceLabel}
                   </div>
-                  <span className="mt-0.5 block text-[9px] text-slate-500">
+                  <span className="mt-0.5 block text-[10px] text-slate-500">
                     Считается автоматически
                   </span>
                 </div>
@@ -652,7 +652,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
                   <Layers className="h-3.5 w-3.5" />
                   Состав комплекса
                 </span>
-                <span className="text-[9px] text-violet-300/70">{components.length} бл.</span>
+                <span className="text-[10px] text-violet-300/70">{components.length} бл.</span>
               </div>
 
               {components.length > 0 && (
@@ -664,7 +664,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded bg-violet-500/15 px-1 py-0.5 text-[8px] font-bold text-violet-300">
+                          <span className="rounded bg-violet-500/15 px-1 py-0.5 text-[10px] font-bold text-violet-300">
                             {COMPONENT_LABELS[component.kind]}
                           </span>
                           <span className="truncate text-[11px] font-semibold text-slate-200">
@@ -703,7 +703,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
                         onClick={() =>
                           setComponentDraft(makeComponentDraft(componentKind))
                         }
-                        className={`rounded px-1.5 py-1 text-[9px] font-bold ${
+                        className={`rounded px-1.5 py-1 text-[10px] font-bold ${
                           componentDraft.kind === componentKind
                             ? 'bg-violet-500/20 text-violet-300'
                             : 'text-slate-400 hover:text-slate-200'
@@ -748,7 +748,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
                       onClick={() =>
                         setComponentDraft((prev) => ({ ...prev, volumeMode: 'sets' }))
                       }
-                      className={`flex-1 rounded px-1.5 py-1 text-[9px] font-bold ${
+                      className={`flex-1 rounded px-1.5 py-1 text-[10px] font-bold ${
                         componentDraft.volumeMode === 'sets'
                           ? 'bg-[#223040] text-slate-100'
                           : 'text-slate-500'
@@ -761,7 +761,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
                       onClick={() =>
                         setComponentDraft((prev) => ({ ...prev, volumeMode: 'total' }))
                       }
-                      className={`flex-1 rounded px-1.5 py-1 text-[9px] font-bold ${
+                      className={`flex-1 rounded px-1.5 py-1 text-[10px] font-bold ${
                         componentDraft.volumeMode === 'total'
                           ? 'bg-[#223040] text-slate-100'
                           : 'text-slate-500'
@@ -776,7 +776,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
                   {componentFields ? (
                     <>
                       <label className="block">
-                        <span className="text-[8px] uppercase text-slate-500">Дистанция, м</span>
+                        <span className="text-[10px] uppercase text-slate-500">Дистанция, м</span>
                         <input
                           type="text"
                           inputMode="decimal"
@@ -792,7 +792,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
                         />
                       </label>
                       <label className="block">
-                        <span className="text-[8px] uppercase text-slate-500">Время</span>
+                        <span className="text-[10px] uppercase text-slate-500">Время</span>
                         <input
                           type="text"
                           value={componentDraft.time}
@@ -807,7 +807,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
                   ) : componentDraft.volumeMode === 'sets' ? (
                     <>
                       <label className="block">
-                        <span className="text-[8px] uppercase text-slate-500">Подходы</span>
+                        <span className="text-[10px] uppercase text-slate-500">Подходы</span>
                         <input
                           type="number"
                           min={1}
@@ -819,7 +819,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
                         />
                       </label>
                       <label className="block">
-                        <span className="text-[8px] uppercase text-slate-500">Повторы</span>
+                        <span className="text-[10px] uppercase text-slate-500">Повторы</span>
                         <input
                           type="number"
                           min={1}
@@ -833,7 +833,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
                     </>
                   ) : (
                     <label className="col-span-2 block">
-                      <span className="text-[8px] uppercase text-slate-500">
+                      <span className="text-[10px] uppercase text-slate-500">
                         Всего повторений
                       </span>
                       <input
@@ -853,7 +853,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
 
                   {componentDraft.kind === 'strength' && (
                     <label className="block">
-                      <span className="text-[8px] uppercase text-slate-500">Вес, кг</span>
+                      <span className="text-[10px] uppercase text-slate-500">Вес, кг</span>
                       <input
                         type="text"
                         inputMode="decimal"
@@ -868,7 +868,7 @@ export const PerformanceEntryModal: React.FC<PerformanceEntryModalProps> = ({
                   )}
                   {componentDraft.kind === 'bodyweight' && (
                     <label className="block">
-                      <span className="text-[8px] uppercase text-slate-500">Доп. вес, кг</span>
+                      <span className="text-[10px] uppercase text-slate-500">Доп. вес, кг</span>
                       <input
                         type="text"
                         inputMode="decimal"

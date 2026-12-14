@@ -390,7 +390,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                     className="w-full rounded-t bg-gradient-to-t from-emerald-700 to-emerald-400"
                     style={{ height: `${Math.max(2, (bucket.value / maxTonnage) * 80)}px` }}
                   />
-                  <span className="text-[8px] text-slate-500 font-mono">{bucket.label}</span>
+                  <span className="text-[10px] text-slate-500 font-mono">{bucket.label}</span>
                 </div>
               ))}
             </div>

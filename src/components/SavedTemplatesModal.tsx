@@ -369,12 +369,12 @@ export const SavedTemplatesModal: React.FC<SavedTemplatesModalProps> = ({
                             {tmpl.title}
                           </h4>
                           {shared?.isPublic && (
-                            <span className="text-[9px] font-bold uppercase text-cyan-300 bg-cyan-950/80 px-1.5 py-0.5 rounded border border-cyan-500/30 flex items-center gap-1">
+                            <span className="text-[10px] font-bold uppercase text-cyan-300 bg-cyan-950/80 px-1.5 py-0.5 rounded border border-cyan-500/30 flex items-center gap-1">
                               <Globe className="w-2.5 h-2.5" /> в общей
                             </span>
                           )}
                           {shared && !shared.isPublic && (
-                            <span className="text-[9px] font-mono text-slate-400 bg-[#151f2b] px-1.5 py-0.5 rounded border border-[#2a3b4e]">
+                            <span className="text-[10px] font-mono text-slate-400 bg-[#151f2b] px-1.5 py-0.5 rounded border border-[#2a3b4e]">
                               по ссылке
                             </span>
                           )}
@@ -625,7 +625,7 @@ export const SavedTemplatesModal: React.FC<SavedTemplatesModalProps> = ({
                             <span className="text-cyan-300">{shared.copies} забрали</span>
                           </div>
                         </div>
-                        <span className="text-[9px] font-bold uppercase text-cyan-300 bg-cyan-950/70 px-1.5 py-0.5 rounded border border-cyan-500/30 shrink-0">
+                        <span className="text-[10px] font-bold uppercase text-cyan-300 bg-cyan-950/70 px-1.5 py-0.5 rounded border border-cyan-500/30 shrink-0">
                           общий
                         </span>
                       </div>

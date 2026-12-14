@@ -40,11 +40,11 @@ const ExerciseCard: React.FC<{ exercise: TechniqueExercise; onSelect: (id: strin
     <div className="flex items-start justify-between gap-2">
       <div className="min-w-0">
         <div className="truncate text-[11px] font-black text-slate-100">{exercise.name}</div>
-        <div className="mt-0.5 text-[8px] text-slate-500">{CATEGORY_LABELS[exercise.category]}</div>
+        <div className="mt-0.5 text-[10px] text-slate-500">{CATEGORY_LABELS[exercise.category]}</div>
       </div>
       <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-600 transition-colors group-hover:text-amber-300" />
     </div>
-    <p className="mt-1.5 line-clamp-2 text-[8px] leading-snug text-slate-500">{exercise.summary}</p>
+    <p className="mt-1.5 line-clamp-2 text-[10px] leading-snug text-slate-500">{exercise.summary}</p>
     <div className="mt-2 flex flex-wrap gap-1">
       {exercise.primary.slice(0, 3).map((id) => (
         <span key={id} className="rounded bg-rose-500/10 px-1.5 py-0.5 text-[7px] font-semibold text-rose-300">
@@ -96,7 +96,7 @@ export const ExerciseLibraryPanel: React.FC<ExerciseLibraryPanelProps> = ({ onSe
             <Dumbbell className="h-4 w-4 text-amber-400" />
             <span className="text-xs font-bold text-slate-200">Библиотека упражнений</span>
           </div>
-          <span className="text-[9px] text-slate-600">{EXERCISE_CATALOG.length} упражнений</span>
+          <span className="text-[10px] text-slate-600">{EXERCISE_CATALOG.length} упражнений</span>
         </div>
 
         <div className="relative mt-2">
@@ -125,7 +125,7 @@ export const ExerciseLibraryPanel: React.FC<ExerciseLibraryPanelProps> = ({ onSe
           <button
             type="button"
             onClick={() => setShowFilters((value) => !value)}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[8px] font-bold ${
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold ${
               showFilters || filtersActive
                 ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
                 : 'border-[#263a4a] bg-[#091117] text-slate-400'
@@ -134,9 +134,9 @@ export const ExerciseLibraryPanel: React.FC<ExerciseLibraryPanelProps> = ({ onSe
             <Filter className="h-2.5 w-2.5" />
             Фильтры
           </button>
-          <span className="text-[8px] text-slate-600">найдено {results.length}</span>
+          <span className="text-[10px] text-slate-600">найдено {results.length}</span>
           {filtersActive && (
-            <button type="button" onClick={resetFilters} className="text-[8px] font-semibold text-slate-500 hover:text-slate-300">
+            <button type="button" onClick={resetFilters} className="text-[10px] font-semibold text-slate-500 hover:text-slate-300">
               Сбросить
             </button>
           )}
@@ -148,7 +148,7 @@ export const ExerciseLibraryPanel: React.FC<ExerciseLibraryPanelProps> = ({ onSe
               <button
                 type="button"
                 onClick={() => setCategory('all')}
-                className={`rounded-lg px-1.5 py-1 text-[8px] font-semibold ${
+                className={`rounded-lg px-1.5 py-1 text-[10px] font-semibold ${
                   category === 'all' ? 'bg-amber-500/15 text-amber-300' : 'text-slate-500'
                 }`}
               >
@@ -159,7 +159,7 @@ export const ExerciseLibraryPanel: React.FC<ExerciseLibraryPanelProps> = ({ onSe
                   key={item}
                   type="button"
                   onClick={() => setCategory(item)}
-                  className={`rounded-lg px-1.5 py-1 text-[8px] font-semibold ${
+                  className={`rounded-lg px-1.5 py-1 text-[10px] font-semibold ${
                     category === item ? 'bg-amber-500/15 text-amber-300' : 'text-slate-500'
                   }`}
                 >
@@ -171,7 +171,7 @@ export const ExerciseLibraryPanel: React.FC<ExerciseLibraryPanelProps> = ({ onSe
               <button
                 type="button"
                 onClick={() => setEquipment('all')}
-                className={`rounded-lg px-1.5 py-1 text-[8px] font-semibold ${
+                className={`rounded-lg px-1.5 py-1 text-[10px] font-semibold ${
                   equipment === 'all' ? 'bg-cyan-500/15 text-cyan-300' : 'text-slate-500'
                 }`}
               >
@@ -182,7 +182,7 @@ export const ExerciseLibraryPanel: React.FC<ExerciseLibraryPanelProps> = ({ onSe
                   key={item}
                   type="button"
                   onClick={() => setEquipment(item)}
-                  className={`rounded-lg px-1.5 py-1 text-[8px] font-semibold ${
+                  className={`rounded-lg px-1.5 py-1 text-[10px] font-semibold ${
                     equipment === item ? 'bg-cyan-500/15 text-cyan-300' : 'text-slate-500'
                   }`}
                 >
@@ -195,7 +195,7 @@ export const ExerciseLibraryPanel: React.FC<ExerciseLibraryPanelProps> = ({ onSe
 
         {!filtersActive && (
           <div className="mt-2 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-2.5 py-2">
-            <div className="flex items-center gap-1.5 text-[9px] font-bold text-emerald-300">
+            <div className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-300">
               <Sparkles className="h-3 w-3" />
               С чего начать
             </div>
@@ -205,7 +205,7 @@ export const ExerciseLibraryPanel: React.FC<ExerciseLibraryPanelProps> = ({ onSe
                   key={exercise.id}
                   type="button"
                   onClick={() => onSelect(exercise.id)}
-                  className="rounded-lg border border-emerald-500/20 bg-[#091117] px-1.5 py-1 text-[8px] font-semibold text-slate-300 hover:text-emerald-300"
+                  className="rounded-lg border border-emerald-500/20 bg-[#091117] px-1.5 py-1 text-[10px] font-semibold text-slate-300 hover:text-emerald-300"
                 >
                   {exercise.name}
                 </button>
@@ -219,10 +219,10 @@ export const ExerciseLibraryPanel: React.FC<ExerciseLibraryPanelProps> = ({ onSe
         <div className="rounded-2xl border border-dashed border-[#263a4a] bg-[#091117] px-4 py-8 text-center">
           <Target className="mx-auto h-6 w-6 text-slate-600" />
           <div className="mt-2 text-[11px] font-bold text-slate-300">Ничего не найдено</div>
-          <p className="mt-1 text-[9px] leading-relaxed text-slate-500">
+          <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
             Попробуйте другое название или сбросьте фильтры. В библиотеке есть приседания, тяги, жимы, изоляция и корпус.
           </p>
-          <button type="button" onClick={resetFilters} className="mt-2 rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-[9px] font-bold text-amber-300">
+          <button type="button" onClick={resetFilters} className="mt-2 rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-[10px] font-bold text-amber-300">
             Сбросить поиск
           </button>
         </div>

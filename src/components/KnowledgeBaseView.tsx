@@ -196,7 +196,7 @@ const Chip: React.FC<{
 const FieldLabel: React.FC<{ children: React.ReactNode; hint?: string }> = ({ children, hint }) => (
   <div className="mb-1 flex items-baseline justify-between gap-2">
     <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{children}</label>
-    {hint ? <span className="text-[9px] text-slate-500">{hint}</span> : null}
+    {hint ? <span className="text-[10px] text-slate-500">{hint}</span> : null}
   </div>
 );
 
@@ -339,7 +339,7 @@ const SourceEditor: React.FC<{
     >
       <Plus className="h-3.5 w-3.5" /> Добавить источник
     </button>
-    <p className="text-[9px] leading-relaxed text-slate-500">
+    <p className="text-[10px] leading-relaxed text-slate-500">
       Ссылки и PMID не выдумываются: если не уверены — оставьте поле пустым и уровень «Не проверено».
     </p>
   </div>
@@ -401,11 +401,11 @@ const AiReviewPanel: React.FC<{
               {concerns ? <AlertTriangle className="h-3.5 w-3.5" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
               {review.summary || (concerns ? 'Есть утверждения, которые стоит уточнить.' : 'Замечаний нет.')}
             </div>
-            <div className="text-[9px] opacity-80">
+            <div className="text-[10px] opacity-80">
               {review.mode === 'retrieval' ? 'Проверка с подтянутыми источниками' : 'Проверка по знаниям модели'}
               {review.provider ? ` · ${review.provider}` : ''} · {dateLabel(review.createdAt)} {timeLabel(review.createdAt)}
             </div>
-            {review.disclaimer ? <div className="mt-1 text-[9px] opacity-80">{review.disclaimer}</div> : null}
+            {review.disclaimer ? <div className="mt-1 text-[10px] opacity-80">{review.disclaimer}</div> : null}
           </div>
 
           <div className="space-y-2">
@@ -414,10 +414,10 @@ const AiReviewPanel: React.FC<{
               return (
                 <div key={claim.id} className="rounded-xl border border-[#22303f] bg-[#0b1016] p-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${verdictTone[claim.verdict]}`}>
+                    <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${verdictTone[claim.verdict]}`}>
                       {VERDICT_LABELS[claim.verdict]}
                     </span>
-                    <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${evidenceTone[claim.evidenceLevel]}`}>
+                    <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${evidenceTone[claim.evidenceLevel]}`}>
                       Доказательства: {EVIDENCE_LABELS[claim.evidenceLevel].toLowerCase()}
                     </span>
                   </div>
@@ -429,7 +429,7 @@ const AiReviewPanel: React.FC<{
                   ) : null}
                   {claim.suggestedRewrite ? (
                     <div className="mt-2 rounded-lg border border-cyan-500/25 bg-cyan-500/5 p-2">
-                      <div className="mb-1 text-[9px] font-bold uppercase tracking-wider text-cyan-300">
+                      <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300">
                         Предлагаемая формулировка
                       </div>
                       <div className="text-[10px] leading-snug text-slate-200">{claim.suggestedRewrite}</div>
@@ -437,7 +437,7 @@ const AiReviewPanel: React.FC<{
                         type="button"
                         onClick={() => onApplyClaim(claim)}
                         disabled={applied}
-                        className="mt-1.5 flex items-center gap-1 rounded-md bg-cyan-500/15 px-2 py-1 text-[9px] font-bold text-cyan-300 hover:bg-cyan-500/25 disabled:opacity-50"
+                        className="mt-1.5 flex items-center gap-1 rounded-md bg-cyan-500/15 px-2 py-1 text-[10px] font-bold text-cyan-300 hover:bg-cyan-500/25 disabled:opacity-50"
                       >
                         {applied ? <Check className="h-3 w-3" /> : <Undo2 className="h-3 w-3" />}
                         {applied ? 'Применено' : 'Применить в тексте'}
@@ -447,7 +447,7 @@ const AiReviewPanel: React.FC<{
                   {claim.sources.length ? (
                     <div className="mt-2 space-y-1">
                       {claim.sources.map((source, index) => (
-                        <div key={`${source.id || source.title}-${index}`} className="flex items-start gap-1.5 text-[9px] text-slate-500">
+                        <div key={`${source.id || source.title}-${index}`} className="flex items-start gap-1.5 text-[10px] text-slate-500">
                           <Link2 className="mt-0.5 h-3 w-3 shrink-0" />
                           <span className="min-w-0">
                             {source.url ? (
@@ -469,7 +469,7 @@ const AiReviewPanel: React.FC<{
             })}
           </div>
 
-          <div className="rounded-xl border border-[#22303f] bg-[#0b1016] p-2 text-[9px] leading-relaxed text-slate-500">
+          <div className="rounded-xl border border-[#22303f] bg-[#0b1016] p-2 text-[10px] leading-relaxed text-slate-500">
             Это образовательная проверка, а не медицинская рекомендация. При проблемах со здоровьем
             ориентируйтесь на врача и не заменяйте назначенное лечение.
           </div>
@@ -824,7 +824,7 @@ const NoteEditor: React.FC<{
             )}
           </div>
 
-          <p className="text-[9px] leading-relaxed text-slate-500">
+          <p className="text-[10px] leading-relaxed text-slate-500">
             Привязка помогает найти заметку из тренировки и показать её в чек-листе перед подходом.
           </p>
         </div>
@@ -929,7 +929,7 @@ const ReminderEditor: React.FC<{
                   </option>
                 ))}
               </select>
-              <label className="flex items-center gap-1 text-[9px] text-slate-400">
+              <label className="flex items-center gap-1 text-[10px] text-slate-400">
                 <input
                   type="checkbox"
                   checked={reminder.enabled}
@@ -964,7 +964,7 @@ const ReminderEditor: React.FC<{
                             : [...(reminder.weekdays || []), day].sort(),
                         })
                       }
-                      className={`h-6 w-7 rounded-md border text-[9px] font-bold ${
+                      className={`h-6 w-7 rounded-md border text-[10px] font-bold ${
                         active
                           ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
                           : 'border-[#22303f] bg-[#101820] text-slate-500'
@@ -1013,7 +1013,7 @@ const ReminderEditor: React.FC<{
                   />
                   минут до тренировки
                 </div>
-                <div className="text-[9px] leading-snug text-slate-500">
+                <div className="text-[10px] leading-snug text-slate-500">
                   В приложении заметка всегда есть в чек-листе перед тренировкой. В Telegram бот
                   использует время из плана; если его нет — ориентируется на 18:00.
                 </div>
@@ -1027,26 +1027,26 @@ const ReminderEditor: React.FC<{
               </div>
             ) : null}
 
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-[9px] text-slate-500">
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
               <span>Тихие часы:</span>
               <input
                 type="time"
                 value={reminder.quietStart || '23:00'}
                 onChange={(event) => update(reminder.id, { quietStart: event.target.value })}
-                className="rounded border border-[#22303f] bg-[#101820] px-1.5 py-0.5 text-[9px] text-slate-300 outline-none"
+                className="rounded border border-[#22303f] bg-[#101820] px-1.5 py-0.5 text-[10px] text-slate-300 outline-none"
               />
               <span>—</span>
               <input
                 type="time"
                 value={reminder.quietEnd || '08:00'}
                 onChange={(event) => update(reminder.id, { quietEnd: event.target.value })}
-                className="rounded border border-[#22303f] bg-[#101820] px-1.5 py-0.5 text-[9px] text-slate-300 outline-none"
+                className="rounded border border-[#22303f] bg-[#101820] px-1.5 py-0.5 text-[10px] text-slate-300 outline-none"
               />
             </div>
           </div>
         ))}
 
-        <div className="rounded-xl border border-[#22303f] bg-[#0b1016] p-2 text-[9px] leading-relaxed text-slate-500">
+        <div className="rounded-xl border border-[#22303f] bg-[#0b1016] p-2 text-[10px] leading-relaxed text-slate-500">
           В приложении напоминания показываются в выбранное время. Если Telegram привязан, бот
           пришлёт то же напоминание в пределах часа после назначенного времени. Напоминания «перед
           тренировкой» и «после тренировки» бот привязывает к плану и факту завершения тренировки.
@@ -1082,14 +1082,14 @@ const HistoryModal: React.FC<{
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="text-[10px] font-bold text-slate-200">{revisionReasonLabel[revision.reason]}</div>
-              <div className="text-[9px] text-slate-500">
+              <div className="text-[10px] text-slate-500">
                 {dateLabel(revision.createdAt)} · {timeLabel(revision.createdAt)}
               </div>
             </div>
             <button
               type="button"
               onClick={() => onRestore(revision.id)}
-              className="flex items-center gap-1 rounded-lg border border-[#22303f] px-2 py-1 text-[9px] font-bold text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300"
+              className="flex items-center gap-1 rounded-lg border border-[#22303f] px-2 py-1 text-[10px] font-bold text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300"
             >
               <RotateCcw className="h-3 w-3" /> Вернуть
             </button>
@@ -1097,7 +1097,7 @@ const HistoryModal: React.FC<{
           <div className="mt-1.5 line-clamp-3 text-[10px] leading-snug text-slate-400">
             {revision.snapshot.content || revision.snapshot.title}
           </div>
-          <div className="mt-1 text-[9px] text-slate-600">
+          <div className="mt-1 text-[10px] text-slate-600">
             {revision.snapshot.title} · {revision.snapshot.tags.join(', ')}
           </div>
         </div>
@@ -1291,7 +1291,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
   return (
     <div className="space-y-3">
       {/* Шапка */}
-      <div className="rounded-2xl border border-[#1f2c3a] bg-gradient-to-br from-[#101a23] to-[#0b1118] p-3">
+      <div id="tour-knowledge-header" className="rounded-2xl border border-[#1f2c3a] bg-gradient-to-br from-[#101a23] to-[#0b1118] p-3">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-300">
@@ -1300,7 +1300,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
             <div className="min-w-0">
               <h2 className="text-base font-extrabold tracking-tight text-slate-100">База знаний</h2>
               <p className="text-[10px] leading-snug text-slate-500">
-                Личная шпаргалка по тренировкам, питанию и восстановлению
+                Заметки с источниками, статусом проверки и напоминаниями
               </p>
             </div>
           </div>
@@ -1315,15 +1315,15 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
 
         <div className="mt-3 grid grid-cols-3 gap-1.5">
           <div className="rounded-xl border border-[#22303f] bg-[#0b1016] px-2 py-1.5">
-            <div className="text-[9px] text-slate-500">Всего</div>
+            <div className="text-[10px] text-slate-500">Всего</div>
             <div className="text-sm font-extrabold text-slate-100">{counts.total}</div>
           </div>
           <div className="rounded-xl border border-[#22303f] bg-[#0b1016] px-2 py-1.5">
-            <div className="text-[9px] text-slate-500">Проверено</div>
+            <div className="text-[10px] text-slate-500">Проверено</div>
             <div className="text-sm font-extrabold text-emerald-300">{counts.checked}</div>
           </div>
           <div className="rounded-xl border border-[#22303f] bg-[#0b1016] px-2 py-1.5">
-            <div className="text-[9px] text-slate-500">Вопросы</div>
+            <div className="text-[10px] text-slate-500">Вопросы</div>
             <div className="text-sm font-extrabold text-amber-300">{counts.needsReview}</div>
           </div>
         </div>
@@ -1352,7 +1352,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
               <button
                 type="button"
                 onClick={() => dismissDue(item.key)}
-                className="shrink-0 rounded-lg bg-amber-500/15 px-2 py-1 text-[9px] font-bold text-amber-200 hover:bg-amber-500/25"
+                className="shrink-0 rounded-lg bg-amber-500/15 px-2 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25"
               >
                 Понял
               </button>
@@ -1362,7 +1362,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
       ) : null}
 
       {/* Поиск и фильтры */}
-      <div className="space-y-2">
+      <div id="tour-knowledge-filters" className="space-y-2">
         <div className="relative">
           <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
           <input
@@ -1427,7 +1427,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
           <select
             value={status}
             onChange={(event) => setStatus(event.target.value as KnowledgeNote['status'] | 'all')}
-            className="ml-auto rounded-lg border border-[#22303f] bg-[#111a23] px-2 py-1 text-[9px] text-slate-400 outline-none focus:border-emerald-500/60"
+            className="ml-auto rounded-lg border border-[#22303f] bg-[#111a23] px-2 py-1 text-[10px] text-slate-400 outline-none focus:border-emerald-500/60"
           >
             <option value="all">Любой статус</option>
             {Object.entries(STATUS_LABELS).map(([value, label]) => (
@@ -1440,6 +1440,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
       </div>
 
       {/* Список */}
+      <div id="tour-knowledge-list">
       {visible.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[#2b3d51] bg-[#0b1016] p-4">
           <div className="mx-auto max-w-sm text-center">
@@ -1456,7 +1457,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
 
           {!archivedView && !query && category === 'all' && !tag ? (
             <div className="mt-3 space-y-1.5">
-              <div className="text-center text-[9px] font-bold uppercase tracking-wider text-slate-500">
+              <div className="text-center text-[10px] font-bold uppercase tracking-wider text-slate-500">
                 Начать с примера
               </div>
               {KNOWLEDGE_STARTERS.map((starter) => (
@@ -1471,7 +1472,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                   </span>
                   <span className="min-w-0">
                     <span className="block truncate text-[10px] font-bold text-slate-200">{starter.label}</span>
-                    <span className="block truncate text-[9px] text-slate-500">
+                    <span className="block truncate text-[10px] text-slate-500">
                       {CATEGORY_BY_ID.get(starter.category)?.label} · черновик для проверки
                     </span>
                   </span>
@@ -1485,7 +1486,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
         <div className="space-y-2">
           {pinned.length ? (
             <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5 px-1 text-[9px] font-bold uppercase tracking-wider text-slate-500">
+              <div className="flex items-center gap-1.5 px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
                 <Pin className="h-3 w-3" /> Закреплённые
               </div>
               {pinned.map((note) => (
@@ -1505,7 +1506,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
 
           <div className="space-y-1.5">
             {pinned.length && regular.length ? (
-              <div className="px-1 pt-1 text-[9px] font-bold uppercase tracking-wider text-slate-500">Все заметки</div>
+              <div className="px-1 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Все заметки</div>
             ) : null}
             {regular.map((note) => (
               <NoteCard
@@ -1522,8 +1523,9 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
           </div>
         </div>
       )}
+      </div>
 
-      <div className="flex items-start gap-1.5 rounded-xl border border-[#22303f] bg-[#0b1016] p-2 text-[9px] leading-relaxed text-slate-500">
+      <div className="flex items-start gap-1.5 rounded-xl border border-[#22303f] bg-[#0b1016] p-2 text-[10px] leading-relaxed text-slate-500">
         <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
         <span>
           База знаний — образовательный инструмент. ИИ может ошибаться; проверяйте важные утверждения
@@ -1654,14 +1656,14 @@ const NoteCard: React.FC<{
       <div className="flex items-start gap-2">
         <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="rounded border border-[#2b3d51] bg-[#151f2b] px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-slate-400">
+            <span className="rounded border border-[#2b3d51] bg-[#151f2b] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-400">
               {category?.short || 'Другое'}
             </span>
-            <span className={`rounded border px-1.5 py-0.5 text-[8px] font-bold ${statusTone[note.status]}`}>
+            <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${statusTone[note.status]}`}>
               {STATUS_LABELS[note.status]}
             </span>
             {concerns ? (
-              <span className="rounded border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.5 text-[8px] font-bold text-amber-300">
+              <span className="rounded border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
                 есть вопросы
               </span>
             ) : null}
@@ -1674,12 +1676,12 @@ const NoteCard: React.FC<{
           {note.tags.length ? (
             <div className="mt-1.5 flex flex-wrap gap-1">
               {note.tags.slice(0, 4).map((tag) => (
-                <span key={tag} className="rounded bg-[#151f2b] px-1.5 py-0.5 text-[8px] text-slate-500">
+                <span key={tag} className="rounded bg-[#151f2b] px-1.5 py-0.5 text-[10px] text-slate-500">
                   #{tag}
                 </span>
               ))}
               {note.tags.length > 4 ? (
-                <span className="text-[8px] text-slate-600">+{note.tags.length - 4}</span>
+                <span className="text-[10px] text-slate-600">+{note.tags.length - 4}</span>
               ) : null}
             </div>
           ) : null}
@@ -1737,7 +1739,7 @@ const NoteCard: React.FC<{
         </div>
       </div>
 
-      <div className="mt-1.5 flex flex-wrap items-center gap-2 border-t border-[#1b2533] pt-1.5 text-[8px] text-slate-500">
+      <div className="mt-1.5 flex flex-wrap items-center gap-2 border-t border-[#1b2533] pt-1.5 text-[10px] text-slate-500">
         <span className="flex items-center gap-1">
           <CalendarDays className="h-2.5 w-2.5" /> {dateLabel(note.updatedAt)}
         </span>

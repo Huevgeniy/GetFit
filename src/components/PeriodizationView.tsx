@@ -312,7 +312,7 @@ export const PeriodizationView: React.FC<PeriodizationViewProps> = ({
           {aiRecommendation && (
             <div className="space-y-2 rounded-xl border border-amber-500/25 bg-[#0d1217] p-2.5 text-[11px]">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[9px] font-bold uppercase text-amber-300">
+                <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-300">
                   Следующий блок: {BLOCK_TYPES.find(t => t.id === aiRecommendation.nextBlockType)?.label || aiRecommendation.nextBlockType}
                 </span>
                 <span className="text-[10px] text-slate-400">

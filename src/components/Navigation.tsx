@@ -187,7 +187,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                     <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#18232f]">
                       <Icon className="w-4 h-4" />
                       {tab.badge && (
-                        <span className="absolute -right-1 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[#0b0f12] bg-rose-500 text-[9px] font-bold text-white">
+                        <span className="absolute -right-1 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[#0b0f12] bg-rose-500 text-[10px] font-bold text-white">
                           {tab.badge}
                         </span>
                       )}
@@ -257,7 +257,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                     <span className="absolute -bottom-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-emerald-400" />
                   )}
                 </div>
-                <span className={`text-[9px] sm:text-[10px] mt-0.5 whitespace-nowrap ${active ? 'font-semibold text-emerald-400' : 'text-slate-400'}`}>
+                <span className={`text-[10px] sm:text-[10px] mt-0.5 whitespace-nowrap ${active ? 'font-semibold text-emerald-400' : 'text-slate-400'}`}>
                   {tab.label}
                 </span>
                 {active && <div className="w-1 h-1 rounded-full bg-emerald-400 mt-0.5" />}

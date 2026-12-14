@@ -1357,7 +1357,7 @@ export const AiWorkoutLive: React.FC<AiWorkoutLiveProps> = ({
                       </div>
                     )}
                   </div>
-                  <span className="text-[9px] text-slate-400 mt-0.5 px-1 font-mono">
+                  <span className="text-[10px] text-slate-400 mt-0.5 px-1 font-mono">
                     {msg.timestamp}
                   </span>
                 </div>

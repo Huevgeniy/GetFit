@@ -163,7 +163,7 @@ export const BodyMeasurementForm: React.FC<BodyMeasurementFormProps> = ({
               <Sparkles className="h-3.5 w-3.5" />
               Записать замер текстом
             </span>
-            <span className="text-[9px] font-normal text-violet-300/70">
+            <span className="text-[10px] font-normal text-violet-300/70">
               «вес 82, талия 80»
             </span>
           </button>
@@ -219,7 +219,7 @@ export const BodyMeasurementForm: React.FC<BodyMeasurementFormProps> = ({
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     {group.label}
                   </span>
-                  <span className="text-[9px] text-slate-600">{group.hint}</span>
+                  <span className="text-[10px] text-slate-600">{group.hint}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   {fields.map((field) => (

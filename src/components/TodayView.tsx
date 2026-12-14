@@ -23,6 +23,7 @@ import { localDayKey, localDayKeyFromValue, scheduledDayMatches } from '../lib/d
 import { calculateNutritionTargets } from '../lib/nutritionTargets';
 import { analyzeMicronutrients } from '../lib/micronutrients';
 import type { NavTab } from './Navigation';
+import type { NutritionSubTab } from '../lib/nutritionTabs';
 
 interface TodayViewProps {
   user: UserProfile;
@@ -33,6 +34,8 @@ interface TodayViewProps {
   onStartPlan: (plan: WorkoutPlan) => void;
   onStartFreeWorkout: () => void;
   onNavigate: (tab: NavTab) => void;
+  /** Открывает «Режим» сразу на нужной под-вкладке. */
+  onOpenNutrition?: (subTab: NutritionSubTab, options?: { addFood?: boolean }) => void;
   /** Открывает графики внутри «Тренировок». */
   onOpenProgress: () => void;
   /** Открывает раздел дисциплины (только если он включён). */
@@ -67,6 +70,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onStartPlan,
   onStartFreeWorkout,
   onNavigate,
+  onOpenNutrition,
   onOpenProgress,
   onOpenDiscipline,
   pendingPenaltiesCount = 0,
@@ -185,14 +189,16 @@ export const TodayView: React.FC<TodayViewProps> = ({
             icon: Utensils,
             done: foodLogged,
             value: foodLogged ? 'есть' : 'нет',
-            onClick: () => onNavigate('nutrition'),
+            onClick: () =>
+              onOpenNutrition ? onOpenNutrition('meals') : onNavigate('nutrition'),
           },
           {
             label: 'Сон',
             icon: Moon,
             done: sleepLogged,
             value: sleepLogged ? 'есть' : 'нет',
-            onClick: () => onNavigate('nutrition'),
+            onClick: () =>
+              onOpenNutrition ? onOpenNutrition('sleep') : onNavigate('nutrition'),
           },
           {
             label: 'Шаги',
@@ -215,7 +221,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               }`}
             >
               <Icon className={`mx-auto h-3.5 w-3.5 ${item.done ? 'text-emerald-400' : 'text-slate-500'}`} />
-              <div className="mt-1 text-[8px] font-semibold uppercase tracking-wide text-slate-500">
+              <div className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                 {item.label}
               </div>
               <div className={`text-[10px] font-bold ${item.done ? 'text-emerald-300' : 'text-slate-400'}`}>
@@ -247,7 +253,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
             </div>
             <div className="flex items-center gap-2">
               {pendingPenaltiesCount > 0 && (
-                <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[9px] font-bold text-rose-300">
+                <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10px] font-bold text-rose-300">
                   {pendingPenaltiesCount} штраф
                 </span>
               )}
@@ -322,7 +328,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
-          onClick={() => onNavigate('nutrition')}
+          onClick={() =>
+            onOpenNutrition ? onOpenNutrition('sleep') : onNavigate('nutrition')
+          }
           className="rounded-2xl border border-[#22303f] bg-[#101820] p-3 text-left transition-colors hover:border-indigo-500/40"
         >
           <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
@@ -365,7 +373,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => onNavigate('nutrition')}
+            onClick={() =>
+              onOpenNutrition ? onOpenNutrition('meals') : onNavigate('nutrition')
+            }
             className="flex items-center gap-1 text-[10px] font-semibold text-emerald-400 hover:text-emerald-300"
           >
             Открыть дневник
@@ -415,7 +425,11 @@ export const TodayView: React.FC<TodayViewProps> = ({
         <div className="mt-3 grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={() => onNavigate('nutrition')}
+            onClick={() =>
+              onOpenNutrition
+                ? onOpenNutrition('meals', { addFood: true })
+                : onNavigate('nutrition')
+            }
             className="flex items-center justify-center gap-1.5 rounded-xl border border-[#263546] bg-[#151f2b] py-2 text-[11px] font-semibold text-slate-200 transition-colors hover:border-emerald-500/40"
           >
             <Utensils className="h-3.5 w-3.5 text-emerald-400" />
@@ -435,7 +449,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
       {/* Микронутриенты: короткая сводка, детали — в «Режиме» */}
       <button
         type="button"
-        onClick={() => onNavigate('nutrition')}
+        onClick={() =>
+          onOpenNutrition ? onOpenNutrition('micros') : onNavigate('nutrition')
+        }
         className="flex w-full items-center justify-between rounded-xl border border-[#22303f] bg-[#101820] px-3 py-2 text-left text-[10px] text-slate-500 transition-colors hover:border-emerald-500/40"
       >
         <span className="flex items-center gap-1.5">

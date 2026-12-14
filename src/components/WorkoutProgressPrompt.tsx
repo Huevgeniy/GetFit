@@ -73,7 +73,7 @@ export const WorkoutProgressPrompt: React.FC<WorkoutProgressPromptProps> = ({
             <TrendingUp className="h-4 w-4 shrink-0" />
             <span>
               Лучший подход
-              <span className="block text-[9px] font-normal text-emerald-200/60">
+              <span className="block text-[10px] font-normal text-emerald-200/60">
                 {exerciseLabel} · повторения в лучшем подходе
               </span>
             </span>
@@ -94,7 +94,7 @@ export const WorkoutProgressPrompt: React.FC<WorkoutProgressPromptProps> = ({
             <BarChart3 className="h-4 w-4 shrink-0" />
             <span>
               Все подходы
-              <span className="block text-[9px] font-normal text-cyan-200/60">
+              <span className="block text-[10px] font-normal text-cyan-200/60">
                 {exerciseLabel} · общий объём за тренировку
               </span>
             </span>
@@ -109,7 +109,7 @@ export const WorkoutProgressPrompt: React.FC<WorkoutProgressPromptProps> = ({
             <Clock3 className="h-4 w-4 shrink-0" />
             <span>
               Вся тренировка
-              <span className="block text-[9px] font-normal text-violet-200/60">
+              <span className="block text-[10px] font-normal text-violet-200/60">
                 {timed
                   ? 'Одна точка по общему времени'
                   : 'Нужна длительность тренировки'}

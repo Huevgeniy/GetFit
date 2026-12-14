@@ -491,7 +491,7 @@ export const MarathonsView: React.FC<MarathonsViewProps> = ({
                           }`}
                           title={`День ${dayNum}: ${hit ? 'Выполнен' : isCurrent ? 'Текущий' : isPast ? 'Пропущен' : 'Предстоит'}`}
                         >
-                          <span className="text-[9px] font-mono leading-none">Д{dayNum}</span>
+                          <span className="text-[10px] font-mono leading-none">Д{dayNum}</span>
                           <span className="text-[11px] mt-0.5">
                             {hit ? '✓' : isCurrent ? '⏳' : isPast ? '✕' : '•'}
                           </span>

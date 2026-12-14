@@ -183,7 +183,7 @@ export const CycleWorkoutModal: React.FC<CycleWorkoutModalProps> = ({
               Тренировка по циклу
             </div>
             <h2 className="mt-0.5 truncate text-sm font-black text-slate-100">{template.name}</h2>
-            <p className="text-[9px] text-slate-500">
+            <p className="text-[10px] text-slate-500">
               Неделя {weekIndex + 1} · {day.label}
             </p>
           </div>
@@ -203,14 +203,14 @@ export const CycleWorkoutModal: React.FC<CycleWorkoutModalProps> = ({
               style={{ width: `${totalSets > 0 ? Math.min(100, (doneSets / totalSets) * 100) : 0}%` }}
             />
           </div>
-          <span className="shrink-0 font-mono text-[9px] text-slate-400">
+          <span className="shrink-0 font-mono text-[10px] text-slate-400">
             {doneSets}/{totalSets} подходов
           </span>
         </div>
       </div>
 
       <div className="flex-1 space-y-3 px-4 py-4 pb-40">
-        <div className="rounded-2xl border border-cyan-500/20 bg-cyan-500/5 p-3 text-[9px] leading-relaxed text-cyan-100/80">
+        <div className="rounded-2xl border border-cyan-500/20 bg-cyan-500/5 p-3 text-[10px] leading-relaxed text-cyan-100/80">
           <div className="flex items-center gap-1.5 text-[10px] font-bold text-cyan-300">
             <Info className="h-3.5 w-3.5" />
             Как выполнять
@@ -238,7 +238,7 @@ export const CycleWorkoutModal: React.FC<CycleWorkoutModalProps> = ({
                       </span>
                     )}
                   </div>
-                  <div className="mt-0.5 text-[9px] text-slate-500">
+                  <div className="mt-0.5 text-[10px] text-slate-500">
                     {exercise.sets}×{exercise.reps}
                     {exercise.percent ? ` · ${exercise.percent}%` : ''}
                     {resolvedLift && resolvedLift !== 'accessory' ? ` · ${LIFT_SHORT[resolvedLift] || resolvedLift}` : ''}
@@ -247,7 +247,7 @@ export const CycleWorkoutModal: React.FC<CycleWorkoutModalProps> = ({
                   </div>
                 </div>
                 <div className="shrink-0 text-right">
-                  <div className="text-[8px] text-slate-500">План</div>
+                  <div className="text-[10px] text-slate-500">План</div>
                   <div className="font-mono text-sm font-black text-emerald-300">
                     {planned > 0 ? `${planned} кг` : 'по ощущениям'}
                   </div>
@@ -255,7 +255,7 @@ export const CycleWorkoutModal: React.FC<CycleWorkoutModalProps> = ({
               </div>
 
               <div className="mt-2 flex items-center gap-2">
-                <label className="text-[8px] text-slate-500">
+                <label className="text-[10px] text-slate-500">
                   Фактический вес, кг
                   <input
                     type="number"
@@ -280,7 +280,7 @@ export const CycleWorkoutModal: React.FC<CycleWorkoutModalProps> = ({
                         key={key}
                         type="button"
                         onClick={() => toggleSet(exerciseIndex, setIndex)}
-                        className={`flex h-8 w-8 items-center justify-center rounded-lg border text-[9px] font-bold transition-colors ${
+                        className={`flex h-8 w-8 items-center justify-center rounded-lg border text-[10px] font-bold transition-colors ${
                           done
                             ? 'border-emerald-400 bg-emerald-500 text-slate-950'
                             : 'border-[#2b4050] bg-[#111b24] text-slate-400'
@@ -294,13 +294,13 @@ export const CycleWorkoutModal: React.FC<CycleWorkoutModalProps> = ({
                 </div>
               </div>
               {exercise.note && (
-                <p className="mt-1.5 text-[8px] leading-snug text-slate-500">{exercise.note}</p>
+                <p className="mt-1.5 text-[10px] leading-snug text-slate-500">{exercise.note}</p>
               )}
             </div>
           );
         })}
 
-        <label className="block rounded-2xl border border-[#223442] bg-[#0b131a] p-3 text-[9px] text-slate-500">
+        <label className="block rounded-2xl border border-[#223442] bg-[#0b131a] p-3 text-[10px] text-slate-500">
           Заметка о тренировке
           <textarea
             rows={2}
@@ -312,7 +312,7 @@ export const CycleWorkoutModal: React.FC<CycleWorkoutModalProps> = ({
         </label>
 
         {error && (
-          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[9px] text-rose-200">
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[10px] text-rose-200">
             {error}
           </div>
         )}
@@ -324,19 +324,19 @@ export const CycleWorkoutModal: React.FC<CycleWorkoutModalProps> = ({
             <Timer className="h-5 w-5 shrink-0 text-amber-300" />
             <div className="min-w-0 flex-1">
               <div className="text-[10px] font-bold text-amber-200">Отдых {formatSeconds(rest.secondsLeft)}</div>
-              <div className="truncate text-[8px] text-slate-400">{rest.label}</div>
+              <div className="truncate text-[10px] text-slate-400">{rest.label}</div>
             </div>
             <button
               type="button"
               onClick={() => setRest(prev => (prev ? { ...prev, secondsLeft: prev.secondsLeft + 30 } : prev))}
-              className="rounded-lg border border-amber-500/30 px-2 py-1 text-[8px] font-bold text-amber-200"
+              className="rounded-lg border border-amber-500/30 px-2 py-1 text-[10px] font-bold text-amber-200"
             >
               +30 сек
             </button>
             <button
               type="button"
               onClick={() => setRest(null)}
-              className="rounded-lg bg-amber-400 px-2 py-1 text-[8px] font-bold text-slate-950"
+              className="rounded-lg bg-amber-400 px-2 py-1 text-[10px] font-bold text-slate-950"
             >
               Пропустить
             </button>

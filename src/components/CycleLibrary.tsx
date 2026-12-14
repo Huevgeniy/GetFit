@@ -73,7 +73,7 @@ const defaultMaxes = (user: UserProfile): Partial<Record<CycleLift, number>> => 
 };
 
 const CycleBadge: React.FC<{ children: React.ReactNode; tone?: string }> = ({ children, tone }) => (
-  <span className={`rounded-md border px-1.5 py-0.5 text-[8px] font-bold ${tone || 'border-[#2b4050] bg-[#0b131a] text-slate-400'}`}>
+  <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${tone || 'border-[#2b4050] bg-[#0b131a] text-slate-400'}`}>
     {children}
   </span>
 );
@@ -282,13 +282,13 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
           <button
             type="button"
             onClick={() => setBuilderOpen(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[8px] font-bold text-emerald-300"
+            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-300"
           >
             <Plus className="h-3 w-3" />
             Создать цикл
           </button>
         </div>
-        <p className="mt-1 text-[9px] leading-relaxed text-slate-500">
+        <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
           Готовые программы с неделями, днями и процентами. Можно изучить, начать сразу или запланировать дату.
         </p>
         <div className="relative mt-2">
@@ -305,7 +305,7 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
           <button
             type="button"
             onClick={() => setGoal('all')}
-            className={`rounded-lg px-1.5 py-1 text-[8px] font-semibold ${goal === 'all' ? 'bg-cyan-500/15 text-cyan-300' : 'text-slate-500'}`}
+            className={`rounded-lg px-1.5 py-1 text-[10px] font-semibold ${goal === 'all' ? 'bg-cyan-500/15 text-cyan-300' : 'text-slate-500'}`}
           >
             Все
           </button>
@@ -314,7 +314,7 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
               key={item}
               type="button"
               onClick={() => setGoal(item)}
-              className={`rounded-lg px-1.5 py-1 text-[8px] font-semibold ${goal === item ? 'bg-cyan-500/15 text-cyan-300' : 'text-slate-500'}`}
+              className={`rounded-lg px-1.5 py-1 text-[10px] font-semibold ${goal === item ? 'bg-cyan-500/15 text-cyan-300' : 'text-slate-500'}`}
             >
               {GOAL_LABELS[item]}
             </button>
@@ -333,44 +333,44 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
                   {activeTemplate.kind === 'specialization' ? 'одно движение' : 'программа'}
                 </CycleBadge>
               </div>
-              <div className="mt-0.5 text-[9px] text-slate-400">
+              <div className="mt-0.5 text-[10px] text-slate-400">
                 Неделя {active.weekIndex + 1} из {activeTemplate.weeks.length} · {progress}% дней · старт {active.startDate}
               </div>
               {active.mainLift && (
-                <div className="mt-0.5 text-[8px] text-cyan-300">
+                <div className="mt-0.5 text-[10px] text-cyan-300">
                   Основное движение: {LIFT_LABELS[active.mainLift]}
                 </div>
               )}
               {active.mainLifts && active.mainLifts.length > 0 && (
-                <div className="mt-0.5 text-[8px] text-cyan-300">
+                <div className="mt-0.5 text-[10px] text-cyan-300">
                   Выбранные движения: {active.mainLifts.map(lift => LIFT_LABELS[lift]).join(', ')}
                 </div>
               )}
             </div>
             <div className="flex shrink-0 gap-1">
-              <button type="button" onClick={prevWeek} disabled={active.weekIndex <= 0} className="rounded-lg border border-[#2b4050] px-2 py-1 text-[8px] font-bold text-slate-300 disabled:opacity-30">
+              <button type="button" onClick={prevWeek} disabled={active.weekIndex <= 0} className="rounded-lg border border-[#2b4050] px-2 py-1 text-[10px] font-bold text-slate-300 disabled:opacity-30">
                 <ChevronLeft className="h-3 w-3" />
               </button>
-              <button type="button" onClick={nextWeek} disabled={active.weekIndex >= activeTemplate.weeks.length - 1} className="rounded-lg border border-[#2b4050] px-2 py-1 text-[8px] font-bold text-slate-300 disabled:opacity-30">
+              <button type="button" onClick={nextWeek} disabled={active.weekIndex >= activeTemplate.weeks.length - 1} className="rounded-lg border border-[#2b4050] px-2 py-1 text-[10px] font-bold text-slate-300 disabled:opacity-30">
                 <ChevronRight className="h-3 w-3" />
               </button>
-              <button type="button" onClick={finishCycle} className="rounded-lg border border-rose-500/30 px-2 py-1 text-[8px] font-bold text-rose-300">
+              <button type="button" onClick={finishCycle} className="rounded-lg border border-rose-500/30 px-2 py-1 text-[10px] font-bold text-rose-300">
                 Завершить
               </button>
             </div>
           </div>
 
           <div className="mt-2 grid grid-cols-2 gap-1.5">
-            <div className="rounded-xl border border-[#223442] bg-[#091117] p-2 text-[8px] leading-relaxed text-slate-400">
+            <div className="rounded-xl border border-[#223442] bg-[#091117] p-2 text-[10px] leading-relaxed text-slate-400">
               <b className="text-slate-300">Зачем:</b> {activeTemplate.description}
             </div>
-            <div className="rounded-xl border border-[#223442] bg-[#091117] p-2 text-[8px] leading-relaxed text-slate-400">
+            <div className="rounded-xl border border-[#223442] bg-[#091117] p-2 text-[10px] leading-relaxed text-slate-400">
               <b className="text-slate-300">Ожидаемый результат:</b> {activeTemplate.expectedResult}
             </div>
-            <div className="rounded-xl border border-[#223442] bg-[#091117] p-2 text-[8px] leading-relaxed text-slate-400">
+            <div className="rounded-xl border border-[#223442] bg-[#091117] p-2 text-[10px] leading-relaxed text-slate-400">
               <b className="text-slate-300">Восстановление:</b> {activeTemplate.recovery}
             </div>
-            <div className="rounded-xl border border-[#223442] bg-[#091117] p-2 text-[8px] leading-relaxed text-slate-400">
+            <div className="rounded-xl border border-[#223442] bg-[#091117] p-2 text-[10px] leading-relaxed text-slate-400">
               <b className="text-slate-300">Прогрессия:</b> {activeTemplate.progression}
             </div>
           </div>
@@ -381,7 +381,7 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
                 key={week.id}
                 type="button"
                 onClick={() => setViewWeekIndex(index)}
-                className={`shrink-0 rounded-lg border px-2 py-1 text-[8px] font-bold ${
+                className={`shrink-0 rounded-lg border px-2 py-1 text-[10px] font-bold ${
                   viewWeekIndex === index
                     ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
                     : 'border-[#263546] bg-[#091117] text-slate-400'
@@ -395,7 +395,7 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
 
           {activeWeek && (
             <>
-              <div className="mt-1 rounded-lg border border-cyan-500/20 bg-cyan-500/5 px-2 py-1.5 text-[8px] leading-relaxed text-cyan-100/80">
+              <div className="mt-1 rounded-lg border border-cyan-500/20 bg-cyan-500/5 px-2 py-1.5 text-[10px] leading-relaxed text-cyan-100/80">
                 {activeTemplate.weekNotes[viewWeekIndex] || activeWeek.label}
               </div>
               <div className="mt-2 space-y-1.5">
@@ -411,7 +411,7 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
                           </span>
                           <span className="min-w-0">
                             <span className="block text-[10px] font-bold text-slate-200">{day.label}</span>
-                            <span className="block text-[8px] text-slate-500">
+                            <span className="block text-[10px] text-slate-500">
                               {day.exercises.length} упражнений{day.focus ? ` · ${day.focus}` : ''}
                             </span>
                           </span>
@@ -419,13 +419,13 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
                         <button
                           type="button"
                           onClick={() => startDay(activeTemplate, viewWeekIndex, dayIndex)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-500 px-2 py-1.5 text-[8px] font-bold text-slate-950"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-500 px-2 py-1.5 text-[10px] font-bold text-slate-950"
                         >
                           <Play className="h-2.5 w-2.5" />
                           {done ? 'Повторить' : 'Начать'}
                         </button>
                       </div>
-                      <div className="mt-1 text-[8px] leading-snug text-slate-500">
+                      <div className="mt-1 text-[10px] leading-snug text-slate-500">
                         {day.exercises.map(exercise => {
                           const weight = calculateCycleWeight(exercise.percent, exercise.lift, active.maxes, active.mainLift);
                           return `${exercise.name} ${exercise.sets}×${exercise.reps}${weight > 0 ? ` (${weight} кг)` : ''}`;
@@ -441,7 +441,7 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
                             value={active.actualWeights?.[key] ?? ''}
                             onChange={event => updateActualWeight(day.id, event.target.value)}
                             placeholder="например 102,5"
-                            className="mt-0.5 w-full rounded-lg border border-[#263546] bg-[#081016] px-2 py-1 text-[9px] font-bold text-slate-200"
+                            className="mt-0.5 w-full rounded-lg border border-[#263546] bg-[#081016] px-2 py-1 text-[10px] font-bold text-slate-200"
                           />
                         </label>
                         <label className="text-[7px] text-slate-500">
@@ -450,7 +450,7 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
                             value={active.notes?.[key] || ''}
                             onChange={event => updateDayNote(day.id, event.target.value)}
                             placeholder="самочувствие, техника"
-                            className="mt-0.5 w-full rounded-lg border border-[#263546] bg-[#081016] px-2 py-1 text-[9px] text-slate-200"
+                            className="mt-0.5 w-full rounded-lg border border-[#263546] bg-[#081016] px-2 py-1 text-[10px] text-slate-200"
                           />
                         </label>
                       </div>
@@ -462,21 +462,21 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
           )}
 
           <div className="mt-2 grid gap-1.5">
-            <div className="rounded-xl border border-[#223442] bg-[#091117] p-2 text-[8px] leading-relaxed text-slate-400">
+            <div className="rounded-xl border border-[#223442] bg-[#091117] p-2 text-[10px] leading-relaxed text-slate-400">
               <b className="text-slate-300">Что ещё делать:</b> {activeTemplate.whatElse.join(' ')}
             </div>
-            <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-2 text-[8px] leading-relaxed text-amber-200/80">
+            <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-2 text-[10px] leading-relaxed text-amber-200/80">
               <b>Не делать:</b> {activeTemplate.avoid.join(' ')}
             </div>
-            <div className="rounded-xl border border-[#223442] bg-[#091117] p-2 text-[8px] leading-relaxed text-slate-400">
+            <div className="rounded-xl border border-[#223442] bg-[#091117] p-2 text-[10px] leading-relaxed text-slate-400">
               <b className="text-slate-300">Отдых:</b> {activeTemplate.restGuidance.join(' ')}
             </div>
-            <div className="rounded-xl border border-[#223442] bg-[#091117] p-2 text-[8px] leading-relaxed text-slate-400">
+            <div className="rounded-xl border border-[#223442] bg-[#091117] p-2 text-[10px] leading-relaxed text-slate-400">
               <b className="text-slate-300">Подсобка:</b> {activeTemplate.accessoryPolicy}
             </div>
           </div>
 
-          <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-cyan-500/20 bg-cyan-500/5 px-2 py-1.5 text-[8px] text-cyan-200/80">
+          <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-cyan-500/20 bg-cyan-500/5 px-2 py-1.5 text-[10px] text-cyan-200/80">
             <Dumbbell className="h-3 w-3 shrink-0" />
             В чате можно написать: «сделал тренировку по циклу, зафиксируй» — день отметится сам.
           </div>
@@ -494,14 +494,14 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[11px] font-black text-slate-100">{template.name}</div>
-                <div className="text-[8px] text-slate-500">{template.author}</div>
+                <div className="text-[10px] text-slate-500">{template.author}</div>
               </div>
               <div className="flex shrink-0 flex-col items-end gap-1">
                 <CycleBadge tone="border-cyan-500/25 bg-cyan-500/10 text-cyan-300">{GOAL_LABELS[template.goal]}</CycleBadge>
                 <CycleBadge>{template.kind === 'specialization' ? 'одно движение' : 'программа'}</CycleBadge>
               </div>
             </div>
-            <p className="mt-1 line-clamp-2 text-[8px] leading-snug text-slate-500">{template.description}</p>
+            <p className="mt-1 line-clamp-2 text-[10px] leading-snug text-slate-500">{template.description}</p>
             <div className="mt-1.5 flex flex-wrap gap-1">
               <CycleBadge>{template.weeksCount} нед.</CycleBadge>
               <CycleBadge>{template.daysPerWeek} дн/нед</CycleBadge>
@@ -525,15 +525,15 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
             <div className="flex items-start justify-between gap-2">
               <div>
                 <div className="text-sm font-black text-slate-100">{selected.name}</div>
-                <div className="text-[9px] text-slate-500">
+                <div className="text-[10px] text-slate-500">
                   {selected.author} · {GOAL_LABELS[selected.goal]} · {LEVEL_LABELS[selected.level]} ·{' '}
                   {selected.kind === 'specialization' ? 'одно движение' : 'программа'}
                 </div>
               </div>
               <button type="button" onClick={() => setSelected(null)} className="text-slate-400">✕</button>
             </div>
-            <p className="mt-2 text-[9px] leading-relaxed text-slate-400">{selected.description}</p>
-            <div className="mt-2 grid gap-1.5 text-[8px] leading-relaxed text-slate-500">
+            <p className="mt-2 text-[10px] leading-relaxed text-slate-400">{selected.description}</p>
+            <div className="mt-2 grid gap-1.5 text-[10px] leading-relaxed text-slate-500">
               <div className="rounded-xl border border-[#223442] bg-[#091117] p-2">
                 <b className="text-slate-300">Фокус:</b> {selected.focus}
               </div>
@@ -560,14 +560,14 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
               </div>
             </div>
             {selected.warnings.length > 0 && (
-              <div className="mt-2 rounded-xl border border-amber-500/25 bg-amber-500/8 p-2.5 text-[8px] leading-relaxed text-amber-200/80">
+              <div className="mt-2 rounded-xl border border-amber-500/25 bg-amber-500/8 p-2.5 text-[10px] leading-relaxed text-amber-200/80">
                 <b>Важно:</b> {selected.warnings.join(' ')}
               </div>
             )}
             <div className="mt-2 max-h-64 space-y-2 overflow-y-auto">
               {selected.weeks.map((week, weekIndex) => (
                 <details key={week.id} className="group rounded-xl border border-[#223442] bg-[#0b131a] px-2.5 py-2" open={weekIndex === 0}>
-                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[9px] font-bold text-slate-300">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[10px] font-bold text-slate-300">
                     {week.label}
                     <ChevronDown className="h-3 w-3 text-slate-500 transition-transform group-open:rotate-180" />
                   </summary>
@@ -575,12 +575,12 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
                     {week.days.map(day => (
                       <div key={day.id} className="rounded-lg border border-[#1f303d] bg-[#091117] p-2">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[8px] font-bold text-slate-300">{day.label}</span>
-                          <button type="button" onClick={() => { openStart(selected, weekIndex); setSelected(null); }} className="text-[8px] font-bold text-emerald-300">С этой недели</button>
+                          <span className="text-[10px] font-bold text-slate-300">{day.label}</span>
+                          <button type="button" onClick={() => { openStart(selected, weekIndex); setSelected(null); }} className="text-[10px] font-bold text-emerald-300">С этой недели</button>
                         </div>
                         <div className="mt-1 space-y-0.5">
                           {day.exercises.map((exercise, exerciseIndex) => (
-                            <div key={`${day.id}-${exerciseIndex}`} className="flex items-center justify-between gap-2 text-[8px] text-slate-500">
+                            <div key={`${day.id}-${exerciseIndex}`} className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
                               <span className="truncate">{exercise.name}</span>
                               <span className="shrink-0 font-mono text-slate-400">
                                 {exercise.sets}×{exercise.reps}{exercise.percent ? ` · ${exercise.percent}%` : ''}
@@ -605,12 +605,12 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
                   saveCustomCycles(next);
                   if (active?.templateId === selected.id) finishCycle();
                   setSelected(null);
-                }} className="rounded-xl border border-rose-500/30 px-2.5 py-2 text-[9px] font-bold text-rose-300">
+                }} className="rounded-xl border border-rose-500/30 px-2.5 py-2 text-[10px] font-bold text-rose-300">
                   <Trash2 className="h-3 w-3" />
                 </button>
               )}
             </div>
-            <p className="mt-1.5 text-[8px] leading-relaxed text-slate-600">{selected.source}</p>
+            <p className="mt-1.5 text-[10px] leading-relaxed text-slate-600">{selected.source}</p>
           </div>
         </div>
       )}
@@ -621,12 +621,12 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-sm font-bold text-slate-100">Старт цикла</div>
-                <div className="text-[9px] text-slate-500">{startTemplate.name}</div>
+                <div className="text-[10px] text-slate-500">{startTemplate.name}</div>
               </div>
               <button type="button" onClick={() => setStartTemplate(null)} className="text-slate-400">✕</button>
             </div>
 
-            <div className="mt-2 rounded-xl border border-[#223442] bg-[#091117] p-2 text-[8px] leading-relaxed text-slate-400">
+            <div className="mt-2 rounded-xl border border-[#223442] bg-[#091117] p-2 text-[10px] leading-relaxed text-slate-400">
               <b className="text-slate-300">Суть:</b> {startTemplate.description}
               <br />
               <b className="text-slate-300">Ожидаемый результат:</b> {startTemplate.expectedResult}
@@ -635,7 +635,7 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
             </div>
 
             {startTemplate.kind === 'specialization' && startTemplate.mainLiftOptions && (
-              <label className="mt-2 block text-[9px] text-slate-500">
+              <label className="mt-2 block text-[10px] text-slate-500">
                 Основное движение (1ПМ нужен только для него)
                 <select
                   value={selectedMainLift}
@@ -651,7 +651,7 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
 
             {startTemplate.allowMultipleMainLifts && startTemplate.mainLiftOptions && (
               <div className="mt-2 rounded-xl border border-[#223442] bg-[#091117] p-2">
-                <div className="text-[9px] font-bold text-slate-300">Выберите движения</div>
+                <div className="text-[10px] font-bold text-slate-300">Выберите движения</div>
                 <div className="mt-1 flex flex-wrap gap-1">
                   {startTemplate.mainLiftOptions.map(lift => {
                     const checked = selectedMainLifts.includes(lift);
@@ -660,27 +660,27 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
                         key={lift}
                         type="button"
                         onClick={() => setSelectedMainLifts(prev => checked ? prev.filter(item => item !== lift) : [...prev, lift])}
-                        className={`rounded-lg border px-2 py-1 text-[8px] font-bold ${checked ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200' : 'border-[#263546] text-slate-400'}`}
+                        className={`rounded-lg border px-2 py-1 text-[10px] font-bold ${checked ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200' : 'border-[#263546] text-slate-400'}`}
                       >
                         {LIFT_LABELS[lift]}
                       </button>
                     );
                   })}
                 </div>
-                <p className="mt-1 text-[8px] leading-snug text-slate-500">
+                <p className="mt-1 text-[10px] leading-snug text-slate-500">
                   Можно выбрать одно движение, два или все три. Приложение оставит только нужные дни.
                 </p>
               </div>
             )}
 
-            <label className="mt-2 block text-[9px] text-slate-500">
+            <label className="mt-2 block text-[10px] text-slate-500">
               Дата старта
               <input type="date" value={startDate} onChange={event => setStartDate(event.target.value)} className="mt-1 w-full rounded-xl border border-[#263a4a] bg-[#081016] px-2.5 py-2 text-[10px] text-slate-200" />
             </label>
 
             <div className="mt-2 grid grid-cols-2 gap-2">
               {startRequiredLifts.map(lift => (
-                <label key={lift} className="block text-[9px] text-slate-500">
+                <label key={lift} className="block text-[10px] text-slate-500">
                   {LIFT_LABELS[lift]}, 1ПМ
                   <input
                     type="number"
@@ -694,7 +694,7 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
               ))}
             </div>
 
-            <label className="mt-2 block text-[9px] text-slate-500">
+            <label className="mt-2 block text-[10px] text-slate-500">
               Начать с недели
               <select
                 value={startWeekIndex}
@@ -707,7 +707,7 @@ export const CycleLibrary: React.FC<CycleLibraryProps> = ({ user, onLogWorkout, 
               </select>
             </label>
 
-            <p className="mt-2 text-[8px] leading-relaxed text-slate-500">
+            <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
               Веса рассчитываются от 1ПМ и процентов. Если не знаете 1ПМ, начните с комфортных весов — в тренировке
               можно вписать фактический вес. Подсобка не требует 1ПМ.
             </p>

@@ -447,8 +447,8 @@ check(
   settingsProfileHtml.includes('Что остаётся в базовом режиме'),
 );
 check(
-  'в базовом профиле нет вкладки «Друзья и зарубы»',
-  !basicProfileHtml.includes('Друзья и зарубы'),
+  'в базовом профиле нет вкладки «Друзья»',
+  !basicProfileHtml.includes('Друзья'),
 );
 const stepsProfileHtml = renderToString(
   React.createElement(
@@ -499,8 +499,8 @@ check(
     advancedProfileHtml.includes('Блоки роста мышц'),
 );
 check(
-  'расширенный профиль возвращает вкладки «Друзья и зарубы» и «Награды»',
-  advancedProfileHtml.includes('Друзья и зарубы') && advancedProfileHtml.includes('Награды'),
+  'расширенный профиль возвращает вкладки «Друзья» и «Награды»',
+  advancedProfileHtml.includes('Друзья') && advancedProfileHtml.includes('Награды'),
 );
 
 // --- Экран «Тело и биомеханика» ---

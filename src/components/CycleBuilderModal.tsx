@@ -249,7 +249,7 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
               <Layers className="h-4 w-4 text-emerald-400" />
               Конструктор цикла
             </div>
-            <p className="mt-0.5 text-[9px] text-slate-500">
+            <p className="mt-0.5 text-[10px] text-slate-500">
               Специализация на одном движении или полноценная программа по дням.
             </p>
           </div>
@@ -264,7 +264,7 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
               key={item}
               type="button"
               onClick={() => setKind(item)}
-              className={`flex-1 rounded-lg px-2 py-2 text-[9px] font-bold ${
+              className={`flex-1 rounded-lg px-2 py-2 text-[10px] font-bold ${
                 kind === item ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
               }`}
             >
@@ -274,7 +274,7 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
         </div>
 
         <div className="mt-3 grid grid-cols-2 gap-2">
-          <label className="col-span-2 text-[9px] text-slate-500">
+          <label className="col-span-2 text-[10px] text-slate-500">
             Название цикла
             <input
               value={name}
@@ -283,7 +283,7 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
               className="mt-1 w-full rounded-xl border border-[#263a4a] bg-[#081016] px-2.5 py-2 text-[10px] text-slate-200"
             />
           </label>
-          <label className="text-[9px] text-slate-500">
+          <label className="text-[10px] text-slate-500">
             Цель
             <select
               value={goal}
@@ -295,7 +295,7 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
               ))}
             </select>
           </label>
-          <label className="text-[9px] text-slate-500">
+          <label className="text-[10px] text-slate-500">
             Уровень
             <select
               value={level}
@@ -307,7 +307,7 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
               ))}
             </select>
           </label>
-          <label className="text-[9px] text-slate-500">
+          <label className="text-[10px] text-slate-500">
             Недель
             <input
               type="number"
@@ -318,7 +318,7 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
               className="mt-1 w-full rounded-xl border border-[#263a4a] bg-[#081016] px-2.5 py-2 text-[10px] font-bold text-slate-200"
             />
           </label>
-          <label className="text-[9px] text-slate-500">
+          <label className="text-[10px] text-slate-500">
             Прибавка % в неделю
             <input
               type="number"
@@ -330,25 +330,25 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
               className="mt-1 w-full rounded-xl border border-[#263a4a] bg-[#081016] px-2.5 py-2 text-[10px] font-bold text-slate-200"
             />
           </label>
-          <label className="col-span-2 text-[9px] text-slate-500">
+          <label className="col-span-2 text-[10px] text-slate-500">
             Описание
             <textarea
               rows={2}
               value={description}
               onChange={event => setDescription(event.target.value)}
               placeholder="Зачем этот цикл, что тренируем, как восстанавливаемся"
-              className="mt-1 w-full resize-none rounded-xl border border-[#263a4a] bg-[#081016] px-2.5 py-2 text-[9px] text-slate-200"
+              className="mt-1 w-full resize-none rounded-xl border border-[#263a4a] bg-[#081016] px-2.5 py-2 text-[10px] text-slate-200"
             />
           </label>
         </div>
 
         {kind === 'specialization' ? (
           <div className="mt-3 rounded-xl border border-[#223442] bg-[#091117] p-2.5">
-            <div className="text-[9px] font-bold uppercase tracking-wider text-cyan-300">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
               Специализация: одно движение
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2">
-              <label className="col-span-2 text-[9px] text-slate-500">
+              <label className="col-span-2 text-[10px] text-slate-500">
                 Основное движение
                 <select
                   value={mainLift}
@@ -360,7 +360,7 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
                   ))}
                 </select>
               </label>
-              <label className="text-[9px] text-slate-500">
+              <label className="text-[10px] text-slate-500">
                 Подходы
                 <input
                   type="number"
@@ -371,7 +371,7 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
                   className="mt-1 w-full rounded-xl border border-[#263a4a] bg-[#081016] px-2.5 py-2 text-[10px] font-bold text-slate-200"
                 />
               </label>
-              <label className="text-[9px] text-slate-500">
+              <label className="text-[10px] text-slate-500">
                 Повторения
                 <input
                   value={mainReps}
@@ -379,7 +379,7 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
                   className="mt-1 w-full rounded-xl border border-[#263a4a] bg-[#081016] px-2.5 py-2 text-[10px] font-bold text-slate-200"
                 />
               </label>
-              <label className="text-[9px] text-slate-500">
+              <label className="text-[10px] text-slate-500">
                 Базовый % от 1ПМ
                 <input
                   type="number"
@@ -390,7 +390,7 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
                   className="mt-1 w-full rounded-xl border border-[#263a4a] bg-[#081016] px-2.5 py-2 text-[10px] font-bold text-slate-200"
                 />
               </label>
-              <label className="text-[9px] text-slate-500">
+              <label className="text-[10px] text-slate-500">
                 Дней в неделю
                 <input
                   type="number"
@@ -407,7 +407,7 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
                   className="mt-1 w-full rounded-xl border border-[#263a4a] bg-[#081016] px-2.5 py-2 text-[10px] font-bold text-slate-200"
                 />
               </label>
-              <label className="col-span-2 text-[9px] text-slate-500">
+              <label className="col-span-2 text-[10px] text-slate-500">
                 Опциональная подсобка (можно оставить пустым)
                 <input
                   value={accessory}
@@ -421,8 +421,8 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
         ) : (
           <div className="mt-3 space-y-2">
             <div className="flex items-center justify-between">
-              <div className="text-[9px] font-bold uppercase tracking-wider text-cyan-300">Базовая неделя</div>
-              <button type="button" onClick={addDay} className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[8px] font-bold text-emerald-300">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">Базовая неделя</div>
+              <button type="button" onClick={addDay} className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-300">
                 <Plus className="h-3 w-3" /> День
               </button>
             </div>
@@ -433,7 +433,7 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
                   <input
                     value={day.label}
                     onChange={event => updateDay(dayIndex, { label: event.target.value })}
-                    className="min-w-0 flex-1 rounded-lg border border-[#263546] bg-[#081016] px-2 py-1.5 text-[9px] font-bold text-slate-200"
+                    className="min-w-0 flex-1 rounded-lg border border-[#263546] bg-[#081016] px-2 py-1.5 text-[10px] font-bold text-slate-200"
                   />
                   <button type="button" onClick={() => removeDay(dayIndex)} className="rounded-lg border border-rose-500/25 p-1 text-rose-300" aria-label="Удалить день">
                     <Trash2 className="h-3 w-3" />
@@ -446,7 +446,7 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
                         value={exercise.name}
                         onChange={event => updateExercise(dayIndex, exerciseIndex, { name: event.target.value })}
                         placeholder="Упражнение"
-                        className="col-span-4 rounded-lg border border-[#263546] bg-[#081016] px-2 py-1.5 text-[8px] text-slate-200"
+                        className="col-span-4 rounded-lg border border-[#263546] bg-[#081016] px-2 py-1.5 text-[10px] text-slate-200"
                       />
                       <input
                         type="number"
@@ -454,13 +454,13 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
                         max={20}
                         value={exercise.sets}
                         onChange={event => updateExercise(dayIndex, exerciseIndex, { sets: Math.max(1, Number(event.target.value) || 1) })}
-                        className="col-span-1 rounded-lg border border-[#263546] bg-[#081016] px-1 py-1.5 text-center text-[8px] text-slate-200"
+                        className="col-span-1 rounded-lg border border-[#263546] bg-[#081016] px-1 py-1.5 text-center text-[10px] text-slate-200"
                         title="Подходы"
                       />
                       <input
                         value={exercise.reps}
                         onChange={event => updateExercise(dayIndex, exerciseIndex, { reps: event.target.value })}
-                        className="col-span-1 rounded-lg border border-[#263546] bg-[#081016] px-1 py-1.5 text-center text-[8px] text-slate-200"
+                        className="col-span-1 rounded-lg border border-[#263546] bg-[#081016] px-1 py-1.5 text-center text-[10px] text-slate-200"
                         title="Повторения"
                       />
                       <input
@@ -469,13 +469,13 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
                         max={100}
                         value={exercise.percent}
                         onChange={event => updateExercise(dayIndex, exerciseIndex, { percent: Math.max(0, Math.min(100, Number(event.target.value) || 0)) })}
-                        className="col-span-1 rounded-lg border border-[#263546] bg-[#081016] px-1 py-1.5 text-center text-[8px] text-slate-200"
+                        className="col-span-1 rounded-lg border border-[#263546] bg-[#081016] px-1 py-1.5 text-center text-[10px] text-slate-200"
                         title="% от 1ПМ"
                       />
                       <select
                         value={exercise.lift}
                         onChange={event => updateExercise(dayIndex, exerciseIndex, { lift: event.target.value as CycleLift })}
-                        className="col-span-3 rounded-lg border border-[#263546] bg-[#081016] px-1 py-1.5 text-[8px] text-slate-200"
+                        className="col-span-3 rounded-lg border border-[#263546] bg-[#081016] px-1 py-1.5 text-[10px] text-slate-200"
                       >
                         {LIFT_OPTIONS.map(item => (
                           <option key={item.id} value={item.id}>{item.label}</option>
@@ -492,12 +492,12 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
                     </div>
                   ))}
                 </div>
-                <button type="button" onClick={() => addExercise(dayIndex)} className="mt-1.5 inline-flex items-center gap-1 text-[8px] font-bold text-cyan-300">
+                <button type="button" onClick={() => addExercise(dayIndex)} className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-cyan-300">
                   <Plus className="h-2.5 w-2.5" /> Упражнение
                 </button>
               </div>
             ))}
-            <p className="text-[8px] leading-relaxed text-slate-500">
+            <p className="text-[10px] leading-relaxed text-slate-500">
               Это базовая неделя. Все следующие недели получат прибавку {weeklyIncrement}% к процентам.
               Подходы, повторения и упражнения можно менять.
             </p>
@@ -507,7 +507,7 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
         <button
           type="button"
           onClick={() => setImportMode(value => !value)}
-          className="mt-3 inline-flex items-center gap-1 text-[8px] font-bold text-slate-500"
+          className="mt-3 inline-flex items-center gap-1 text-[10px] font-bold text-slate-500"
         >
           <ChevronDown className={`h-3 w-3 transition-transform ${importMode ? 'rotate-180' : ''}`} />
           Импорт из текста
@@ -518,7 +518,7 @@ export const CycleBuilderModal: React.FC<CycleBuilderModalProps> = ({ onClose, o
             value={importText}
             onChange={event => setImportText(event.target.value)}
             placeholder={'Неделя 1 | День 1 | Присед 5x5 70%\nНеделя 1 | День 2 | Жим 4x8 65%'}
-            className="mt-1 w-full resize-none rounded-xl border border-[#263a4a] bg-[#081016] px-2.5 py-2 text-[9px] leading-relaxed text-slate-200"
+            className="mt-1 w-full resize-none rounded-xl border border-[#263a4a] bg-[#081016] px-2.5 py-2 text-[10px] leading-relaxed text-slate-200"
           />
         )}
 

@@ -242,7 +242,7 @@ export const DailyTextEntryModal: React.FC<DailyTextEntryModalProps> = ({
             className="w-full resize-none rounded-xl border border-[#263546] bg-[#0d151c] px-3 py-2.5 text-xs leading-relaxed text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
           />
           {savedNames.length > 0 && (
-            <p className="text-[9px] leading-snug text-slate-500">
+            <p className="text-[10px] leading-snug text-slate-500">
               Уже в вашей базе: {savedNames.join(', ')}. Эти блюда подставятся с привычной порцией.
             </p>
           )}
@@ -297,7 +297,7 @@ export const DailyTextEntryModal: React.FC<DailyTextEntryModalProps> = ({
                         ) : (
                           <div className="truncate text-[11px] font-bold text-slate-100">{meal.name}</div>
                         )}
-                        <div className="text-[9px] text-slate-500">
+                        <div className="text-[10px] text-slate-500">
                           {MEAL_TYPE_LABELS[meal.mealType]} · {SOURCE_LABELS[meal.source]}
                         </div>
                       </div>
@@ -318,7 +318,7 @@ export const DailyTextEntryModal: React.FC<DailyTextEntryModalProps> = ({
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <label className="space-y-0.5">
-                        <span className="text-[9px] text-slate-500">Приём</span>
+                        <span className="text-[10px] text-slate-500">Приём</span>
                         <select
                           value={meal.mealType}
                           onChange={(event) =>
@@ -336,7 +336,7 @@ export const DailyTextEntryModal: React.FC<DailyTextEntryModalProps> = ({
                         </select>
                       </label>
                       <label className="space-y-0.5">
-                        <span className="text-[9px] text-slate-500">Порция, г</span>
+                        <span className="text-[10px] text-slate-500">Порция, г</span>
                         <input
                           type="number"
                           min={1}
@@ -358,7 +358,7 @@ export const DailyTextEntryModal: React.FC<DailyTextEntryModalProps> = ({
                             ] as const
                           ).map(([key, label]) => (
                             <label key={key} className="space-y-0.5">
-                              <span className="text-[9px] text-slate-500">{label}</span>
+                              <span className="text-[10px] text-slate-500">{label}</span>
                               <input
                                 type="number"
                                 min={0}
@@ -408,7 +408,7 @@ export const DailyTextEntryModal: React.FC<DailyTextEntryModalProps> = ({
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <label className="space-y-0.5">
-                    <span className="text-[9px] text-slate-500">Часов</span>
+                    <span className="text-[10px] text-slate-500">Часов</span>
                     <input
                       type="number"
                       min={0}
@@ -420,7 +420,7 @@ export const DailyTextEntryModal: React.FC<DailyTextEntryModalProps> = ({
                     />
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[9px] text-slate-500">Качество, 1–10</span>
+                    <span className="text-[10px] text-slate-500">Качество, 1–10</span>
                     <input
                       type="number"
                       min={1}
@@ -431,7 +431,7 @@ export const DailyTextEntryModal: React.FC<DailyTextEntryModalProps> = ({
                     />
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[9px] text-slate-500">Лёг</span>
+                    <span className="text-[10px] text-slate-500">Лёг</span>
                     <input
                       type="time"
                       value={draft.sleep.bedtime}
@@ -440,7 +440,7 @@ export const DailyTextEntryModal: React.FC<DailyTextEntryModalProps> = ({
                     />
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[9px] text-slate-500">Встал</span>
+                    <span className="text-[10px] text-slate-500">Встал</span>
                     <input
                       type="time"
                       value={draft.sleep.wakeTime}
@@ -458,7 +458,7 @@ export const DailyTextEntryModal: React.FC<DailyTextEntryModalProps> = ({
               <div className="grid gap-2 sm:grid-cols-3">
                 {draft.waterLiters !== undefined && (
                   <label className="space-y-0.5 rounded-xl border border-[#223442] bg-[#0b1218] p-2.5">
-                    <span className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-cyan-300">
+                    <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-cyan-300">
                       <Droplets className="h-3 w-3" /> Вода, л
                     </span>
                     <input
@@ -478,7 +478,7 @@ export const DailyTextEntryModal: React.FC<DailyTextEntryModalProps> = ({
                 )}
                 {draft.steps !== undefined && (
                   <label className="space-y-0.5 rounded-xl border border-[#223442] bg-[#0b1218] p-2.5">
-                    <span className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-emerald-300">
+                    <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
                       <Footprints className="h-3 w-3" /> Шаги
                     </span>
                     <input
@@ -497,7 +497,7 @@ export const DailyTextEntryModal: React.FC<DailyTextEntryModalProps> = ({
                 )}
                 {draft.weightKg !== undefined && (
                   <label className="space-y-0.5 rounded-xl border border-[#223442] bg-[#0b1218] p-2.5">
-                    <span className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-amber-300">
+                    <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
                       <Scale className="h-3 w-3" /> Вес, кг
                     </span>
                     <input

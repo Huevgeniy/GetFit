@@ -542,6 +542,68 @@ check(
   JSON.stringify(navLabels()),
 );
 
+// 4a. Карточки «Сегодня» открывают нужную под-вкладку, а не просто раздел
+const sleepTile = buttons().find((el) => {
+  const value = (el.textContent || '').trim();
+  return value.startsWith('Сон') && value.includes('нет');
+});
+if (sleepTile) {
+  await act(async () => {
+    sleepTile.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 320));
+  });
+}
+check(
+  'карточка «Сон» открывает «Сон и отдых»',
+  Boolean(sleepTile) && text().includes('Сон и отдых') && text().includes('Качество сна'),
+  text().slice(0, 200),
+);
+
+await clickNav('Сегодня');
+const microsSummary = buttons().find((el) =>
+  (el.textContent || '').includes('Нутриенты за 7 дней'),
+);
+if (microsSummary) {
+  await act(async () => {
+    microsSummary.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 320));
+  });
+}
+check(
+  'сводка нутриентов открывает под-вкладку «Нутриенты»',
+  Boolean(microsSummary) && text().includes('Клетчатка') && text().includes('Покрытие'),
+  text().slice(0, 200),
+);
+
+await clickNav('Сегодня');
+const addFoodButton = buttons().find((el) => (el.textContent || '').trim() === 'Добавить еду');
+if (addFoodButton) {
+  await act(async () => {
+    addFoodButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 320));
+  });
+}
+check(
+  '«Добавить еду» сразу открывает форму',
+  Boolean(addFoodButton) && text().includes('Добавить блюдо в дневник'),
+  text().slice(0, 200),
+);
+const foodModalClose = buttonByTitle('Закрыть');
+if (foodModalClose) {
+  await act(async () => {
+    foodModalClose.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  });
+}
+
 // Прогресс живёт под-вкладкой внутри «Тренировок»
 const progressSwitched = await clickNav('Тренировки');
 let progressTabOpened = false;
@@ -1483,7 +1545,7 @@ if (moreForBody) {
         });
         check(
           'раздел «База знаний» открывается',
-          !renderError && text().includes('Личная шпаргалка по тренировкам'),
+          !renderError && text().includes('Заметки с источниками, статусом проверки'),
           text().slice(0, 180),
         );
         check(
@@ -1912,6 +1974,71 @@ check(
     cycleSyncBody.includes('activeCycle') &&
     cycleSyncBody.includes('Смоук-цикл'),
   cycleSyncBody.slice(0, 220),
+);
+
+// 5. InBody ↔ «Прогресс»: кнопки не должны приводить в пустой раздел
+await clickNav('Тренировки');
+const finalProgressTab = container.querySelector('#tour-workout-progress-tab');
+if (finalProgressTab) {
+  await act(async () => {
+    finalProgressTab.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 260));
+  });
+}
+const finalBodyMode = container.querySelector('#progress-mode-body');
+if (finalBodyMode) {
+  await act(async () => {
+    finalBodyMode.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  });
+}
+const finalComposition = container.querySelector('#progress-body-group-composition');
+if (finalComposition) {
+  await act(async () => {
+    finalComposition.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  });
+}
+const addInBodyButton = buttons().find((el) => (el.textContent || '').trim() === 'Добавить InBody');
+check('в «Масса и состав» есть кнопка «Добавить InBody»', Boolean(addInBodyButton));
+if (addInBodyButton) {
+  await act(async () => {
+    addInBodyButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  });
+}
+check(
+  '«Добавить InBody» открывает профиль на «Составе тела»',
+  Boolean(addInBodyButton) &&
+    text().includes('Биоимпеданс InBody') &&
+    text().includes('История замеров InBody'),
+  text().slice(0, 200),
+);
+
+const inBodyDynamics = buttons().find((el) =>
+  (el.textContent || '').includes('Показать динамику в «Прогрессе»'),
+);
+check('у разбора InBody есть обратная ссылка на график', Boolean(inBodyDynamics));
+if (inBodyDynamics) {
+  await act(async () => {
+    inBodyDynamics.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  });
+}
+check(
+  'из InBody открывается «Прогресс → Масса и состав»',
+  Boolean(inBodyDynamics) && text().includes('Масса и состав') && text().includes('Вес'),
+  text().slice(0, 200),
 );
 
 window.HTMLCanvasElement.prototype.getContext = originalGetContext;

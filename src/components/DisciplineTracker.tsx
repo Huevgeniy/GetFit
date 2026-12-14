@@ -586,7 +586,7 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
                 {levelMeta.label}
               </span>
             </div>
-            <p className="mt-1 max-w-[230px] text-[9px] leading-snug text-slate-500">
+            <p className="mt-1 max-w-[230px] text-[10px] leading-snug text-slate-500">
               {!active
                 ? 'Пока 0: дисциплина активируется после первого выполненного задания по плану или привычке.'
                 : !started
@@ -608,7 +608,7 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
                   setStepGoalEnabledDraft(Boolean(user.stepGoalEnabled));
                   setShowSettingsModal(true);
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#2b4050] bg-[#121c25] px-1.5 py-1 text-[8px] font-bold text-slate-300"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#2b4050] bg-[#121c25] px-1.5 py-1 text-[10px] font-bold text-slate-300"
               >
                 <Settings className="h-2.5 w-2.5" />
                 Настройки
@@ -619,7 +619,7 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
                   setContractError('');
                   setShowContractModal(true);
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-1 text-[8px] font-bold text-emerald-300"
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-1 text-[10px] font-bold text-emerald-300"
               >
                 <FileText className="h-2.5 w-2.5" />
                 {currentContract?.status === 'active'
@@ -677,10 +677,10 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
             <Calendar className="h-4 w-4 text-cyan-400" />
             <span className="text-xs font-bold text-slate-200">Чек-ин дня</span>
           </div>
-          <span className="text-[9px] text-slate-500">{new Date().toLocaleDateString('ru-RU')}</span>
+          <span className="text-[10px] text-slate-500">{new Date().toLocaleDateString('ru-RU')}</span>
         </div>
         {!active ? (
-          <p className="mt-2 rounded-xl border border-dashed border-[#263a4a] bg-[#091117] px-2.5 py-3 text-[9px] leading-relaxed text-slate-500">
+          <p className="mt-2 rounded-xl border border-dashed border-[#263a4a] bg-[#091117] px-2.5 py-3 text-[10px] leading-relaxed text-slate-500">
             Дисциплина пока не активна. Добавьте план или включите привычки в настройках — после первого выполненного задания она станет 100%.
           </p>
         ) : (
@@ -705,9 +705,9 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-[10px] font-bold text-slate-200">{meta?.label || habit}</span>
-                      <span className="block text-[8px] text-slate-500">{meta?.description}</span>
+                      <span className="block text-[10px] text-slate-500">{meta?.description}</span>
                     </span>
-                    <span className="shrink-0 rounded bg-[#18232f] px-1.5 py-0.5 text-[8px] font-bold text-slate-400">
+                    <span className="shrink-0 rounded bg-[#18232f] px-1.5 py-0.5 text-[10px] font-bold text-slate-400">
                       −{disciplineSettings.weights[habit]}%
                     </span>
                   </button>
@@ -715,14 +715,14 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
               })}
             </div>
             <div className="mt-2 flex items-center justify-between gap-2">
-              <span className="text-[8px] leading-snug text-slate-500">
+              <span className="text-[10px] leading-snug text-slate-500">
                 После закрытия пропуски спишут очки и создадут штраф.
               </span>
               <button
                 type="button"
                 disabled={user.disciplineLastClosedDate === today}
                 onClick={handleCloseDay}
-                className="shrink-0 rounded-xl bg-emerald-500 px-2.5 py-2 text-[9px] font-bold text-slate-950 disabled:opacity-40"
+                className="shrink-0 rounded-xl bg-emerald-500 px-2.5 py-2 text-[10px] font-bold text-slate-950 disabled:opacity-40"
               >
                 {user.disciplineLastClosedDate === today ? 'День закрыт' : 'Закрыть день'}
               </button>
@@ -762,7 +762,7 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
 
       {/* Expired penalty warning */}
       {penalties.some(p => p.status === 'expired') && (
-        <div className="rounded-xl border border-rose-500/35 bg-rose-500/8 px-3 py-2 text-[9px] leading-relaxed text-rose-200">
+        <div className="rounded-xl border border-rose-500/35 bg-rose-500/8 px-3 py-2 text-[10px] leading-relaxed text-rose-200">
           <AlertTriangle className="mr-1 inline h-3 w-3" />
           Есть просроченные штрафы. Пока они не закрыты, дисциплина не вернётся к 100. Сначала закрой активные штрафы, затем удерживай серию несколько дней подряд.
         </div>
@@ -770,7 +770,7 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
 
       {/* Hold period notice */}
       {user.disciplineHoldUntil && Date.parse(user.disciplineHoldUntil) >= Date.now() && (
-        <div className="rounded-xl border border-amber-500/35 bg-amber-500/8 px-3 py-2 text-[9px] leading-relaxed text-amber-200">
+        <div className="rounded-xl border border-amber-500/35 bg-amber-500/8 px-3 py-2 text-[10px] leading-relaxed text-amber-200">
           <Clock className="mr-1 inline h-3 w-3" />
           Долги закрыты, но для возврата к 100 нужно удержать дисциплину до{' '}
           {new Date(user.disciplineHoldUntil).toLocaleDateString('ru-RU')}. Закрывай дни без пропусков — очки растут за каждый чистый день.
@@ -819,32 +819,32 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
                       <div className="flex items-center gap-1.5">
                         <span className="text-xs font-bold text-slate-100">{p.reason}</span>
                         {isFinancial && (
-                          <span className="text-[9px] font-bold text-amber-400 bg-amber-950/70 border border-amber-500/30 px-1.5 py-0.5 rounded">
+                          <span className="text-[10px] font-bold text-amber-400 bg-amber-950/70 border border-amber-500/30 px-1.5 py-0.5 rounded">
                             💸 Цена слова
                           </span>
                         )}
                         {isCardio && (
-                          <span className="text-[9px] font-bold text-sky-400 bg-sky-950/70 border border-sky-500/30 px-1.5 py-0.5 rounded">
+                          <span className="text-[10px] font-bold text-sky-400 bg-sky-950/70 border border-sky-500/30 px-1.5 py-0.5 rounded">
                             🏃 Кардио
                           </span>
                         )}
                         {isDiet && (
-                          <span className="text-[9px] font-bold text-emerald-400 bg-emerald-950/70 border border-emerald-500/30 px-1.5 py-0.5 rounded">
+                          <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950/70 border border-emerald-500/30 px-1.5 py-0.5 rounded">
                             🥗 Диета
                           </span>
                         )}
                       </div>
                       <div className="text-[11px] text-slate-400 font-mono mt-0.5">{p.date}</div>
                     </div>
-                    <span className="text-right text-[9px] font-mono font-bold text-rose-400">
+                    <span className="text-right text-[10px] font-mono font-bold text-rose-400">
                       -{p.pointsDeducted}% дисц.
-                      <span className="mt-0.5 block text-[8px] font-semibold text-emerald-400">
+                      <span className="mt-0.5 block text-[10px] font-semibold text-emerald-400">
                         вернёт {p.restorePoints ?? p.pointsDeducted}
                       </span>
                     </span>
                   </div>
 
-                  <div className="flex items-center justify-between text-[8px] text-slate-500">
+                  <div className="flex items-center justify-between text-[10px] text-slate-500">
                     <span>{p.category ? p.category : 'категория не выбрана'}</span>
                     {p.expiresAt && (
                       <span>
@@ -1362,7 +1362,7 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
             </p>
 
             <label className="block">
-              <span className="mb-1 block text-[9px] font-bold uppercase tracking-wider text-slate-500">
+              <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-500">
                 Сколько очков потеряно
               </span>
               <input
@@ -1555,7 +1555,7 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
                 <Settings className="h-4 w-4 text-emerald-400" />
                 <div>
                   <h3 className="text-sm font-bold text-slate-100">Настройки дисциплины</h3>
-                  <p className="text-[9px] text-slate-500">Привычки, веса и правила штрафов</p>
+                  <p className="text-[10px] text-slate-500">Привычки, веса и правила штрафов</p>
                 </div>
               </div>
               <button type="button" onClick={() => setShowSettingsModal(false)} className="text-slate-400 hover:text-slate-200">✕</button>
@@ -1566,12 +1566,12 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="text-[10px] font-bold text-slate-200">Цель по шагам</div>
-                    <div className="text-[8px] text-slate-500">Если выключена, арбитр не предлагает шаговые штрафы</div>
+                    <div className="text-[10px] text-slate-500">Если выключена, арбитр не предлагает шаговые штрафы</div>
                   </div>
                   <button
                     type="button"
                     onClick={() => setStepGoalEnabledDraft(value => !value)}
-                    className={`rounded-lg border px-2 py-1 text-[9px] font-bold ${stepGoalEnabledDraft ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300' : 'border-[#2b4050] text-slate-400'}`}
+                    className={`rounded-lg border px-2 py-1 text-[10px] font-bold ${stepGoalEnabledDraft ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300' : 'border-[#2b4050] text-slate-400'}`}
                   >
                     {stepGoalEnabledDraft ? 'Включена' : 'Выключена'}
                   </button>
@@ -1590,7 +1590,7 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Привычки и вес</div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Привычки и вес</div>
                 {DISCIPLINE_HABITS.map(habit => (
                   <div key={habit.id} className="flex items-center gap-2 rounded-xl border border-[#223442] bg-[#091117] px-2.5 py-2">
                     <button
@@ -1601,7 +1601,7 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
                       {settingsDraft.enabled[habit.id] && <CheckCircle2 className="h-3 w-3" />}
                     </button>
                     <div className="min-w-0 flex-1">
-                      <div className="text-[9px] font-bold text-slate-200">{habit.label}</div>
+                      <div className="text-[10px] font-bold text-slate-200">{habit.label}</div>
                       <div className="text-[7px] text-slate-500">{habit.description}</div>
                     </div>
                     <input
@@ -1610,64 +1610,64 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
                       max={50}
                       value={settingsDraft.weights[habit.id]}
                       onChange={event => setSettingsDraft(prev => ({ ...prev, weights: { ...prev.weights, [habit.id]: Math.max(1, Math.min(50, Number(event.target.value) || 1)) } }))}
-                      className="w-12 rounded-lg border border-[#263546] bg-[#18232f] px-1 py-1 text-center text-[9px] font-bold text-slate-200"
+                      className="w-12 rounded-lg border border-[#263546] bg-[#18232f] px-1 py-1 text-center text-[10px] font-bold text-slate-200"
                     />
                   </div>
                 ))}
               </div>
 
               <div className="grid grid-cols-2 gap-2">
-                <label className="text-[8px] text-slate-500">
+                <label className="text-[10px] text-slate-500">
                   Режим
                   <select
                     value={settingsDraft.penaltyMode}
                     onChange={event => setSettingsDraft(prev => ({ ...prev, penaltyMode: event.target.value as 'confirm' | 'auto' }))}
-                    className="mt-1 w-full rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[9px] text-slate-200"
+                    className="mt-1 w-full rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[10px] text-slate-200"
                   >
                     <option value="confirm">Подтверждать</option>
                     <option value="auto">Автоматически</option>
                   </select>
                 </label>
-                <label className="text-[8px] text-slate-500">
+                <label className="text-[10px] text-slate-500">
                   Срок, ч
                   <select
                     value={settingsDraft.confirmationHours}
                     onChange={event => setSettingsDraft(prev => ({ ...prev, confirmationHours: Number(event.target.value) }))}
-                    className="mt-1 w-full rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[9px] text-slate-200"
+                    className="mt-1 w-full rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[10px] text-slate-200"
                   >
                     {[12, 24, 48, 72].map(hours => <option key={hours} value={hours}>{hours}</option>)}
                   </select>
                 </label>
-                <label className="text-[8px] text-slate-500">
+                <label className="text-[10px] text-slate-500">
                   Сложность
                   <select
                     value={settingsDraft.difficulty}
                     onChange={event => setSettingsDraft(prev => ({ ...prev, difficulty: event.target.value as 'soft' | 'normal' | 'hard' }))}
-                    className="mt-1 w-full rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[9px] text-slate-200"
+                    className="mt-1 w-full rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[10px] text-slate-200"
                   >
                     <option value="soft">Мягкая</option>
                     <option value="normal">Обычная</option>
                     <option value="hard">Жёсткая</option>
                   </select>
                 </label>
-                <label className="text-[8px] text-slate-500">
+                <label className="text-[10px] text-slate-500">
                   Финансы, ₽
                   <div className="mt-1 flex gap-1">
-                    <input type="number" value={settingsDraft.financialMin} onChange={event => setSettingsDraft(prev => ({ ...prev, financialMin: Math.max(50, Number(event.target.value) || 100) }))} className="w-full rounded-lg border border-[#263546] bg-[#18232f] px-1 py-1.5 text-[9px] text-slate-200" />
-                    <input type="number" value={settingsDraft.financialMax} onChange={event => setSettingsDraft(prev => ({ ...prev, financialMax: Math.max(100, Number(event.target.value) || 1000) }))} className="w-full rounded-lg border border-[#263546] bg-[#18232f] px-1 py-1.5 text-[9px] text-slate-200" />
+                    <input type="number" value={settingsDraft.financialMin} onChange={event => setSettingsDraft(prev => ({ ...prev, financialMin: Math.max(50, Number(event.target.value) || 100) }))} className="w-full rounded-lg border border-[#263546] bg-[#18232f] px-1 py-1.5 text-[10px] text-slate-200" />
+                    <input type="number" value={settingsDraft.financialMax} onChange={event => setSettingsDraft(prev => ({ ...prev, financialMax: Math.max(100, Number(event.target.value) || 1000) }))} className="w-full rounded-lg border border-[#263546] bg-[#18232f] px-1 py-1.5 text-[10px] text-slate-200" />
                   </div>
                 </label>
               </div>
 
               <div>
-                <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Разрешённые штрафы</div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Разрешённые штрафы</div>
                 <div className="mt-1 flex flex-wrap gap-1">
                   {penaltyCategoryOptions.map(category => (
                     <button
                       key={category.id}
                       type="button"
                       onClick={() => setSettingsDraft(prev => ({ ...prev, allowedCategories: { ...prev.allowedCategories, [category.id]: !prev.allowedCategories[category.id] } }))}
-                      className={`rounded-lg border px-1.5 py-1 text-[8px] font-semibold ${settingsDraft.allowedCategories[category.id] ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-[#263546] text-slate-500'}`}
+                      className={`rounded-lg border px-1.5 py-1 text-[10px] font-semibold ${settingsDraft.allowedCategories[category.id] ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-[#263546] text-slate-500'}`}
                     >
                       {category.label}
                     </button>
@@ -1676,19 +1676,19 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
               </div>
 
               <div>
-                <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                   Примеры штрафов при потере 15 очков
                 </div>
                 <div className="mt-1 space-y-1">
                   {suggestPenalties(settingsDraft, 15, stepGoalEnabledDraft, stepNormInput)
                     .slice(0, 4)
                     .map(item => (
-                      <div key={`${item.category}-${item.task}`} className="rounded-lg border border-[#223442] bg-[#091117] px-2 py-1 text-[8px] leading-snug text-slate-400">
+                      <div key={`${item.category}-${item.task}`} className="rounded-lg border border-[#223442] bg-[#091117] px-2 py-1 text-[10px] leading-snug text-slate-400">
                         <b className="text-slate-300">{item.label}:</b> {item.task}
                       </div>
                     ))}
                   {suggestPenalties(settingsDraft, 15, stepGoalEnabledDraft, stepNormInput).length === 0 && (
-                    <div className="rounded-lg border border-amber-500/25 bg-amber-500/5 px-2 py-1 text-[8px] text-amber-200">
+                    <div className="rounded-lg border border-amber-500/25 bg-amber-500/5 px-2 py-1 text-[10px] text-amber-200">
                       Все категории выключены. Включи хотя бы одну или создай свой штраф.
                     </div>
                   )}
@@ -1697,26 +1697,26 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
 
               <div>
                 <div className="flex items-center justify-between">
-                  <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Мои штрафы</div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Мои штрафы</div>
                   <button
                     type="button"
                     onClick={() => {
                       setShowSettingsModal(false);
                       setShowCustomPenaltyModal(true);
                     }}
-                    className="text-[8px] font-bold text-emerald-300"
+                    className="text-[10px] font-bold text-emerald-300"
                   >
                     + Создать свой
                   </button>
                 </div>
                 {customPenalties.length === 0 ? (
-                  <p className="mt-1 rounded-lg border border-dashed border-[#263546] bg-[#091117] px-2 py-1.5 text-[8px] text-slate-500">
+                  <p className="mt-1 rounded-lg border border-dashed border-[#263546] bg-[#091117] px-2 py-1.5 text-[10px] text-slate-500">
                     Например: «500 ₽ другу», «3 дня без сладкого», «30 минут кардио». Свои штрафы появятся в арбитре.
                   </p>
                 ) : (
                   <div className="mt-1 space-y-1">
                     {customPenalties.map(item => (
-                      <div key={item.id} className="flex items-center justify-between gap-2 rounded-lg border border-[#223442] bg-[#091117] px-2 py-1 text-[8px] text-slate-400">
+                      <div key={item.id} className="flex items-center justify-between gap-2 rounded-lg border border-[#223442] bg-[#091117] px-2 py-1 text-[10px] text-slate-400">
                         <span className="min-w-0 truncate">
                           <b className="text-slate-300">{item.label}</b> · {CATEGORY_LABEL[item.category]} · {item.points} очк.
                         </span>
@@ -1729,7 +1729,7 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
                 )}
               </div>
 
-              <label className="flex items-center gap-2 text-[9px] text-slate-400">
+              <label className="flex items-center gap-2 text-[10px] text-slate-400">
                 <input type="checkbox" checked={settingsDraft.notifyPenalties} onChange={event => setSettingsDraft(prev => ({ ...prev, notifyPenalties: event.target.checked }))} />
                 Присылать уведомление о штрафе в Telegram
               </label>
@@ -1751,7 +1751,7 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
                 <FileText className="h-4 w-4 text-emerald-400" />
                 <div>
                   <h3 className="text-sm font-bold text-slate-100">Договор дисциплины</h3>
-                  <p className="text-[9px] text-slate-500">Подтверждение друга через Telegram</p>
+                  <p className="text-[10px] text-slate-500">Подтверждение друга через Telegram</p>
                 </div>
               </div>
               <button type="button" onClick={() => setShowContractModal(false)} className="text-slate-400 hover:text-slate-200">✕</button>
@@ -1759,12 +1759,12 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
 
             {currentContract && !contractEditing ? (
               <>
-                <div className={`mt-3 rounded-xl border px-3 py-2 text-[9px] ${contractStatusTone(currentContract.status)}`}>
+                <div className={`mt-3 rounded-xl border px-3 py-2 text-[10px] ${contractStatusTone(currentContract.status)}`}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold">{contractStatusLabel(currentContract.status)}</span>
                     {contractsLoading && <RefreshCw className="h-3 w-3 animate-spin" />}
                   </div>
-                  <p className="mt-1 text-[8px] opacity-80">
+                  <p className="mt-1 text-[10px] opacity-80">
                     {currentContract.mySide === 'owner'
                       ? `Партнёр: ${currentContract.friendName || 'имя появится после подтверждения'}`
                       : `Автор: ${currentContract.ownerName}`}
@@ -1774,24 +1774,24 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
                   </p>
                 </div>
 
-                <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#223442] bg-[#091117] p-2.5 text-[8px] leading-relaxed text-slate-400">{currentContract.text}</pre>
+                <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#223442] bg-[#091117] p-2.5 text-[10px] leading-relaxed text-slate-400">{currentContract.text}</pre>
 
                 {currentContract.isOwner && currentContract.status !== 'cancelled' && (
                   <>
-                    <label className="mt-2 block text-[9px] text-slate-500">
+                    <label className="mt-2 block text-[10px] text-slate-500">
                       Ссылка для друга
                       <input
                         readOnly
                         value={currentContract.inviteLink}
                         onFocus={event => event.currentTarget.select()}
-                        className="mt-1 w-full rounded-xl border border-[#263546] bg-[#18232f] px-2.5 py-2 text-[9px] text-emerald-200"
+                        className="mt-1 w-full rounded-xl border border-[#263546] bg-[#18232f] px-2.5 py-2 text-[10px] text-emerald-200"
                       />
                     </label>
                     <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-                      <button type="button" onClick={copyInviteLink} className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[9px] font-semibold text-slate-300">
+                      <button type="button" onClick={copyInviteLink} className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[10px] font-semibold text-slate-300">
                         <Link2 className="h-3 w-3" /> Копировать ссылку
                       </button>
-                      <button type="button" onClick={shareInvite} className="inline-flex items-center justify-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 py-2 text-[9px] font-bold text-emerald-300">
+                      <button type="button" onClick={shareInvite} className="inline-flex items-center justify-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 py-2 text-[10px] font-bold text-emerald-300">
                         <Send className="h-3 w-3" /> Отправить другу
                       </button>
                     </div>
@@ -1799,49 +1799,49 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
                 )}
 
                 <div className="mt-2 grid grid-cols-2 gap-1.5">
-                  <button type="button" onClick={refreshContractStatus} disabled={contractsLoading} className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[9px] font-semibold text-slate-300 disabled:opacity-40">
+                  <button type="button" onClick={refreshContractStatus} disabled={contractsLoading} className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[10px] font-semibold text-slate-300 disabled:opacity-40">
                     <RefreshCw className={`h-3 w-3 ${contractsLoading ? 'animate-spin' : ''}`} /> Обновить статус
                   </button>
                   {currentContract.isOwner && currentContract.status !== 'cancelled' ? (
-                    <button type="button" onClick={cancelContract} disabled={contractBusy} className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-500/25 bg-rose-500/10 py-2 text-[9px] font-semibold text-rose-300 disabled:opacity-40">
+                    <button type="button" onClick={cancelContract} disabled={contractBusy} className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-500/25 bg-rose-500/10 py-2 text-[10px] font-semibold text-rose-300 disabled:opacity-40">
                       <XCircle className="h-3 w-3" /> Отменить
                     </button>
                   ) : (
                     <span />
                   )}
-                  <button type="button" onClick={() => { setContractEditing(true); setContractError(''); }} className="col-span-2 inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[9px] font-semibold text-slate-300">
+                  <button type="button" onClick={() => { setContractEditing(true); setContractError(''); }} className="col-span-2 inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[10px] font-semibold text-slate-300">
                     <Plus className="h-3 w-3" /> Новый договор
                   </button>
                 </div>
               </>
             ) : (
               <>
-                <label className="mt-3 block text-[9px] text-slate-500">
+                <label className="mt-3 block text-[10px] text-slate-500">
                   Имя партнёра
                   <input value={contractFriend} onChange={event => setContractFriend(event.target.value)} placeholder="Кому отправляем договор" className="mt-1 w-full rounded-xl border border-[#263546] bg-[#18232f] px-2.5 py-2 text-[10px] text-slate-200" />
                 </label>
-                <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#223442] bg-[#091117] p-2.5 text-[8px] leading-relaxed text-slate-400">{contractText}</pre>
-                <label className="mt-2 flex items-center gap-2 text-[9px] text-slate-300">
+                <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#223442] bg-[#091117] p-2.5 text-[10px] leading-relaxed text-slate-400">{contractText}</pre>
+                <label className="mt-2 flex items-center gap-2 text-[10px] text-slate-300">
                   <input type="checkbox" checked={contractAccepted} onChange={event => setContractAccepted(event.target.checked)} />
                   Я принимаю условия и буду выполнять их честно
                 </label>
                 <div className="mt-2 grid grid-cols-2 gap-1.5">
-                  <button type="button" onClick={copyContract} disabled={!contractAccepted} className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[9px] font-semibold text-slate-300 disabled:opacity-40">
+                  <button type="button" onClick={copyContract} disabled={!contractAccepted} className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[10px] font-semibold text-slate-300 disabled:opacity-40">
                     <Copy className="h-3 w-3" /> Копировать
                   </button>
-                  <button type="button" onClick={downloadContract} disabled={!contractAccepted} className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[9px] font-semibold text-slate-300 disabled:opacity-40">
+                  <button type="button" onClick={downloadContract} disabled={!contractAccepted} className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#263546] py-2 text-[10px] font-semibold text-slate-300 disabled:opacity-40">
                     <Download className="h-3 w-3" /> Скачать
                   </button>
                   <button
                     type="button"
                     onClick={createContract}
                     disabled={!contractAccepted || !contractFriend.trim() || contractBusy}
-                    className="col-span-2 rounded-xl bg-emerald-500 py-2 text-[9px] font-bold text-slate-950 disabled:opacity-40"
+                    className="col-span-2 rounded-xl bg-emerald-500 py-2 text-[10px] font-bold text-slate-950 disabled:opacity-40"
                   >
                     {contractBusy ? 'Создаём…' : 'Создать договор и получить ссылку'}
                   </button>
                   {currentContract && (
-                    <button type="button" onClick={() => { setContractEditing(false); setContractError(''); }} className="col-span-2 rounded-xl border border-[#263546] py-2 text-[9px] font-semibold text-slate-300">
+                    <button type="button" onClick={() => { setContractEditing(false); setContractError(''); }} className="col-span-2 rounded-xl border border-[#263546] py-2 text-[10px] font-semibold text-slate-300">
                       Вернуться к текущему договору
                     </button>
                   )}
@@ -1850,9 +1850,9 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
             )}
 
             {contractError && (
-              <p className="mt-2 rounded-lg border border-rose-500/25 bg-rose-500/10 px-2 py-1.5 text-[8px] text-rose-200">{contractError}</p>
+              <p className="mt-2 rounded-lg border border-rose-500/25 bg-rose-500/10 px-2 py-1.5 text-[10px] text-rose-200">{contractError}</p>
             )}
-            <p className="mt-2 text-[8px] leading-relaxed text-slate-500">
+            <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
               Друг подтверждает условия сам: открывает ссылку в Telegram, читает договор и нажимает «Подтвердить». Пока подтверждения нет, договор остаётся черновиком.
             </p>
           </div>
@@ -1876,39 +1876,39 @@ export const DisciplineTracker: React.FC<DisciplineTrackerProps> = ({
                 <HeartHandshake className="h-4 w-4 text-emerald-400" />
                 <div>
                   <h3 className="text-sm font-bold text-slate-100">Тебе предлагают договор</h3>
-                  <p className="text-[9px] text-slate-500">Автор: {invitePreview.ownerName}</p>
+                  <p className="text-[10px] text-slate-500">Автор: {invitePreview.ownerName}</p>
                 </div>
               </div>
               <button type="button" onClick={() => setInvitePreview(null)} className="text-slate-400 hover:text-slate-200">✕</button>
             </div>
-            <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#223442] bg-[#091117] p-2.5 text-[8px] leading-relaxed text-slate-400">{invitePreview.text}</pre>
+            <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#223442] bg-[#091117] p-2.5 text-[10px] leading-relaxed text-slate-400">{invitePreview.text}</pre>
             {invitePreview.canAccept ? (
               <>
                 {inviteError && (
-                  <p className="mt-2 rounded-lg border border-rose-500/25 bg-rose-500/10 px-2 py-1.5 text-[8px] text-rose-200">{inviteError}</p>
+                  <p className="mt-2 rounded-lg border border-rose-500/25 bg-rose-500/10 px-2 py-1.5 text-[10px] text-rose-200">{inviteError}</p>
                 )}
                 <div className="mt-3 grid grid-cols-2 gap-1.5">
-                  <button type="button" onClick={declineInvite} disabled={contractBusy} className="rounded-xl border border-rose-500/25 bg-rose-500/10 py-2 text-[9px] font-semibold text-rose-300 disabled:opacity-40">
+                  <button type="button" onClick={declineInvite} disabled={contractBusy} className="rounded-xl border border-rose-500/25 bg-rose-500/10 py-2 text-[10px] font-semibold text-rose-300 disabled:opacity-40">
                     Отклонить
                   </button>
-                  <button type="button" onClick={acceptInvite} disabled={contractBusy} className="rounded-xl bg-emerald-500 py-2 text-[9px] font-bold text-slate-950 disabled:opacity-40">
+                  <button type="button" onClick={acceptInvite} disabled={contractBusy} className="rounded-xl bg-emerald-500 py-2 text-[10px] font-bold text-slate-950 disabled:opacity-40">
                     {contractBusy ? 'Подтверждаем…' : 'Подтвердить'}
                   </button>
                 </div>
               </>
             ) : (
               <>
-                <p className="mt-2 rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[9px] text-slate-300">
+                <p className="mt-2 rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[10px] text-slate-300">
                   {invitePreview.status === 'active'
                     ? 'Договор уже активен.'
                     : contractStatusLabel(invitePreview.status)}
                 </p>
-                <button type="button" onClick={() => setInvitePreview(null)} className="mt-2 w-full rounded-xl border border-[#263546] py-2 text-[9px] font-semibold text-slate-300">
+                <button type="button" onClick={() => setInvitePreview(null)} className="mt-2 w-full rounded-xl border border-[#263546] py-2 text-[10px] font-semibold text-slate-300">
                   Понятно
                 </button>
               </>
             )}
-            <p className="mt-2 text-[8px] leading-relaxed text-slate-500">
+            <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
               Подтверждая, ты берёшь на себя те же условия. Автор получит уведомление в Telegram.
             </p>
           </div>

@@ -103,6 +103,10 @@ const macrosForGrams = (item: CompositeIngredient, grams: number) => {
   };
 };
 
+import type { NutritionSubTab } from '../lib/nutritionTabs';
+
+export type { NutritionSubTab };
+
 interface NutritionSleepTrackerProps {
   user: UserProfile;
   dailyRecords: DailyNutritionRecord[];
@@ -115,6 +119,10 @@ interface NutritionSleepTrackerProps {
   onSaveCustomFood: (food: FoodItem) => void;
   /** ИИ-провайдер настроен на сервере. */
   aiAvailable?: boolean;
+  /** Под-вкладка при открытии из «Сегодня» или другого раздела. */
+  initialSubTab?: NutritionSubTab;
+  /** Сразу открыть форму добавления еды. */
+  initialAddFood?: boolean;
 }
 
 export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
@@ -128,8 +136,10 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
   customFoods,
   onSaveCustomFood,
   aiAvailable = true,
+  initialSubTab = 'calories',
+  initialAddFood = false,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'calories' | 'meals' | 'micros' | 'sleep'>('calories');
+  const [activeSubTab, setActiveSubTab] = useState<NutritionSubTab>(initialSubTab);
   const [showTargetsModal, setShowTargetsModal] = useState(false);
   // Today's date string YYYY-MM-DD (локальный день, не UTC)
   const todayStr = useMemo(() => localDayKey(), []);
@@ -142,7 +152,7 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
   const [inputGrams, setInputGrams] = useState<number>(100);
   const [selectedMealType, setSelectedMealType] = useState<'breakfast' | 'lunch' | 'dinner' | 'snack'>('lunch');
   const [quickTextInput, setQuickTextInput] = useState('');
-  const [isAddingFoodModal, setIsAddingFoodModal] = useState(false);
+  const [isAddingFoodModal, setIsAddingFoodModal] = useState(initialAddFood);
   const [isCreatingNewProduct, setIsCreatingNewProduct] = useState(false);
   /** Сборка одного приёма пищи из нескольких ингредиентов. */
   const [isComposingMeal, setIsComposingMeal] = useState(false);
@@ -1096,7 +1106,7 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowTargetsModal(true)}
-                  className="mt-1 inline-flex items-center gap-1 text-[9px] font-semibold text-cyan-400 hover:text-cyan-300"
+                  className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-cyan-400 hover:text-cyan-300"
                 >
                   <Info className="w-3 h-3" />
                   Как рассчитана норма?
@@ -1218,14 +1228,14 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
                   </div>
                   <div>
                     <div className="text-xs font-bold text-slate-100">Вода и напитки</div>
-                    <div className="text-[9px] text-slate-500">
+                    <div className="text-[10px] text-slate-500">
                       Цель по напиткам · {calculatedTargets.waterMl} мл
                     </div>
                   </div>
                 </div>
                 <div className="text-right">
                   <div className="font-mono text-lg font-black text-cyan-300">{waterMl} мл</div>
-                  <div className="text-[9px] font-mono text-slate-500">{waterPercent}%</div>
+                  <div className="text-[10px] font-mono text-slate-500">{waterPercent}%</div>
                 </div>
               </div>
 
@@ -1242,7 +1252,7 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
                     key={amount}
                     type="button"
                     onClick={() => updateWater(waterMl + amount)}
-                    className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-2 py-1.5 text-[9px] font-bold text-cyan-200"
+                    className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-2 py-1.5 text-[10px] font-bold text-cyan-200"
                   >
                     +{amount} мл
                   </button>
@@ -1250,7 +1260,7 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
                 <button
                   type="button"
                   onClick={() => updateWater(waterMl - 200)}
-                  className="rounded-lg border border-[#263546] bg-[#111b24] px-2 py-1.5 text-[9px] font-bold text-slate-400"
+                  className="rounded-lg border border-[#263546] bg-[#111b24] px-2 py-1.5 text-[10px] font-bold text-slate-400"
                 >
                   <Minus className="inline h-2.5 w-2.5" /> 200
                 </button>
@@ -1262,11 +1272,11 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
                   value={waterMl || ''}
                   onChange={event => updateWater(Number(event.target.value) || 0)}
                   placeholder="ввести мл"
-                  className="w-20 rounded-lg border border-[#263546] bg-[#081016] px-2 py-1.5 text-[9px] font-mono text-slate-200"
+                  className="w-20 rounded-lg border border-[#263546] bg-[#081016] px-2 py-1.5 text-[10px] font-mono text-slate-200"
                 />
               </div>
 
-              <div className="rounded-lg border border-[#223442] bg-[#091117] px-2 py-1.5 text-[8px] leading-relaxed text-slate-500">
+              <div className="rounded-lg border border-[#223442] bg-[#091117] px-2 py-1.5 text-[10px] leading-relaxed text-slate-500">
                 <b className="text-slate-400">Что считается:</b> вода, чай, кофе, молоко, соки, спортивные напитки,
                 супы и другие безалкогольные жидкости. Примерно 20% воды человек получает с едой, поэтому цель
                 в трекере — именно напитки. Алкоголь как гидратацию не засчитываем.
@@ -2015,7 +2025,7 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
                           }`}
                         >
                           <span className="max-w-[150px] truncate">{food.name}</span>
-                          <span className="text-[9px] text-slate-500">×{count}</span>
+                          <span className="text-[10px] text-slate-500">×{count}</span>
                         </button>
                       ))}
                     </div>
@@ -2103,7 +2113,7 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
                 <Info className="h-4 w-4 text-cyan-400" />
                 <div>
                   <div className="text-sm font-bold text-slate-100">Как рассчитана норма</div>
-                  <div className="text-[9px] text-slate-500">BMR + активность + цель → калории → БЖУ</div>
+                  <div className="text-[10px] text-slate-500">BMR + активность + цель → калории → БЖУ</div>
                 </div>
               </div>
               <button type="button" onClick={() => setShowTargetsModal(false)} className="rounded-lg bg-[#18232f] p-1.5 text-slate-400" aria-label="Закрыть разбор">
@@ -2116,7 +2126,7 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
                   <span className="font-bold text-slate-200">1. Базовый метаболизм (BMR)</span>
                   <span className="font-mono text-cyan-300">{calculatedTargets.bmr} ккал</span>
                 </div>
-                <div className="mt-1 text-[9px] leading-relaxed text-slate-500">
+                <div className="mt-1 text-[10px] leading-relaxed text-slate-500">
                   Mifflin-St Jeor: 10 × вес + 6,25 × рост − 5 × возраст {user.gender === 'female' ? '− 161' : '+ 5'}.
                   Взято: вес {user.currentWeight || 75} кг, рост {user.heightCm || 175} см, возраст {user.age || 30}.
                 </div>
@@ -2126,10 +2136,10 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
                   <span className="font-bold text-slate-200">2. Поддержка с активностью</span>
                   <span className="font-mono text-emerald-300">{calculatedTargets.maintenanceCalories} ккал</span>
                 </div>
-                <div className="mt-1 text-[9px] leading-relaxed text-slate-500">
+                <div className="mt-1 text-[10px] leading-relaxed text-slate-500">
                   BMR × коэффициент активности {calculatedTargets.activityFactor.toFixed(3)}. Уровень: {calculatedTargets.activityLabel}.
                 </div>
-                <div className="mt-1 grid gap-1 text-[8px] leading-snug text-slate-500">
+                <div className="mt-1 grid gap-1 text-[10px] leading-snug text-slate-500">
                   {(Object.keys(ACTIVITY_LEVELS) as Array<keyof typeof ACTIVITY_LEVELS>).map(level => (
                     <div key={level} className={`rounded-lg px-2 py-1 ${user.activityLevel === level ? 'bg-cyan-500/10 text-cyan-200' : 'bg-[#18232f]'}`}>
                       <b>{ACTIVITY_LEVELS[level].label}</b> × {ACTIVITY_LEVELS[level].factor} — {ACTIVITY_LEVELS[level].short}. {ACTIVITY_LEVELS[level].description}
@@ -2142,16 +2152,16 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
                   <span className="font-bold text-slate-200">3. Цель: {calculatedTargets.goalLabel}</span>
                   <span className="font-mono text-amber-300">× {calculatedTargets.goalMultiplier.toFixed(2)}</span>
                 </div>
-                <div className="mt-1 flex items-center justify-between text-[9px] text-slate-500">
+                <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
                   <span>Расчётная цель</span>
                   <span className="font-mono text-slate-300">{Math.round(calculatedTargets.maintenanceCalories * calculatedTargets.goalMultiplier)} ккал</span>
                 </div>
-                <div className="mt-1 flex items-center justify-between text-[9px] text-slate-500">
+                <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
                   <span>Итоговая цель</span>
                   <span className="font-mono font-bold text-slate-100">{calculatedTargets.calories} ккал</span>
                 </div>
                 {calculatedTargets.customCalories && (
-                  <div className="mt-1 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-[8px] text-amber-200">
+                  <div className="mt-1 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200">
                     Стоит ручная цель калорий — она важнее расчёта.
                   </div>
                 )}
@@ -2161,13 +2171,13 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
                   <span className="font-bold text-slate-200">4. БЖУ</span>
                   <span className="font-mono text-slate-400">{calculatedTargets.protein * 4 + calculatedTargets.fat * 9 + calculatedTargets.carbs * 4} ккал</span>
                 </div>
-                <div className="mt-1 grid grid-cols-2 gap-1 text-[9px]">
+                <div className="mt-1 grid grid-cols-2 gap-1 text-[10px]">
                   <div className="rounded-lg bg-[#18232f] px-2 py-1">Белки: <b>{calculatedTargets.protein} г</b> · 4 ккал/г</div>
                   <div className="rounded-lg bg-[#18232f] px-2 py-1">Жиры: <b>{calculatedTargets.fat} г</b> · 9 ккал/г</div>
                   <div className="rounded-lg bg-[#18232f] px-2 py-1">Углеводы: <b>{calculatedTargets.carbs} г</b> · 4 ккал/г</div>
                   <div className="rounded-lg bg-[#18232f] px-2 py-1">Клетчатка: <b>{calculatedTargets.fiber} г</b></div>
                 </div>
-                <div className="mt-1 text-[8px] leading-relaxed text-slate-500">
+                <div className="mt-1 text-[10px] leading-relaxed text-slate-500">
                   Белок — {calculatedTargets.proteinPerKg} г/кг. Углеводы — остаток калорий после белка и жира, минимум 80 г.
                   Сумма БЖУ может отличаться от цели на 1–5 ккал из-за округления.
                 </div>
@@ -2177,18 +2187,18 @@ export const NutritionSleepTracker: React.FC<NutritionSleepTrackerProps> = ({
                   <span className="font-bold text-slate-200">5. Вода и напитки</span>
                   <span className="font-mono text-cyan-300">{calculatedTargets.waterMl} мл</span>
                 </div>
-                <div className="mt-1 text-[9px] leading-relaxed text-slate-500">
+                <div className="mt-1 text-[10px] leading-relaxed text-slate-500">
                   Ориентир по напиткам: ≈30 мл/кг + поправка на активность. Примерно {calculatedTargets.waterFromFoodPercent}% воды
                   приходит с едой, поэтому это цель именно по жидкостям. Считаются вода, чай, кофе, молоко, соки,
                   спортивные напитки и супы; алкоголь как гидратацию не учитываем.
                 </div>
                 {calculatedTargets.customWater && (
-                  <div className="mt-1 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-[8px] text-amber-200">
+                  <div className="mt-1 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200">
                     Стоит ручная цель по воде — она важнее расчёта.
                   </div>
                 )}
               </div>
-              <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 px-2.5 py-2 text-[8px] leading-relaxed text-amber-200/80">
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 px-2.5 py-2 text-[10px] leading-relaxed text-amber-200/80">
                 Это ориентир по формуле, а не медицинская рекомендация. Для точной настройки нужны динамика веса, самочувствие и консультация специалиста.
               </div>
             </div>

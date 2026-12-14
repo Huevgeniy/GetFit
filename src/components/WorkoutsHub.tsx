@@ -114,6 +114,8 @@ interface WorkoutsHubProps {
   /** Deep-link к конкретному графику в «Прогрессе». */
   progressTarget?: ProgressOpenTarget;
   onOpenBody?: () => void;
+  /** Открыть профиль на вкладке «Состав тела». */
+  onOpenInBody?: () => void;
   onOpenProfileRecords?: () => void;
 }
 
@@ -151,6 +153,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
   onOpenFullWorkout,
   progressTarget,
   onOpenBody,
+  onOpenInBody,
   onOpenProfileRecords,
 }) => {
   const [subTab, setSubTab] = useState<'workouts' | 'progress' | 'marathons'>('workouts');
@@ -451,6 +454,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
             onOpenFullWorkout={onOpenFullWorkout}
             initialTarget={progressTarget}
             onOpenBody={onOpenBody}
+            onOpenInBody={onOpenInBody}
             onOpenProfileRecords={onOpenProfileRecords}
             onOpenWorkout={(workoutId) => {
               setExpandedRecordId(workoutId);
@@ -480,7 +484,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
               <div>
                 <div className="flex items-center gap-2">
                   <h4 className="text-xs font-bold text-slate-100">Дисциплинарные Марафоны</h4>
-                  <span className="text-[9px] uppercase font-bold text-emerald-400 bg-emerald-950/80 px-2 py-0.5 rounded border border-emerald-500/30">
+                  <span className="text-[10px] uppercase font-bold text-emerald-400 bg-emerald-950/80 px-2 py-0.5 rounded border border-emerald-500/30">
                     Челленджи
                   </span>
                 </div>
@@ -517,7 +521,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
                 <button
                   type="button"
                   onClick={onOpenKnowledge}
-                  className="shrink-0 rounded-lg border border-[#2b3d51] px-2 py-1 text-[9px] font-bold text-slate-400 hover:border-emerald-500/40 hover:text-emerald-300"
+                  className="shrink-0 rounded-lg border border-[#2b3d51] px-2 py-1 text-[10px] font-bold text-slate-400 hover:border-emerald-500/40 hover:text-emerald-300"
                 >
                   Открыть
                 </button>
@@ -525,7 +529,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
 
               {knowledgeChecklist.length > 0 && (
                 <div className="mt-2 space-y-1 border-t border-[#1b2533] pt-2">
-                  <div className="text-[9px] font-bold uppercase tracking-wider text-amber-300/90">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300/90">
                     Перед тренировкой
                   </div>
                   {knowledgeChecklist.slice(0, 4).map(note => {
@@ -563,7 +567,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
                     <button
                       type="button"
                       onClick={onOpenKnowledge}
-                      className="text-[9px] font-semibold text-slate-500 hover:text-emerald-300"
+                      className="text-[10px] font-semibold text-slate-500 hover:text-emerald-300"
                     >
                       Ещё {knowledgeChecklist.length - 4}…
                     </button>
@@ -583,7 +587,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
                 <div>
                   <div className="flex items-center gap-1.5">
                     <h3 className="text-xs font-bold text-slate-100">Рекомендация на сегодня</h3>
-                    <span className="text-[9px] uppercase font-bold text-cyan-400 bg-cyan-950 px-1.5 py-0.5 rounded border border-cyan-500/30 font-mono">
+                    <span className="text-[10px] uppercase font-bold text-cyan-400 bg-cyan-950 px-1.5 py-0.5 rounded border border-cyan-500/30 font-mono">
                       по самочувствию
                     </span>
                   </div>
@@ -966,7 +970,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
                         <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                         <span className="text-xs font-bold text-slate-100">{rec.title}</span>
                         {rec.source === 'performance' && (
-                          <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[8px] font-bold uppercase text-violet-300">
+                          <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-violet-300">
                             {rec.performanceKind === 'complex' ? 'комплекс' : 'кардио'}
                           </span>
                         )}
@@ -1176,7 +1180,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
 
                       <div className="grid grid-cols-3 gap-2">
                         <div>
-                          <label className="text-[9px] text-slate-400 uppercase font-bold block mb-0.5">
+                          <label className="text-[10px] text-slate-400 uppercase font-bold block mb-0.5">
                             Вес (кг)
                           </label>
                           <input
@@ -1188,7 +1192,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
                         </div>
 
                         <div>
-                          <label className="text-[9px] text-slate-400 uppercase font-bold block mb-0.5">
+                          <label className="text-[10px] text-slate-400 uppercase font-bold block mb-0.5">
                             Подх × Повт
                           </label>
                           <div className="flex gap-1">
@@ -1208,7 +1212,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
                         </div>
 
                         <div>
-                          <label className="text-[9px] text-slate-400 uppercase font-bold block mb-0.5">
+                          <label className="text-[10px] text-slate-400 uppercase font-bold block mb-0.5">
                             Отдых (мин)
                           </label>
                           <input

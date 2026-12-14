@@ -43,6 +43,8 @@ interface InBodyTrackerProps {
   dailyRecords?: DailyNutritionRecord[];
   sleepRecords?: SleepRecord[];
   pastWorkouts?: WorkoutRecord[];
+  /** Открыть графики веса и состава тела в «Прогрессе». */
+  onOpenProgress?: () => void;
 }
 
 export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
@@ -53,6 +55,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
   dailyRecords = [],
   sleepRecords = [],
   pastWorkouts = [],
+  onOpenProgress,
 }) => {
   const [showManualModal, setShowManualModal] = useState(false);
   const [showScanModal, setShowScanModal] = useState(false);
@@ -344,7 +347,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
             <div>
               <h2 className="text-sm font-bold text-slate-100">Биоимпеданс InBody</h2>
               <p className="text-[11px] text-slate-300">
-                Мышцы, жир %, вода, белок, минералы и висцеральный уровень
+                Мышцы, жир %, вода, белок и минералы. Обхваты и техника — в разделе «Тело».
               </p>
             </div>
           </div>
@@ -373,6 +376,17 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
             <span>Ввести вручную</span>
           </button>
         </div>
+
+        {onOpenProgress && (
+          <button
+            type="button"
+            onClick={onOpenProgress}
+            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#273748] bg-[#111a23] py-2 text-[10px] font-semibold text-slate-300 transition-colors hover:border-emerald-500/40 hover:text-emerald-300"
+          >
+            <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
+            Показать динамику в «Прогрессе»
+          </button>
+        )}
       </div>
 
       {latestRecord ? (
@@ -527,7 +541,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
                     <Sparkles className="h-3.5 w-3.5" />
                     <span>Разбор тренера</span>
                   </div>
-                  <span className="text-[8px] text-slate-500">
+                  <span className="text-[10px] text-slate-500">
                     {new Date(latestRecord.coachReview.generatedAt).toLocaleDateString('ru-RU', {
                       day: 'numeric',
                       month: 'short',
@@ -544,7 +558,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
                   <div className="mt-2 space-y-1.5">
                     {latestRecord.coachReview.comparison ? (
                       <div className="rounded-lg border border-[#223142] bg-[#0b1118] p-2 text-[10px] leading-snug text-slate-300">
-                        <div className="text-[8px] font-bold uppercase tracking-wide text-slate-500">
+                        <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
                           Что изменилось
                         </div>
                         {latestRecord.coachReview.comparison}
@@ -552,7 +566,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
                     ) : null}
                     {latestRecord.coachReview.pace ? (
                       <div className="rounded-lg border border-[#223142] bg-[#0b1118] p-2 text-[10px] leading-snug text-slate-300">
-                        <div className="text-[8px] font-bold uppercase tracking-wide text-slate-500">
+                        <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
                           Темп
                         </div>
                         {latestRecord.coachReview.pace}
@@ -560,7 +574,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
                     ) : null}
                     {latestRecord.coachReview.goalFit ? (
                       <div className="rounded-lg border border-[#223142] bg-[#0b1118] p-2 text-[10px] leading-snug text-slate-300">
-                        <div className="text-[8px] font-bold uppercase tracking-wide text-slate-500">
+                        <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
                           Соответствие цели
                         </div>
                         {latestRecord.coachReview.goalFit}
@@ -571,7 +585,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
 
                 {latestRecord.coachReview.explanations.length > 0 ? (
                   <div className="mt-2">
-                    <div className="text-[8px] font-bold uppercase tracking-wide text-slate-500">
+                    <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
                       Почему так
                     </div>
                     <ul className="mt-1 space-y-1">
@@ -590,7 +604,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
 
                 {latestRecord.coachReview.actions.length > 0 ? (
                   <div className="mt-2">
-                    <div className="text-[8px] font-bold uppercase tracking-wide text-emerald-500">
+                    <div className="text-[10px] font-bold uppercase tracking-wide text-emerald-500">
                       Что делать дальше
                     </div>
                     <ul className="mt-1 space-y-1">
@@ -612,7 +626,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
                     type="button"
                     onClick={() => void generateReview(latestRecord, previousRecord)}
                     disabled={reviewLoading}
-                    className="mt-2 inline-flex items-center gap-1 text-[9px] font-semibold text-slate-400 transition-colors hover:text-slate-200 disabled:opacity-60"
+                    className="mt-2 inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400 transition-colors hover:text-slate-200 disabled:opacity-60"
                   >
                     <RefreshCw className={`h-3 w-3 ${reviewLoading ? 'animate-spin' : ''}`} />
                     {reviewLoading ? 'Обновляю…' : 'Обновить разбор'}
@@ -646,7 +660,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
                       </p>
                     )}
                     {reviewError ? (
-                      <div className="mt-2 flex items-start gap-1.5 text-[9px] leading-snug text-rose-300">
+                      <div className="mt-2 flex items-start gap-1.5 text-[10px] leading-snug text-rose-300">
                         <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
                         {reviewError}
                       </div>
@@ -655,7 +669,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
                       <button
                         type="button"
                         onClick={() => void generateReview(latestRecord, previousRecord)}
-                        className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[9px] font-bold text-emerald-300 transition-colors hover:bg-emerald-500/20"
+                        className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-300 transition-colors hover:bg-emerald-500/20"
                       >
                         <Sparkles className="h-3 w-3" />
                         {reviewError ? 'Повторить разбор' : 'Получить разбор ИИ'}

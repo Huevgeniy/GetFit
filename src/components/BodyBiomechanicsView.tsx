@@ -121,7 +121,7 @@ const MiniStat: React.FC<{
   deltaUnit?: string;
 }> = ({ label, value, unit, delta, deltaUnit = 'см' }) => (
   <div className="rounded-xl border border-[#223442] bg-[#0b131a] px-3 py-2.5">
-    <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-500">{label}</div>
+    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{label}</div>
     <div className="mt-0.5 flex items-baseline gap-1">
       <span className="text-lg font-black text-slate-100">{value}</span>
       {unit && <span className="text-[10px] text-slate-500">{unit}</span>}
@@ -197,7 +197,7 @@ const InsightCard: React.FC<{ insight: ProportionInsight }> = ({ insight }) => (
       <span className="text-[10px] font-bold text-slate-200">{insight.title}</span>
       <span className="shrink-0 text-[11px] font-black">{insight.value}</span>
     </div>
-    <p className="mt-1 text-[9px] leading-snug opacity-80">{insight.hint}</p>
+    <p className="mt-1 text-[10px] leading-snug opacity-80">{insight.hint}</p>
   </div>
 );
 
@@ -230,14 +230,14 @@ const SymmetryRow: React.FC<{
           { side: 'П', value: right, color: 'bg-emerald-400' },
         ].map((row) => (
           <div key={row.side} className="flex items-center gap-2">
-            <span className="w-3 text-[9px] text-slate-500">{row.side}</span>
+            <span className="w-3 text-[10px] text-slate-500">{row.side}</span>
             <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#162530]">
               <div
                 className={`h-full rounded-full ${row.color}`}
                 style={{ width: `${Math.min(100, ((row.value || 0) / max) * 100)}%` }}
               />
             </div>
-            <span className="w-10 text-right font-mono text-[9px] text-slate-400">
+            <span className="w-10 text-right font-mono text-[10px] text-slate-400">
               {row.value !== undefined ? formatNumber(row.value) : '—'}
             </span>
           </div>
@@ -253,7 +253,7 @@ const VolumeRow: React.FC<{ volume: MuscleVolume; max: number }> = ({ volume, ma
       <div className="flex items-center gap-1.5">
         <span className="h-2 w-2 rounded-full" style={{ backgroundColor: volume.color }} />
         <span className="text-[10px] font-semibold text-slate-300">{volume.label}</span>
-        <span className="text-[9px] text-slate-600">{volume.sessions} тр.</span>
+        <span className="text-[10px] text-slate-600">{volume.sessions} тр.</span>
       </div>
       <span className="font-mono text-[10px] text-slate-400">{formatVolume(volume.volumeKg)}</span>
     </div>
@@ -271,7 +271,7 @@ const GrowthRowView: React.FC<{ row: GrowthRow }> = ({ row }) => (
     <div className="flex items-start justify-between gap-2">
       <div>
         <div className="text-[10px] font-bold text-slate-300">{row.label}</div>
-        <div className="text-[9px] text-slate-600">
+        <div className="text-[10px] text-slate-600">
           {formatDateShort(row.baselineDate)} → {formatDateShort(row.currentDate)}
         </div>
       </div>
@@ -284,12 +284,12 @@ const GrowthRowView: React.FC<{ row: GrowthRow }> = ({ row }) => (
         {formatNumber(row.deltaCm)} см
       </span>
     </div>
-    <div className="mt-1.5 flex items-center justify-between text-[9px] text-slate-500">
+    <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500">
       <span>{formatNumber(row.currentCm)} см сейчас</span>
       <span>{row.volumeKg > 0 ? `${formatVolume(row.volumeKg)} объёма` : 'нет объёма в периоде'}</span>
     </div>
     {row.volumeKg > 0 && (
-      <div className="mt-0.5 text-[9px] text-slate-600">
+      <div className="mt-0.5 text-[10px] text-slate-600">
         {formatNumber(row.ratioCmPerTon, 2)} см на тонну нагрузки
       </div>
     )}
@@ -448,7 +448,8 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
             <div className="min-w-0">
               <div className="text-sm font-black tracking-tight text-slate-100">Тело и биомеханика</div>
               <p className="mt-0.5 text-[10px] leading-snug text-slate-400">
-                Замеры, библиотека упражнений и разбор техники. Схемы, углы и персональная нагрузка — не медицинская диагностика.
+                Обхваты, пропорции и техника. Состав тела InBody вносится в профиле.
+                Схемы и углы — не медицинская диагностика.
               </p>
             </div>
           </div>
@@ -468,17 +469,17 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
         <div className="relative mt-3 grid grid-cols-3 gap-2 text-center">
           <div className="rounded-xl border border-[#263b49]/70 bg-[#091217]/60 px-2 py-1.5">
             <div className="text-sm font-black text-slate-100">{profile.measurements.length}</div>
-            <div className="text-[8px] uppercase tracking-wider text-slate-500">замеров</div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-500">замеров</div>
           </div>
           <div className="rounded-xl border border-[#263b49]/70 bg-[#091217]/60 px-2 py-1.5">
             <div className="text-sm font-black text-slate-100">{profile.heightCm ? `${profile.heightCm}` : '—'}</div>
-            <div className="text-[8px] uppercase tracking-wider text-slate-500">рост, см</div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-500">рост, см</div>
           </div>
           <div className="rounded-xl border border-[#263b49]/70 bg-[#091217]/60 px-2 py-1.5">
             <div className="text-sm font-black text-emerald-300">
               {latest?.weightKg ? formatNumber(latest.weightKg) : '—'}
             </div>
-            <div className="text-[8px] uppercase tracking-wider text-slate-500">вес, кг</div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-500">вес, кг</div>
           </div>
         </div>
       </div>
@@ -497,7 +498,7 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
               id={item.tourId}
               type="button"
               onClick={() => handleTabChange(item.id)}
-              className={`flex flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[9px] font-semibold transition-colors ${
+              className={`flex flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-semibold transition-colors ${
                 active
                   ? 'bg-emerald-500/15 text-emerald-300 shadow-inner shadow-emerald-500/10'
                   : 'text-slate-500 hover:text-slate-300'
@@ -622,19 +623,19 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
               {trendPoints.length >= 2 && (
                 <div className="mt-1 grid grid-cols-3 gap-2 text-center">
                   <div>
-                    <div className="text-[9px] text-slate-600">начало</div>
+                    <div className="text-[10px] text-slate-600">начало</div>
                     <div className="text-[11px] font-bold text-slate-300">
                       {formatNumber(trendPoints[0].value)} {trendOption.unit}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[9px] text-slate-600">сейчас</div>
+                    <div className="text-[10px] text-slate-600">сейчас</div>
                     <div className="text-[11px] font-bold text-slate-200">
                       {formatNumber(trendPoints[trendPoints.length - 1].value)} {trendOption.unit}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[9px] text-slate-600">дельта</div>
+                    <div className="text-[10px] text-slate-600">дельта</div>
                     <div
                       className={`text-[11px] font-black ${
                         trendPoints[trendPoints.length - 1].value - trendPoints[0].value >= 0
@@ -689,12 +690,12 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
                       key={field.key}
                       className="flex items-center justify-between rounded-lg border border-[#1f303d] bg-[#091117] px-2 py-1.5"
                     >
-                      <span className="text-[9px] text-slate-500">{field.short}</span>
+                      <span className="text-[10px] text-slate-500">{field.short}</span>
                       <span className="text-[10px] font-bold text-slate-300">
                         {formatNumber(current)}
                         {delta !== undefined && (
                           <span
-                            className={`ml-1 text-[9px] font-semibold ${
+                            className={`ml-1 text-[10px] font-semibold ${
                               delta > 0 ? 'text-emerald-400' : delta < 0 ? 'text-rose-400' : 'text-slate-600'
                             }`}
                           >
@@ -708,7 +709,7 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
                 })}
               </div>
               {latest.notes && (
-                <div className="mt-2 rounded-lg border border-[#1f303d] bg-[#091117] px-2 py-1.5 text-[9px] leading-snug text-slate-400">
+                <div className="mt-2 rounded-lg border border-[#1f303d] bg-[#091117] px-2 py-1.5 text-[10px] leading-snug text-slate-400">
                   {latest.notes}
                 </div>
               )}
@@ -721,7 +722,7 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
                 <Ruler className="h-4 w-4 text-cyan-400" />
                 <span className="text-xs font-bold text-slate-200">История замеров</span>
               </div>
-              <span className="text-[9px] text-slate-600">{profile.measurements.length}</span>
+              <span className="text-[10px] text-slate-600">{profile.measurements.length}</span>
             </div>
             <div className="mt-2 space-y-1.5">
               {profile.measurements.length === 0 && (
@@ -747,12 +748,12 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
                         <div className="flex items-center gap-1.5">
                           <span className="text-[10px] font-bold text-slate-300">{formatDateLong(entry.date)}</span>
                           {entry.weightKg !== undefined && (
-                            <span className="rounded bg-emerald-500/10 px-1 py-0.5 text-[9px] font-semibold text-emerald-300">
+                            <span className="rounded bg-emerald-500/10 px-1 py-0.5 text-[10px] font-semibold text-emerald-300">
                               {formatNumber(entry.weightKg)} кг
                             </span>
                           )}
                         </div>
-                        <div className="truncate text-[9px] text-slate-600">{summary || 'без обхватов'}</div>
+                        <div className="truncate text-[10px] text-slate-600">{summary || 'без обхватов'}</div>
                       </div>
                       <div className="flex shrink-0 gap-1">
                         <button
@@ -824,7 +825,7 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
                     hapticSelect();
                     setAnalysisDays(days);
                   }}
-                  className={`rounded-md px-2 py-1 text-[9px] font-semibold ${
+                  className={`rounded-md px-2 py-1 text-[10px] font-semibold ${
                     analysisDays === days ? 'bg-cyan-500/20 text-cyan-300' : 'text-slate-500'
                   }`}
                 >
@@ -840,7 +841,7 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
                 <Dumbbell className="h-4 w-4 text-emerald-400" />
                 <span className="text-xs font-bold text-slate-200">Объём по группам</span>
               </div>
-              <span className="text-[9px] text-slate-500">{formatVolume(totalVolume)}</span>
+              <span className="text-[10px] text-slate-500">{formatVolume(totalVolume)}</span>
             </div>
             {totalVolume <= 0 ? (
               <div className="mt-2 rounded-xl border border-dashed border-[#263a4a] bg-[#091117] px-3 py-5 text-center text-[10px] leading-relaxed text-slate-500">
@@ -856,7 +857,7 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
                   ))}
               </div>
             )}
-            <p className="mt-2 text-[9px] leading-relaxed text-slate-600">
+            <p className="mt-2 text-[10px] leading-relaxed text-slate-600">
               Объём = вес × повторения; для упражнений с собственным весом используется
               доля массы тела. Упражнения сопоставляются с группой по названию.
             </p>
@@ -868,7 +869,7 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
                 <TrendingUp className="h-4 w-4 text-cyan-400" />
                 <span className="text-xs font-bold text-slate-200">Рост замеров и нагрузка</span>
               </div>
-              <span className="text-[9px] text-slate-500">{analysisDays} дн.</span>
+              <span className="text-[10px] text-slate-500">{analysisDays} дн.</span>
             </div>
             {growthRows.length === 0 ? (
               <div className="mt-2 rounded-xl border border-dashed border-[#263a4a] bg-[#091117] px-3 py-5 text-center text-[10px] leading-relaxed text-slate-500">
@@ -882,7 +883,7 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
                 ))}
               </div>
             )}
-            <p className="mt-2 text-[9px] leading-relaxed text-slate-600">
+            <p className="mt-2 text-[10px] leading-relaxed text-slate-600">
               Сравнение показывает совместную динамику, но не доказывает причинность:
               на замеры влияют питание, сон, вода и техника измерения.
             </p>
@@ -941,7 +942,7 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
             </ul>
           </div>
 
-          <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-[9px] leading-relaxed text-amber-200/75">
+          <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-[10px] leading-relaxed text-amber-200/75">
             <ShieldCheck className="mr-1 inline h-3 w-3" />
             Раздел помогает замечать тренды и безопасные углы. Он не заменяет очную оценку
             техники тренером и не ставит медицинских диагнозов.

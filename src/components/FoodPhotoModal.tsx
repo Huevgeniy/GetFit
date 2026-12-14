@@ -484,7 +484,7 @@ export const FoodPhotoModal: React.FC<FoodPhotoModalProps> = ({
 
         <div className="grid grid-cols-2 gap-2">
           <label className="space-y-0.5">
-            <span className="text-[9px] text-slate-500">Приём пищи</span>
+            <span className="text-[10px] text-slate-500">Приём пищи</span>
             <select
               value={mealType}
               onChange={(event) => setMealType(event.target.value as LoggedMealItem['mealType'])}
@@ -498,7 +498,7 @@ export const FoodPhotoModal: React.FC<FoodPhotoModalProps> = ({
             </select>
           </label>
           <label className="space-y-0.5">
-            <span className="text-[9px] text-slate-500">Уточнение (необязательно)</span>
+            <span className="text-[10px] text-slate-500">Уточнение (необязательно)</span>
             <input
               type="text"
               id="food-photo-hint"
@@ -544,7 +544,7 @@ export const FoodPhotoModal: React.FC<FoodPhotoModalProps> = ({
                 {result.label ? 'Состав с упаковки' : 'Оценка блюда'}
               </div>
               <span
-                className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold ${CONFIDENCE_STYLES[result.confidence]}`}
+                className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${CONFIDENCE_STYLES[result.confidence]}`}
               >
                 уверенность: {CONFIDENCE_LABELS[result.confidence]}
               </span>
@@ -561,7 +561,7 @@ export const FoodPhotoModal: React.FC<FoodPhotoModalProps> = ({
             )}
 
             <label className="block space-y-0.5">
-              <span className="text-[9px] text-slate-500">
+              <span className="text-[10px] text-slate-500">
                 {result.label ? 'Название продукта' : 'Название блюда'}
               </span>
               <input
@@ -575,7 +575,7 @@ export const FoodPhotoModal: React.FC<FoodPhotoModalProps> = ({
 
             {result.label && (
               <div className="space-y-1.5">
-                <div className="text-[9px] text-slate-500">
+                <div className="text-[10px] text-slate-500">
                   На упаковке: {BASIS_LABELS[result.label.basis]}
                   {result.label.servingGrams ? ` · порция ${result.label.servingGrams} г` : ''}
                   {result.label.packageGrams ? ` · упаковка ${result.label.packageGrams} г` : ''}
@@ -592,7 +592,7 @@ export const FoodPhotoModal: React.FC<FoodPhotoModalProps> = ({
                     ] as const
                   ).map(([key, label]) => (
                     <label key={key} className="space-y-0.5">
-                      <span className="text-[9px] text-slate-500">{label} / 100 г</span>
+                      <span className="text-[10px] text-slate-500">{label} / 100 г</span>
                       <input
                         type="number"
                         min={0}
@@ -616,7 +616,7 @@ export const FoodPhotoModal: React.FC<FoodPhotoModalProps> = ({
 
             <div className="grid grid-cols-2 gap-2">
               <label className="space-y-0.5">
-                <span className="text-[9px] text-slate-500">Порция в дневник, г</span>
+                <span className="text-[10px] text-slate-500">Порция в дневник, г</span>
                 <input
                   type="number"
                   id="food-photo-grams"
@@ -627,7 +627,7 @@ export const FoodPhotoModal: React.FC<FoodPhotoModalProps> = ({
                 />
               </label>
               <div className="space-y-0.5">
-                <span className="text-[9px] text-slate-500">Итого в порции</span>
+                <span className="text-[10px] text-slate-500">Итого в порции</span>
                 <div className="rounded-lg border border-[#263546] bg-[#121c26] px-2 py-1 text-[11px] font-mono text-slate-300">
                   {result.meal.calories} ккал · Б {result.meal.protein} · Ж {result.meal.fat} · У{' '}
                   {result.meal.carbs}
@@ -646,7 +646,7 @@ export const FoodPhotoModal: React.FC<FoodPhotoModalProps> = ({
                   ] as const
                 ).map(([key, label]) => (
                   <label key={key} className="space-y-0.5">
-                    <span className="text-[9px] text-slate-500">{label}</span>
+                    <span className="text-[10px] text-slate-500">{label}</span>
                     <input
                       type="number"
                       min={0}

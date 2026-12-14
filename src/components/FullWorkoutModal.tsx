@@ -438,7 +438,7 @@ export const FullWorkoutModal: React.FC<FullWorkoutModalProps> = ({
             <Sparkles className="h-3.5 w-3.5" />
             Записать тренировку текстом
           </span>
-          <span className="text-[9px] font-normal text-violet-300/70">
+          <span className="text-[10px] font-normal text-violet-300/70">
             «жим 80 на 8, 3 подхода»
           </span>
         </button>
@@ -562,7 +562,7 @@ export const FullWorkoutModal: React.FC<FullWorkoutModalProps> = ({
                           ariaLabel="Вес тела"
                         />
                       </div>
-                      <span className="text-[9px] text-slate-500">
+                      <span className="text-[10px] text-slate-500">
                         Вес учитывается автоматически; в подходах указывайте доп. отягощение.
                       </span>
                     </div>
@@ -597,7 +597,7 @@ export const FullWorkoutModal: React.FC<FullWorkoutModalProps> = ({
                     </button>
                   </div>
 
-                  <div className="mt-2 grid grid-cols-[42px_1fr_1fr_1fr_28px_28px] items-center gap-1.5 px-1 text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                  <div className="mt-2 grid grid-cols-[42px_1fr_1fr_1fr_28px_28px] items-center gap-1.5 px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
                     <span>№</span>
                     <span>Вес, кг</span>
                     <span>Повторы</span>
@@ -703,7 +703,7 @@ export const FullWorkoutModal: React.FC<FullWorkoutModalProps> = ({
                       <Copy className="h-3 w-3" />
                       Дублировать
                     </button>
-                    <span className="self-center text-[9px] text-slate-500">
+                    <span className="self-center text-[10px] text-slate-500">
                       Отдых сохраняется и показывается при сравнении.
                     </span>
                   </div>

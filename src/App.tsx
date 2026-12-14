@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import { TelegramHeader } from './components/TelegramHeader';
 import { Navigation, NavTab } from './components/Navigation';
+import type { NutritionOpenRequest, NutritionSubTab } from './lib/nutritionTabs';
 import { WorkoutsHub } from './components/WorkoutsHub';
 import { WorkoutProgressPrompt } from './components/WorkoutProgressPrompt';
 import { PerformanceEntryModal } from './components/PerformanceEntryModal';
@@ -456,6 +457,10 @@ export default function App() {
   const [isGlobalPerformanceOpen, setIsGlobalPerformanceOpen] = useState(false);
   /** Куда открыть «Динамику»: вариант или метрика тела. */
   const [progressTarget, setProgressTarget] = useState<ProgressOpenTarget | undefined>();
+  /** Прямой переход в «Режим» на нужную под-вкладку (еда, нутриенты, сон). */
+  const [nutritionRequest, setNutritionRequest] = useState<NutritionOpenRequest | null>(null);
+  /** Прямой переход в профиль: например, к форме InBody из «Прогресса». */
+  const [profileInitialTab, setProfileInitialTab] = useState<'general' | 'inbody'>('general');
 
   // Сигнал одноразовый: уходя с «Тренировок», сбрасываем его, чтобы при
   // возврате открывался основной список, а не графики.
@@ -1037,6 +1042,18 @@ export default function App() {
     }, 550);
     return () => window.clearTimeout(timer);
   }, [isHydrated, currentTab, userId, anyModalOpen]);
+
+  // Прямые переходы одноразовые: при уходе с раздела сбрасываем запрос,
+  // иначе следующее открытие вкладки повторит чужой сценарий.
+  useEffect(() => {
+    if (currentTab !== 'nutrition' && nutritionRequest) setNutritionRequest(null);
+  }, [currentTab, nutritionRequest]);
+
+  useEffect(() => {
+    if (currentTab !== 'profile' && profileInitialTab !== 'general') {
+      setProfileInitialTab('general');
+    }
+  }, [currentTab, profileInitialTab]);
 
   // Если пользователь ушёл с «Тренировок», марафоны больше не считаются открытыми:
   // обучение запустится при следующем осознанном заходе в под-вкладку.
@@ -2086,6 +2103,18 @@ export default function App() {
     setProgressOpenSignal(signal => signal + 1);
   };
 
+  /** Переход в «Режим» на нужную под-вкладку: еда, нутриенты или сон. */
+  const openNutritionAt = (subTab: NutritionSubTab, options?: { addFood?: boolean }) => {
+    setNutritionRequest({ subTab, addFood: options?.addFood, nonce: Date.now() });
+    setCurrentTab('nutrition');
+  };
+
+  /** Переход в профиль на конкретную вкладку (сейчас — «Состав тела»). */
+  const openProfileAt = (tab: 'general' | 'inbody') => {
+    setProfileInitialTab(tab);
+    setCurrentTab('profile');
+  };
+
   /** Кардио и комплексы: отдельная запись + автообновление существующих рекордов. */
   const handleAddPerformanceEntry = (entry: PerformanceEntry, variant?: ProgressVariant) => {
     const byId = resolveProgressVariant(progressVariants, entry.variantId);
@@ -2522,7 +2551,7 @@ export default function App() {
                     onClick={() => setCurrentTab('knowledge')}
                     className="min-w-0 flex-1 text-left"
                   >
-                    <div className="text-[9px] font-bold uppercase tracking-wider text-amber-300">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
                       Напоминание из базы знаний
                     </div>
                     <div className="truncate text-[11px] font-semibold text-slate-100">{item.note.title}</div>
@@ -2531,7 +2560,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => dismissGlobalKnowledgeDue(item.key)}
-                    className="shrink-0 rounded-lg bg-amber-500/15 px-2 py-1 text-[9px] font-bold text-amber-200 hover:bg-amber-500/25"
+                    className="shrink-0 rounded-lg bg-amber-500/15 px-2 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25"
                   >
                     Понял
                   </button>
@@ -2543,13 +2572,13 @@ export default function App() {
           {postWorkoutNotes.length > 0 && !isLiveWorkoutOpen ? (
             <div className="mb-3 rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-2.5">
               <div className="mb-1.5 flex items-center justify-between gap-2">
-                <div className="text-[9px] font-bold uppercase tracking-wider text-cyan-300">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
                   После тренировки
                 </div>
                 <button
                   type="button"
                   onClick={() => setPostWorkoutNotes([])}
-                  className="rounded px-1 text-[9px] font-semibold text-slate-400 hover:text-slate-200"
+                  className="rounded px-1 text-[10px] font-semibold text-slate-400 hover:text-slate-200"
                 >
                   Скрыть
                 </button>
@@ -2576,7 +2605,7 @@ export default function App() {
                   setCurrentTab('knowledge');
                   setPostWorkoutNotes([]);
                 }}
-                className="mt-1.5 text-[9px] font-bold text-cyan-300 hover:text-cyan-200"
+                className="mt-1.5 text-[10px] font-bold text-cyan-300 hover:text-cyan-200"
               >
                 Открыть базу знаний →
               </button>
@@ -2607,6 +2636,7 @@ export default function App() {
                   onStartPlan={handleStartPlan}
                   onStartFreeWorkout={handleStartFreeWorkout}
                   onNavigate={tab => setCurrentTab(tab)}
+                  onOpenNutrition={openNutritionAt}
                   onOpenProgress={() => openProgressAt()}
                   onOpenDiscipline={features.discipline ? () => setCurrentTab('discipline') : undefined}
                   pendingPenaltiesCount={pendingPenaltiesCount}
@@ -2647,6 +2677,7 @@ export default function App() {
                   onOpenFullWorkout={handleOpenFullWorkout}
                   progressTarget={progressTarget}
                   onOpenBody={() => setCurrentTab('body')}
+                  onOpenInBody={() => openProfileAt('inbody')}
                   onOpenProfileRecords={() => setCurrentTab('profile')}
                   onOpenStats={() => {
                     hapticImpact('light');
@@ -2665,6 +2696,8 @@ export default function App() {
                   pastWorkouts={trainingSessions}
                   onUpdateUser={updated => setUser(prev => ({ ...prev, ...updated }))}
                   customFoods={customFoods}
+                  initialSubTab={nutritionRequest?.subTab}
+                  initialAddFood={Boolean(nutritionRequest?.addFood)}
                   onSaveCustomFood={newFood => {
                     setCustomFoods(prev => {
                       const idx = prev.findIndex(f => f.id === newFood.id || f.name.toLowerCase() === newFood.name.toLowerCase());
@@ -2797,6 +2830,8 @@ export default function App() {
                   dailyRecords={dailyNutritionRecords}
                   sleepRecords={sleepRecords}
                   pastWorkouts={pastWorkouts}
+                  onOpenBodyProgress={() => openProgressAt({ bodyMetricKey: 'body.weight' })}
+                  initialTab={profileInitialTab}
                 />
               )}
             </>

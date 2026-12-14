@@ -160,7 +160,7 @@ const ControlSlider: React.FC<{
   return (
     <label className="block rounded-xl border border-[#223442] bg-[#0b131a] px-2.5 py-2">
       <span className="flex items-center justify-between gap-2">
-        <span className="text-[9px] font-semibold uppercase tracking-wider text-slate-500">{control.label}</span>
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{control.label}</span>
         <span className="text-[10px] font-black text-slate-200">
           {isBipolar && value > 0 ? '+' : ''}
           {formatNumber(value, control.step < 0.1 ? 2 : 1)}
@@ -176,11 +176,11 @@ const ControlSlider: React.FC<{
         className="mt-1.5 w-full accent-amber-400"
         aria-label={control.label}
       />
-      <span className="flex justify-between text-[8px] text-slate-600">
+      <span className="flex justify-between text-[10px] text-slate-600">
         <span>{control.lowLabel}</span>
         <span>{control.highLabel}</span>
       </span>
-      {control.hint && <span className="mt-0.5 block text-[8px] leading-snug text-slate-600">{control.hint}</span>}
+      {control.hint && <span className="mt-0.5 block text-[10px] leading-snug text-slate-600">{control.hint}</span>}
     </label>
   );
 };
@@ -381,7 +381,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-sm font-black text-slate-100">{exercise.name}</span>
-              <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[8px] font-bold text-amber-300">
+              <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
                 {CATEGORY_LABELS[exercise.category]}
               </span>
             </div>
@@ -390,27 +390,27 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
           <button
             type="button"
             onClick={onOpenLibrary}
-            className="shrink-0 rounded-xl border border-[#2b4050] bg-[#121c25] px-2.5 py-2 text-[9px] font-bold text-slate-300"
+            className="shrink-0 rounded-xl border border-[#2b4050] bg-[#121c25] px-2.5 py-2 text-[10px] font-bold text-slate-300"
           >
             Все упражнения
           </button>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 rounded-lg border border-[#263a4a] bg-[#091117] px-2 py-1 text-[8px] font-semibold text-slate-400">
+          <span className="inline-flex items-center gap-1 rounded-lg border border-[#263a4a] bg-[#091117] px-2 py-1 text-[10px] font-semibold text-slate-400">
             <Dumbbell className="h-3 w-3 text-cyan-400" />
             {EQUIPMENT_LABELS[exercise.equipment]}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-lg border border-[#263a4a] bg-[#091117] px-2 py-1 text-[8px] font-semibold text-slate-400">
+          <span className="inline-flex items-center gap-1 rounded-lg border border-[#263a4a] bg-[#091117] px-2 py-1 text-[10px] font-semibold text-slate-400">
             <DifficultyIcon className="h-3 w-3 text-amber-400" />
             {DIFFICULTY_LABELS[exercise.difficulty]}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-lg border border-[#263a4a] bg-[#091117] px-2 py-1 text-[8px] font-semibold text-slate-400">
+          <span className="inline-flex items-center gap-1 rounded-lg border border-[#263a4a] bg-[#091117] px-2 py-1 text-[10px] font-semibold text-slate-400">
             <Ruler className="h-3 w-3 text-emerald-400" />
             {exercise.primary.map((id) => MUSCLES[id].label).slice(0, 2).join(' · ')}
           </span>
         </div>
         <label className="mt-2 block">
-          <span className="mb-1 block text-[8px] font-semibold uppercase tracking-wider text-slate-600">Быстро сменить упражнение</span>
+          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-600">Быстро сменить упражнение</span>
           <select
             value={exercise.id}
             onChange={(event) => onSelectExercise(event.target.value)}
@@ -431,7 +431,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
             <Target className="h-4 w-4 text-amber-400" />
             <span className="text-xs font-bold text-slate-200">Схема и углы</span>
           </div>
-          <span className="text-[8px] uppercase tracking-wider text-slate-600">сбоку · по вашим замерам</span>
+          <span className="text-[10px] uppercase tracking-wider text-slate-600">сбоку · по вашим замерам</span>
         </div>
         <div className="mt-2 flex justify-center">
           <SkeletonModel2D
@@ -444,18 +444,18 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
           />
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-[#1f303d] bg-[#091117] px-2 py-1.5">
-          <span className="text-[8px] text-slate-500">Насыщеннее — больше вовлечённость:</span>
+          <span className="text-[10px] text-slate-500">Насыщеннее — больше вовлечённость:</span>
           {[
             { label: 'низкая', opacity: 0.18 },
             { label: 'средняя', opacity: 0.34 },
             { label: 'высокая', opacity: 0.54 },
           ].map((item) => (
-            <span key={item.label} className="inline-flex items-center gap-1 text-[8px] text-slate-500">
+            <span key={item.label} className="inline-flex items-center gap-1 text-[10px] text-slate-500">
               <span className="h-1.5 w-1.5 rounded-full bg-[#e04a38]" style={{ opacity: item.opacity }} />
               {item.label}
             </span>
           ))}
-          <span className="ml-auto text-[8px] text-slate-600">ориентир, не измерение</span>
+          <span className="ml-auto text-[10px] text-slate-600">ориентир, не измерение</span>
         </div>
       </div>
 
@@ -482,7 +482,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
             <Sparkles className="h-4 w-4 text-amber-400" />
             <span className="text-xs font-bold text-slate-200">Карта мышц</span>
           </div>
-          <span className="text-[8px] text-slate-600">ориентировочно</span>
+          <span className="text-[10px] text-slate-600">ориентировочно</span>
         </div>
         <div className="mt-2 space-y-1.5">
           {muscleRows.map((id) => {
@@ -492,7 +492,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
             const down = muscleDown.has(id);
             return (
               <div key={id} className="space-y-0.5">
-                <div className="flex items-center justify-between gap-2 text-[9px]">
+                <div className="flex items-center justify-between gap-2 text-[10px]">
                   <span className="flex items-center gap-1 font-semibold text-slate-300">
                     <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: meta.color }} />
                     {meta.label}
@@ -511,7 +511,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
             );
           })}
         </div>
-        <p className="mt-2 text-[9px] leading-relaxed text-slate-600">
+        <p className="mt-2 text-[10px] leading-relaxed text-slate-600">
           Это качественная карта, а не электромиография. Она показывает, куда смещается акцент при изменении позиции.
         </p>
       </div>
@@ -522,7 +522,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
           <span className="text-xs font-bold text-slate-200">Куда смещается нагрузка</span>
         </div>
         {shifts.length === 0 ? (
-          <p className="mt-2 rounded-xl border border-dashed border-[#263a4a] bg-[#091117] px-2.5 py-3 text-[9px] leading-relaxed text-slate-500">
+          <p className="mt-2 rounded-xl border border-dashed border-[#263a4a] bg-[#091117] px-2.5 py-3 text-[10px] leading-relaxed text-slate-500">
             Подвигайте ползунки — здесь появятся стрелки: какие мышцы и суставы получают больше или меньше нагрузки.
           </p>
         ) : (
@@ -535,21 +535,21 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
                   ) : (
                     <ArrowDown className="mt-0.5 h-3 w-3 shrink-0 text-cyan-400" />
                   )}
-                  <p className="text-[9px] leading-snug text-slate-300">{item.text}</p>
+                  <p className="text-[10px] leading-snug text-slate-300">{item.text}</p>
                 </div>
                 <div className="mt-1 flex flex-wrap gap-1">
                   {(item.direction > 0 ? item.shift.up : item.shift.down).map((id) => (
-                    <span key={`up-${id}`} className="rounded bg-rose-500/10 px-1 py-0.5 text-[8px] font-semibold text-rose-300">
+                    <span key={`up-${id}`} className="rounded bg-rose-500/10 px-1 py-0.5 text-[10px] font-semibold text-rose-300">
                       {MUSCLES[id].label} ↑
                     </span>
                   ))}
                   {(item.direction > 0 ? item.shift.down : item.shift.up).map((id) => (
-                    <span key={`down-${id}`} className="rounded bg-cyan-500/10 px-1 py-0.5 text-[8px] font-semibold text-cyan-300">
+                    <span key={`down-${id}`} className="rounded bg-cyan-500/10 px-1 py-0.5 text-[10px] font-semibold text-cyan-300">
                       {MUSCLES[id].label} ↓
                     </span>
                   ))}
                   {(item.direction > 0 ? item.shift.jointsUp : item.shift.jointsDown).map((id) => (
-                    <span key={`joint-up-${id}`} className="rounded bg-amber-500/10 px-1 py-0.5 text-[8px] font-semibold text-amber-300">
+                    <span key={`joint-up-${id}`} className="rounded bg-amber-500/10 px-1 py-0.5 text-[10px] font-semibold text-amber-300">
                       {JOINT_LABELS[id]} ↑
                     </span>
                   ))}
@@ -559,7 +559,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
           </div>
         )}
         <details className="group mt-2 rounded-xl border border-[#1f303d] bg-[#091117] px-2.5 py-2">
-          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[9px] font-bold text-slate-400">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[10px] font-bold text-slate-400">
             <Info className="h-3 w-3 text-cyan-400" />
             Что меняет каждый ползунок
             <ChevronDown className="ml-auto h-3 w-3 text-slate-500 transition-transform group-open:rotate-180" />
@@ -569,7 +569,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
               const control = exercise.controls.find((item) => item.id === rule.controlId);
               if (!control) return null;
               return (
-                <div key={rule.controlId} className="text-[8px] leading-snug text-slate-500">
+                <div key={rule.controlId} className="text-[10px] leading-snug text-slate-500">
                   <div className="font-bold text-slate-400">{control.label}</div>
                   <div><span className="text-rose-400">↑</span> {rule.highText}</div>
                   <div><span className="text-cyan-400">↓</span> {rule.lowText}</div>
@@ -586,7 +586,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
             <Ruler className="h-4 w-4 text-emerald-400" />
             <span className="text-xs font-bold text-slate-200">Углы и плечи моментов</span>
           </div>
-          <span className="text-[8px] text-slate-600">2D-геометрия</span>
+          <span className="text-[10px] text-slate-600">2D-геометрия</span>
         </div>
         <div className="mt-2 space-y-1.5">
           {angleRows.map((row) => (
@@ -595,21 +595,21 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
                 <span className="text-[10px] font-bold text-slate-200">{row.rule.label}</span>
                 <span className="text-[11px] font-black">{row.value}°</span>
               </div>
-              <div className="mt-0.5 text-[8px] opacity-70">
+              <div className="mt-0.5 text-[10px] opacity-70">
                 коридор {row.rule.min}–{row.rule.max}° · ориентир {row.rule.ideal}
               </div>
-              {row.status !== 'pass' && <div className="mt-1 text-[8px] leading-snug opacity-80">{row.rule.advice}</div>}
+              {row.status !== 'pass' && <div className="mt-1 text-[10px] leading-snug opacity-80">{row.rule.advice}</div>}
             </div>
           ))}
         </div>
         {momentArms.length > 0 && (
           <div className="mt-2 space-y-1.5 rounded-xl border border-[#1f303d] bg-[#091117] px-2.5 py-2">
-            <div className="text-[8px] font-semibold uppercase tracking-wider text-slate-500">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
               Плечо момента: чем больше см, тем выше требование к суставу
             </div>
             {momentArms.map((item) => (
               <div key={item.joint} className="space-y-0.5">
-                <div className="flex items-center justify-between gap-2 text-[9px]">
+                <div className="flex items-center justify-between gap-2 text-[10px]">
                   <span className="text-slate-300">{item.label}</span>
                   <span className="font-mono text-slate-400">{formatNumber(item.valueCm)} см</span>
                 </div>
@@ -621,7 +621,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
                 </div>
               </div>
             ))}
-            <div className="text-[8px] leading-snug text-slate-600">
+            <div className="text-[10px] leading-snug text-slate-600">
               Это горизонтальное расстояние от сустава до линии нагрузки. Не путать с усилием мышцы и не считать риском травмы.
             </div>
           </div>
@@ -634,29 +634,29 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
             <Scale className="h-4 w-4 text-cyan-400" />
             <span className="text-xs font-bold text-slate-200">Нагрузка</span>
           </div>
-          <span className="rounded-lg border px-2 py-1 text-[9px] font-black" style={{ color: zoneMeta.color, borderColor: `${zoneMeta.color}55`, backgroundColor: `${zoneMeta.color}18` }}>
+          <span className="rounded-lg border px-2 py-1 text-[10px] font-black" style={{ color: zoneMeta.color, borderColor: `${zoneMeta.color}55`, backgroundColor: `${zoneMeta.color}18` }}>
             {zoneMeta.label}
           </span>
         </div>
         <div className="mt-2 grid grid-cols-2 gap-2">
           <div className="rounded-xl border border-[#223442] bg-[#0b131a] px-2.5 py-2">
-            <div className="text-[8px] uppercase tracking-wider text-slate-500">1ПМ</div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-500">1ПМ</div>
             <div className="mt-0.5 text-lg font-black text-slate-100">
-              {formatNumber(oneRm.valueKg)} <span className="text-[9px] font-medium text-slate-500">кг</span>
+              {formatNumber(oneRm.valueKg)} <span className="text-[10px] font-medium text-slate-500">кг</span>
             </div>
-            <div className="text-[8px] text-slate-500">{oneRm.source === 'history' ? 'из истории' : oneRm.source === 'manual' ? 'вручную' : 'ориентир по весу'}</div>
-            <div className="mt-0.5 text-[8px] leading-snug text-slate-600">{oneRm.basis}</div>
+            <div className="text-[10px] text-slate-500">{oneRm.source === 'history' ? 'из истории' : oneRm.source === 'manual' ? 'вручную' : 'ориентир по весу'}</div>
+            <div className="mt-0.5 text-[10px] leading-snug text-slate-600">{oneRm.basis}</div>
           </div>
           <div className="rounded-xl border border-[#223442] bg-[#0b131a] px-2.5 py-2">
-            <div className="text-[8px] uppercase tracking-wider text-slate-500">{exercise.equipment === 'bodyweight' ? 'Свой вес + доп.' : 'Рабочий вес'}</div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-500">{exercise.equipment === 'bodyweight' ? 'Свой вес + доп.' : 'Рабочий вес'}</div>
             <div className="mt-0.5 text-lg font-black text-slate-100">
-              {formatNumber(loadKg)} <span className="text-[9px] font-medium text-slate-500">кг</span>
+              {formatNumber(loadKg)} <span className="text-[10px] font-medium text-slate-500">кг</span>
             </div>
-            <div className="text-[8px] text-slate-500">{Math.round(intensity)}% от 1ПМ</div>
+            <div className="text-[10px] text-slate-500">{Math.round(intensity)}% от 1ПМ</div>
           </div>
         </div>
         <label className="mt-2 block">
-          <span className="flex items-center justify-between text-[9px]">
+          <span className="flex items-center justify-between text-[10px]">
             <span className="font-semibold uppercase tracking-wider text-slate-500">
               {exercise.equipment === 'bodyweight' ? 'Дополнительный вес' : 'Вес'}
             </span>
@@ -680,7 +680,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
               key={percent}
               type="button"
               onClick={() => applyTarget(percent)}
-              className="rounded-lg border border-[#263a4a] bg-[#0b131a] px-1 py-1.5 text-[9px] font-semibold text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300"
+              className="rounded-lg border border-[#263a4a] bg-[#0b131a] px-1 py-1.5 text-[10px] font-semibold text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300"
             >
               {percent}% 1ПМ
             </button>
@@ -688,7 +688,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
         </div>
         <div className="mt-2 flex items-end gap-1.5">
           <label className="min-w-0 flex-1">
-            <span className="mb-1 block text-[8px] font-semibold uppercase tracking-wider text-slate-500">Свой 1ПМ, кг</span>
+            <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">Свой 1ПМ, кг</span>
             <input
               id="body-technique-1rm"
               type="text"
@@ -758,14 +758,14 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
         </div>
         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
           {INTENSITY_ORDER.map((item) => (
-            <span key={item} className={`inline-flex items-center gap-1 text-[8px] ${item === zone ? 'font-bold text-slate-200' : 'text-slate-500'}`}>
+            <span key={item} className={`inline-flex items-center gap-1 text-[10px] ${item === zone ? 'font-bold text-slate-200' : 'text-slate-500'}`}>
               <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: INTENSITY_META[item].color }} />
               {INTENSITY_META[item].short} — {INTENSITY_META[item].label}
             </span>
           ))}
         </div>
-        <p className="mt-1.5 text-[9px] leading-relaxed text-slate-600">{zoneMeta.description}</p>
-        <p className="mt-1 text-[9px] leading-relaxed text-slate-600">
+        <p className="mt-1.5 text-[10px] leading-relaxed text-slate-600">{zoneMeta.description}</p>
+        <p className="mt-1 text-[10px] leading-relaxed text-slate-600">
           Для упражнений с собственным весом 1ПМ — это общая нагрузка системы: тело плюс добавка. Без истории приложение берёт ориентир от веса тела.
         </p>
       </div>
@@ -778,8 +778,8 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
         <p className="mt-2 text-[10px] leading-relaxed text-slate-300">{exercise.setup}</p>
         <ol className="mt-2 space-y-1.5">
           {exercise.execution.map((step, index) => (
-            <li key={step} className="flex items-start gap-1.5 text-[9px] leading-snug text-slate-400">
-              <span className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-cyan-500/15 text-[8px] font-black text-cyan-300">
+            <li key={step} className="flex items-start gap-1.5 text-[10px] leading-snug text-slate-400">
+              <span className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-cyan-500/15 text-[10px] font-black text-cyan-300">
                 {index + 1}
               </span>
               {step}
@@ -789,22 +789,22 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
         <div className="mt-2 grid grid-cols-3 gap-1.5">
           <div className="rounded-lg border border-[#1f303d] bg-[#091117] px-2 py-1.5">
             <div className="text-[7px] uppercase tracking-wider text-slate-600">Дыхание</div>
-            <div className="mt-0.5 text-[8px] leading-snug text-slate-400">{exercise.breathing}</div>
+            <div className="mt-0.5 text-[10px] leading-snug text-slate-400">{exercise.breathing}</div>
           </div>
           <div className="rounded-lg border border-[#1f303d] bg-[#091117] px-2 py-1.5">
             <div className="text-[7px] uppercase tracking-wider text-slate-600">Темп</div>
-            <div className="mt-0.5 text-[8px] leading-snug text-slate-400">{exercise.tempo}</div>
+            <div className="mt-0.5 text-[10px] leading-snug text-slate-400">{exercise.tempo}</div>
           </div>
           <div className="rounded-lg border border-[#1f303d] bg-[#091117] px-2 py-1.5">
             <div className="text-[7px] uppercase tracking-wider text-slate-600">Амплитуда</div>
-            <div className="mt-0.5 text-[8px] leading-snug text-slate-400">{exercise.rom}</div>
+            <div className="mt-0.5 text-[10px] leading-snug text-slate-400">{exercise.rom}</div>
           </div>
         </div>
         <div className="mt-2 space-y-1">
           {exercise.mistakes.map((mistake) => (
             <div key={mistake.title} className="rounded-lg border border-amber-500/20 bg-amber-500/5 px-2 py-1.5">
-              <div className="text-[9px] font-bold text-amber-200">{mistake.title}</div>
-              <div className="text-[8px] leading-snug text-amber-100/70">{mistake.text}</div>
+              <div className="text-[10px] font-bold text-amber-200">{mistake.title}</div>
+              <div className="text-[10px] leading-snug text-amber-100/70">{mistake.text}</div>
             </div>
           ))}
         </div>
@@ -825,7 +825,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
                   <span className="flex-1 text-[10px] font-bold">{item.title}</span>
                   <ChevronDown className="h-3 w-3 shrink-0 opacity-60 transition-transform group-open:rotate-180" />
                 </summary>
-                <div className="mt-1.5 space-y-1 text-[8px] leading-snug opacity-80">
+                <div className="mt-1.5 space-y-1 text-[10px] leading-snug opacity-80">
                   <p>{item.text}</p>
                   <p className="font-semibold">Что снижает риск: {item.prevention}</p>
                 </div>
@@ -841,20 +841,20 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
           <span className="text-xs font-bold text-emerald-200">Под ваши пропорции</span>
         </div>
         {notes.length === 0 ? (
-          <p className="mt-2 text-[9px] leading-relaxed text-slate-400">
+          <p className="mt-2 text-[10px] leading-relaxed text-slate-400">
             Пропорции близки к типичным. Настройки можно подбирать по комфорту и контролю.
           </p>
         ) : (
           <ul className="mt-2 space-y-1.5">
             {notes.map((note) => (
-              <li key={note} className="flex items-start gap-1.5 text-[9px] leading-snug text-slate-300">
+              <li key={note} className="flex items-start gap-1.5 text-[10px] leading-snug text-slate-300">
                 <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-emerald-400" />
                 {note}
               </li>
             ))}
           </ul>
         )}
-        <p className="mt-2 text-[8px] leading-relaxed text-slate-500">
+        <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
           Это эвристика по длинам сегментов, а не индивидуальный медицинский вывод. Подбирайте по ощущению, контролю и боли.
         </p>
       </div>
@@ -865,7 +865,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
             <MessageCircle className="h-4 w-4 text-cyan-400" />
             <span className="text-xs font-bold text-slate-200">Вопросы по упражнению</span>
           </div>
-          <span className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-2 py-1 text-[8px] font-bold text-cyan-300">
+          <span className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-2 py-1 text-[10px] font-bold text-cyan-300">
             чат по базе
           </span>
         </div>
@@ -880,7 +880,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
                 <span className="text-[10px] font-semibold text-slate-300">{item.question}</span>
                 <ChevronDown className={`h-3 w-3 shrink-0 text-slate-500 transition-transform ${openFaq === index ? 'rotate-180' : ''}`} />
               </button>
-              {openFaq === index && <p className="px-2.5 pb-2 text-[9px] leading-relaxed text-slate-400">{item.answer}</p>}
+              {openFaq === index && <p className="px-2.5 pb-2 text-[10px] leading-relaxed text-slate-400">{item.answer}</p>}
             </div>
           ))}
         </div>
@@ -889,14 +889,14 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
           {chatMessages.map((entry) => (
             <div key={entry.id} className={`flex ${entry.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <div
-                className={`max-w-[92%] rounded-xl px-2.5 py-1.5 text-[9px] leading-relaxed ${
+                className={`max-w-[92%] rounded-xl px-2.5 py-1.5 text-[10px] leading-relaxed ${
                   entry.role === 'user'
                     ? 'bg-emerald-500/15 text-emerald-100'
                     : 'bg-[#121c25] text-slate-300'
                 }`}
               >
                 {entry.role === 'assistant' && (
-                  <span className="mb-0.5 flex items-center gap-1 text-[8px] font-bold text-cyan-300">
+                  <span className="mb-0.5 flex items-center gap-1 text-[10px] font-bold text-cyan-300">
                     <Bot className="h-2.5 w-2.5" />
                     разбор
                   </span>
@@ -919,7 +919,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
                 key={question}
                 type="button"
                 onClick={() => askQuestion(question)}
-                className="rounded-lg border border-[#263a4a] bg-[#091117] px-2 py-1 text-[8px] font-semibold text-slate-400 hover:text-emerald-300"
+                className="rounded-lg border border-[#263a4a] bg-[#091117] px-2 py-1 text-[10px] font-semibold text-slate-400 hover:text-emerald-300"
               >
                 {question}
               </button>
@@ -942,12 +942,12 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
               type="button"
               disabled={!chatQuestion.trim()}
               onClick={() => askQuestion(chatQuestion)}
-              className="shrink-0 rounded-xl bg-emerald-500/15 px-2.5 py-2 text-[9px] font-bold text-emerald-300 disabled:opacity-40"
+              className="shrink-0 rounded-xl bg-emerald-500/15 px-2.5 py-2 text-[10px] font-bold text-emerald-300 disabled:opacity-40"
             >
               Спросить
             </button>
           </div>
-          <p className="text-[8px] leading-snug text-slate-600">
+          <p className="text-[10px] leading-snug text-slate-600">
             Ответы собираются из базы упражнения и ваших данных. Это не медицинская диагностика.
           </p>
         </div>
@@ -961,15 +961,15 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
         </summary>
         <div className="mt-2 space-y-1.5">
           {sourceList.map((source) => (
-            <div key={source.label} className="text-[8px] leading-snug text-slate-500">
+            <div key={source.label} className="text-[10px] leading-snug text-slate-500">
               <span className="font-semibold text-slate-400">{source.label}.</span> {source.note}
             </div>
           ))}
-          <p className="text-[8px] leading-relaxed text-amber-200/70">{DISCLAIMER}</p>
+          <p className="text-[10px] leading-relaxed text-amber-200/70">{DISCLAIMER}</p>
         </div>
       </details>
 
-      <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-[9px] leading-relaxed text-amber-200/75">
+      <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-[10px] leading-relaxed text-amber-200/75">
         <ShieldAlert className="mr-1 inline h-3 w-3" />
         Острая боль, онемение, прострел, нестабильность сустава или боль в груди — остановитесь и обратитесь к специалисту.
       </div>

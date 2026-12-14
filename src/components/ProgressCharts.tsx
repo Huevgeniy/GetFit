@@ -95,8 +95,10 @@ interface ProgressChartsProps {
   onOpenWorkout?: (workoutId: string) => void;
   /** Правка тела: свои метрики и значения. */
   onUpdateUser?: (updated: Partial<UserProfile>) => void;
-  /** Переход в раздел «Тело» для замеров и InBody. */
+  /** Переход в раздел «Тело» для замеров и веса. */
   onOpenBody?: () => void;
+  /** Переход в профиль на вкладку «Состав тела» для нового InBody. */
+  onOpenInBody?: () => void;
   /** Переход в профиль к форме рекорда. */
   onOpenProfileRecords?: () => void;
   initialTab?: 'chart' | 'calculator';
@@ -214,7 +216,7 @@ const SummaryCard: React.FC<{ label: string; children: React.ReactNode }> = ({
   children,
 }) => (
   <div className="rounded-xl border border-[#1e293b] bg-[#101820] p-2.5">
-    <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500">{label}</div>
+    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{label}</div>
     <div className="mt-0.5 font-mono text-sm font-bold text-slate-100">{children}</div>
   </div>
 );
@@ -273,10 +275,10 @@ const ProgressLineChart: React.FC<{
   return (
     <div id={id} className="relative select-none">
       <div className="relative h-44 w-full">
-        <div className="absolute left-1 top-0 z-10 font-mono text-[9px] text-slate-500">
+        <div className="absolute left-1 top-0 z-10 font-mono text-[10px] text-slate-500">
           {formatValue(chartMaxY)}
         </div>
-        <div className="absolute bottom-0 left-1 z-10 font-mono text-[9px] text-slate-500">
+        <div className="absolute bottom-0 left-1 z-10 font-mono text-[10px] text-slate-500">
           {formatValue(chartMinY)}
         </div>
         <svg
@@ -359,7 +361,7 @@ const ProgressLineChart: React.FC<{
                     ? 'translateX(-100%)'
                     : 'translateX(-50%)',
               }}
-              className={`absolute whitespace-nowrap font-mono text-[9px] transition-colors hover:text-emerald-400 ${
+              className={`absolute whitespace-nowrap font-mono text-[10px] transition-colors hover:text-emerald-400 ${
                 index === resolvedActive ? 'font-bold text-emerald-400' : 'text-slate-500'
               }`}
             >
@@ -389,10 +391,10 @@ const RecordValueCard: React.FC<{
           : 'text-emerald-300 border-emerald-500/25 bg-emerald-500/5';
   return (
     <div className={`rounded-xl border p-2.5 ${toneClass}`}>
-      <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500">{label}</div>
+      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{label}</div>
       <div className="mt-0.5 font-mono text-sm font-bold">{value}</div>
-      {hint && <div className="mt-0.5 text-[9px] text-slate-500">{hint}</div>}
-      {date && <div className="mt-0.5 text-[9px] text-slate-500">{date}</div>}
+      {hint && <div className="mt-0.5 text-[10px] text-slate-500">{hint}</div>}
+      {date && <div className="mt-0.5 text-[10px] text-slate-500">{date}</div>}
     </div>
   );
 };
@@ -440,6 +442,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
   onOpenFullWorkout,
   onUpdateUser,
   onOpenBody,
+  onOpenInBody,
   onOpenProfileRecords,
   initialTab = 'chart',
   initialTarget,
@@ -952,7 +955,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
     }
     setAiNotice({
       kind: 'body',
-      text: 'Замеры и показатели InBody вносятся в разделе «Тело». Там тоже есть разбор текста и проверка перед сохранением.',
+      text: 'Замеры и вес вносятся в разделе «Тело», состав тела InBody — в «Профиль» → «Состав тела». Оба варианта проверяют данные перед сохранением.',
     });
   };
 
@@ -1033,7 +1036,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                   <Dumbbell className="h-4 w-4" />
                   Добавить тренировку
                 </span>
-                <span className="text-[9px] font-normal text-cyan-200/60">
+                <span className="text-[10px] font-normal text-cyan-200/60">
                   Упражнения, подходы, вес
                 </span>
               </button>
@@ -1049,7 +1052,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                   <HeartPulse className="h-4 w-4" />
                   Кардио / комплекс
                 </span>
-                <span className="text-[9px] font-normal text-violet-200/60">
+                <span className="text-[10px] font-normal text-violet-200/60">
                   Время, дистанция, раунды
                 </span>
               </button>
@@ -1064,7 +1067,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                 <Sparkles className="h-4 w-4" />
                 Внести текстом
               </span>
-              <span className="text-[9px] font-normal text-emerald-200/60">
+              <span className="text-[10px] font-normal text-emerald-200/60">
                 ИИ разберёт и заполнит форму
               </span>
             </button>
@@ -1165,7 +1168,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                       label="Упражнение, кардио или комплекс"
                       placeholder="Нажмите, чтобы увидеть свои графики"
                     />
-                    <p className="mt-1 text-[9px] leading-snug text-slate-500">
+                    <p className="mt-1 text-[10px] leading-snug text-slate-500">
                       Показываются только графики, по которым уже есть записи. Новую тренировку
                       или комплекс добавьте кнопкой «Внести текстом».
                     </p>
@@ -1178,11 +1181,11 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
 
                 {selectedVariant && (
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    <span className="rounded-lg bg-[#18232f] px-2 py-0.5 text-[9px] font-bold text-slate-300">
+                    <span className="rounded-lg bg-[#18232f] px-2 py-0.5 text-[10px] font-bold text-slate-300">
                       {variantKindLabel(selectedKind)}
                     </span>
                     {selectedVariant.isLowerBetter && (
-                      <span className="rounded-lg bg-blue-500/15 px-2 py-0.5 text-[9px] font-bold text-blue-300">
+                      <span className="rounded-lg bg-blue-500/15 px-2 py-0.5 text-[10px] font-bold text-blue-300">
                         меньше = лучше
                       </span>
                     )}
@@ -1195,7 +1198,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                           setRenameOpen((open) => !open);
                           setMergeOpen(false);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#273748] px-2 py-0.5 text-[9px] font-bold text-slate-300 hover:text-white"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#273748] px-2 py-0.5 text-[10px] font-bold text-slate-300 hover:text-white"
                       >
                         <Pencil className="h-3 w-3" />
                         Переименовать
@@ -1209,7 +1212,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                           setMergeOpen((open) => !open);
                           setRenameOpen(false);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#273748] px-2 py-0.5 text-[9px] font-bold text-slate-300 hover:text-white"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#273748] px-2 py-0.5 text-[10px] font-bold text-slate-300 hover:text-white"
                       >
                         Объединить
                       </button>
@@ -1239,7 +1242,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
 
                 {mergeOpen && selectedVariant && mergeOptions.length > 0 && (
                   <div className="mt-2 space-y-1.5 rounded-lg border border-amber-500/25 bg-amber-500/5 p-2">
-                    <p className="text-[9px] leading-relaxed text-amber-200/80">
+                    <p className="text-[10px] leading-relaxed text-amber-200/80">
                       Выберите вариант, который нужно присоединить к «{selectedVariant.name}».
                       История и записи сохранятся.
                     </p>
@@ -1282,7 +1285,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                       <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
                         История рекорда
                       </span>
-                      <span className="text-[9px] text-slate-500">
+                      <span className="text-[10px] text-slate-500">
                         {(deepLinkRecord.history || []).length} значений
                       </span>
                     </div>
@@ -1299,7 +1302,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                             {item.value}
                           </span>
                           {index === 0 && (
-                            <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[8px] font-bold text-emerald-300">
+                            <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
                               текущий
                             </span>
                           )}
@@ -1414,7 +1417,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                       ))}
                     </div>
                     {lowerBetter && (
-                      <p className="mt-2 text-[9px] text-blue-300">
+                      <p className="mt-2 text-[10px] text-blue-300">
                         Для этой метрики меньше = лучше.
                       </p>
                     )}
@@ -1428,13 +1431,13 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                     <div className="truncate text-xs font-bold text-slate-100">
                       {selectedVariant?.name || 'Динамика'}
                     </div>
-                    <div className="text-[9px] text-slate-500">
+                    <div className="text-[10px] text-slate-500">
                       {isPerformance
                         ? performanceMetricInfo?.label || 'Результат'
                         : metricTitle(strengthMetric)}
                     </div>
                     {isPerformance && activePerformanceConditions?.summary && (
-                      <div className="mt-0.5 truncate text-[9px] text-slate-500">
+                      <div className="mt-0.5 truncate text-[10px] text-slate-500">
                         {activePerformanceConditions.summary}
                       </div>
                     )}
@@ -1480,7 +1483,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                               {activePerformanceConditions.summary}
                             </div>
                             {activePerformanceConditions.componentLines.length > 0 && (
-                              <div className="mt-0.5 text-[9px] text-slate-500">
+                              <div className="mt-0.5 text-[10px] text-slate-500">
                                 {activePerformanceConditions.componentLines.join(' · ')}
                               </div>
                             )}
@@ -1564,20 +1567,20 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                       id={`progress-body-group-${group.id}`}
                       type="button"
                       onClick={() => setBodyGroup(group.id)}
-                      className={`rounded-md px-1 py-1.5 text-[9px] font-bold ${
+                      className={`rounded-md px-1 py-1.5 text-[10px] font-bold ${
                         bodyGroup === group.id
                           ? 'bg-cyan-500/20 text-cyan-300'
                           : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
                       {group.label}
-                      <span className="ml-1 text-[8px] font-normal opacity-70">
+                      <span className="ml-1 text-[10px] font-normal opacity-70">
                         {bodyMetricList.filter((metric) => metric.group === group.id).length}
                       </span>
                     </button>
                   ))}
                 </div>
-                <p className="mt-1.5 text-[9px] text-slate-500">{chosenBodyGroup?.hint}</p>
+                <p className="mt-1.5 text-[10px] text-slate-500">{chosenBodyGroup?.hint}</p>
 
                 <div className="mt-2 max-h-36 space-y-1 overflow-y-auto pr-1">
                   {groupMetrics.map((metric, index) => (
@@ -1593,7 +1596,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                       }`}
                     >
                       <span className="truncate font-semibold">{metric.label}</span>
-                      <span className="shrink-0 font-mono text-[9px] text-slate-500">
+                      <span className="shrink-0 font-mono text-[10px] text-slate-500">
                         {bodyCounts.get(metric.key) || 0} точ.
                       </span>
                     </button>
@@ -1635,7 +1638,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                             placeholder="Единица: см, кг, %"
                             className="min-w-0 flex-1 rounded-lg border border-[#263546] bg-[#18232f] px-2 py-1.5 text-[11px] text-slate-100 outline-none focus:border-cyan-500"
                           />
-                          <label className="flex items-center gap-1 rounded-lg bg-[#121921] px-2 text-[9px] text-slate-400">
+                          <label className="flex items-center gap-1 rounded-lg bg-[#121921] px-2 text-[10px] text-slate-400">
                             <input
                               type="checkbox"
                               checked={customLowerBetter}
@@ -1659,14 +1662,38 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                   </div>
                 )}
 
-                {bodyGroup !== 'custom' && onOpenBody && (
-                  <button
-                    type="button"
-                    onClick={onOpenBody}
-                    className="mt-2 w-full rounded-lg border border-[#273748] py-1.5 text-[10px] font-bold text-slate-300 hover:text-white"
-                  >
-                    {bodyGroup === 'composition' ? 'Добавить InBody или вес' : 'Добавить замер'}
-                  </button>
+                {bodyGroup === 'composition' ? (
+                  <div className="mt-2 grid grid-cols-2 gap-1.5">
+                    {onOpenInBody && (
+                      <button
+                        type="button"
+                        onClick={onOpenInBody}
+                        className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 py-1.5 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/20"
+                      >
+                        Добавить InBody
+                      </button>
+                    )}
+                    {onOpenBody && (
+                      <button
+                        type="button"
+                        onClick={onOpenBody}
+                        className="rounded-lg border border-[#273748] py-1.5 text-[10px] font-bold text-slate-300 hover:text-white"
+                      >
+                        Внести вес
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  bodyGroup === 'measurements' &&
+                  onOpenBody && (
+                    <button
+                      type="button"
+                      onClick={onOpenBody}
+                      className="mt-2 w-full rounded-lg border border-[#273748] py-1.5 text-[10px] font-bold text-slate-300 hover:text-white"
+                    >
+                      Добавить замер
+                    </button>
+                  )
                 )}
               </div>
 
@@ -1676,7 +1703,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                     <div className="truncate text-xs font-bold text-slate-100">
                       {bodyMetricInfo?.label || 'Метрика тела'}
                     </div>
-                    <div className="text-[9px] text-slate-500">
+                    <div className="text-[10px] text-slate-500">
                       {bodyGroupLabel(bodyMetricInfo?.group || bodyGroup)}
                       {bodyMetricInfo?.unit ? ` · ${bodyMetricInfo.unit}` : ''}
                     </div>
@@ -1760,7 +1787,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                           setValueDate(todayKey());
                           setValueFormOpen((open) => !open);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2 py-1 text-[9px] font-bold text-slate-950"
+                        className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2 py-1 text-[10px] font-bold text-slate-950"
                       >
                         <Plus className="h-3 w-3" />
                         Значение
@@ -1813,7 +1840,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                     <div className="space-y-1.5 rounded-lg border border-[#263546] bg-[#0d151c] p-2">
                       <div className="grid grid-cols-2 gap-1.5">
                         <label className="block">
-                          <span className="mb-0.5 flex items-center gap-1 text-[8px] uppercase text-slate-500">
+                          <span className="mb-0.5 flex items-center gap-1 text-[10px] uppercase text-slate-500">
                             <Calendar className="h-2.5 w-2.5" />
                             Дата
                           </span>
@@ -1827,7 +1854,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                           />
                         </label>
                         <label className="block">
-                          <span className="mb-0.5 block text-[8px] uppercase text-slate-500">
+                          <span className="mb-0.5 block text-[10px] uppercase text-slate-500">
                             Значение
                             {bodyMetricInfo.unit ? `, ${bodyMetricInfo.unit}` : ''}
                           </span>
@@ -1868,7 +1895,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     История метрики
                   </span>
-                  <span className="text-[9px] text-slate-500">{bodyPoints.length} записей</span>
+                  <span className="text-[10px] text-slate-500">{bodyPoints.length} записей</span>
                 </div>
                 {bodyPoints.length === 0 ? (
                   <p className="py-4 text-center text-[11px] text-slate-500">Пока нет значений.</p>
@@ -1889,7 +1916,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                           <div className="text-[10px] font-semibold text-slate-200">
                             {point.dateLabel}
                           </div>
-                          <div className="text-[9px] text-slate-500">
+                          <div className="text-[10px] text-slate-500">
                             {bodySourceLabel(point.source)}
                             {point.note ? ` · ${point.note}` : ''}
                           </div>
@@ -1911,7 +1938,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                 <Search className="h-3.5 w-3.5 text-emerald-400" />
                 Лучшие результаты
               </span>
-              <span className="text-[9px] text-slate-500">{bestEntries.length} пунктов</span>
+              <span className="text-[10px] text-slate-500">{bestEntries.length} пунктов</span>
             </div>
             <input
               id="progress-best-search"
@@ -1951,9 +1978,9 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                       <div className="truncate text-[11px] font-semibold text-slate-200">
                         {row.name}
                       </div>
-                      <div className="text-[9px] text-slate-500">{row.meta}</div>
+                      <div className="text-[10px] text-slate-500">{row.meta}</div>
                     </div>
-                    <span className="shrink-0 font-mono text-[9px] text-slate-500">
+                    <span className="shrink-0 font-mono text-[10px] text-slate-500">
                       {row.count} зап.
                     </span>
                   </button>

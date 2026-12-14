@@ -208,7 +208,7 @@ export const ProgressVariantPicker: React.FC<ProgressVariantPickerProps> = ({
           </button>
         )}
         {selected && (
-          <span className={`hidden shrink-0 items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[9px] font-bold sm:inline-flex ${accent}`}>
+          <span className={`hidden shrink-0 items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[10px] font-bold sm:inline-flex ${accent}`}>
             {KIND_ICONS[selected.kind]}
             {KIND_LABELS[selected.kind]}
           </span>
@@ -225,7 +225,7 @@ export const ProgressVariantPicker: React.FC<ProgressVariantPickerProps> = ({
               <button
                 type="button"
                 onClick={() => setFilter('all')}
-                className={`rounded-lg px-2 py-1 text-[9px] font-bold ${
+                className={`rounded-lg px-2 py-1 text-[10px] font-bold ${
                   filter === 'all' ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
@@ -236,7 +236,7 @@ export const ProgressVariantPicker: React.FC<ProgressVariantPickerProps> = ({
                   key={kind}
                   type="button"
                   onClick={() => setFilter(kind)}
-                  className={`rounded-lg px-2 py-1 text-[9px] font-bold ${
+                  className={`rounded-lg px-2 py-1 text-[10px] font-bold ${
                     filter === kind ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
@@ -268,7 +268,7 @@ export const ProgressVariantPicker: React.FC<ProgressVariantPickerProps> = ({
                     <span className="shrink-0 text-slate-500">{KIND_ICONS[variant.kind]}</span>
                     <span className="truncate font-semibold">{variant.name}</span>
                     {variant.isCustom && (
-                      <span className="rounded bg-violet-500/15 px-1 py-0.5 text-[8px] font-bold text-violet-300">
+                      <span className="rounded bg-violet-500/15 px-1 py-0.5 text-[10px] font-bold text-violet-300">
                         свой
                       </span>
                     )}
