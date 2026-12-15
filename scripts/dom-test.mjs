@@ -1427,11 +1427,12 @@ if (moreForBody) {
             'карточка открывает разбор техники',
             Boolean(container.querySelector('#tour-body-technique')) &&
               text().includes('Румынская тяга') &&
-              text().includes('Карта мышц'),
+              text().includes('Карта работы'),
           );
           check(
-            'схема скелета с углами отрисована',
-            Boolean(container.querySelector('svg[role="img"][aria-label*="Схема скелета"]')),
+            'анатомическая модель с углами отрисована',
+            Boolean(container.querySelector('svg[role="img"][aria-label*="Анатомическая модель"]')) &&
+              Boolean(container.querySelector('svg[data-sex] [data-layer="muscles"]')),
           );
           check(
             'в технике есть риски, пропорции и нагрузка',
@@ -1439,6 +1440,23 @@ if (moreForBody) {
               text().includes('Под ваши пропорции') &&
               text().includes('Плечо момента'),
           );
+          const stanceButton = container.querySelector('[data-stance="standing"]');
+          const mannequinSelector = 'svg[role="img"][aria-label*="Анатомическая модель"]';
+          const mannequinBeforeStance = container.querySelector(mannequinSelector)?.outerHTML || '';
+          if (stanceButton) {
+            await act(async () => {
+              stanceButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+            });
+            await act(async () => {
+              await new Promise((resolve) => setTimeout(resolve, 160));
+            });
+            const mannequinAfterStance = container.querySelector(mannequinSelector)?.outerHTML || '';
+            check(
+              'переключатель стойки меняет манекен',
+              container.querySelector('[data-stance="standing"]')?.getAttribute('aria-pressed') === 'true' &&
+                mannequinAfterStance !== mannequinBeforeStance,
+            );
+          }
           const techniqueWeight = container.querySelector('#body-technique-weight');
           const techniqueOneRm = container.querySelector('#body-technique-1rm');
           check(

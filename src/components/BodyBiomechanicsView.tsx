@@ -37,6 +37,7 @@ import {
   buildGrowthRows,
   buildProportionInsights,
   computeBodyDimensions,
+  effectiveBodyProfile,
   formatDateLong,
   formatDateShort,
   latestMeasurement,
@@ -305,7 +306,7 @@ const buildRecommendations = (
   if (!hasMeasurements) {
     return [
       'Добавьте первый замер: вес, талия, грудь и плечи уже дадут базовую картину.',
-      'Укажите рост во вкладке «Модель» — от него строятся все пропорции.',
+      'Укажите рост в профиле — от него строятся все пропорции.',
     ];
   }
   const tips: string[] = [];
@@ -342,7 +343,10 @@ export const BodyBiomechanicsView: React.FC<BodyBiomechanicsViewProps> = ({
   onAskAi,
   onAddOneRepMaxToProgress,
 }) => {
-  const profile = useMemo(() => normalizeBodyProfile(user.bodyProfile), [user.bodyProfile]);
+  const profile = useMemo(
+    () => effectiveBodyProfile(normalizeBodyProfile(user.bodyProfile), user),
+    [user.bodyProfile, user.heightCm, user.gender],
+  );
   const [tab, setTab] = useState<BodyTab>('measurements');
   const [techniqueExerciseId, setTechniqueExerciseId] = useState('squat');
   const [formOpen, setFormOpen] = useState(false);

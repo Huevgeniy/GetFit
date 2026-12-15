@@ -46,15 +46,23 @@ import {
   MuscleId,
   SOURCES,
   TechniqueExercise,
+  TechniquePosture,
   activeShifts,
   buildTechniquePose,
   defaultControlValues,
+  defaultStanceId,
   estimateTechniqueOneRepMax,
   muscleIntensity,
   proportionNotes,
+  techniqueStances,
   techniqueSystemLoad,
 } from '../lib/exerciseTechnique';
-import { SkeletonAngleSpec, SkeletonEquipment, SkeletonModel2D, SkeletonStation } from './SkeletonModel2D';
+import {
+  BodyMannequin,
+  MannequinAngleSpec,
+  MannequinEquipment,
+  MannequinStation,
+} from './BodyMannequin';
 
 interface TechniquePanelProps {
   exercise: TechniqueExercise;
@@ -116,15 +124,17 @@ const equipmentAnchor = (exercise: TechniqueExercise): 'hand' | 'shoulder' | 'hi
   return 'hand';
 };
 
-const stationFor = (exercise: TechniqueExercise): SkeletonStation => {
+const stationFor = (exercise: TechniqueExercise, posture?: TechniquePosture): MannequinStation => {
+  if (posture === 'seated') return 'seated';
+  if (posture === 'standing' || posture === 'squat') return null;
   if (['bench', 'inclineBench', 'closeGripBench', 'hipThrust', 'legCurl', 'nordicCurl'].includes(exercise.id)) return 'bench';
-  if (exercise.id === 'pullup') return 'pullup';
+  if (exercise.id === 'pullup' || exercise.id === 'hangingLegRaise') return 'pullup';
   if (exercise.id === 'dips') return 'dips';
   if (['latPulldown', 'legPress', 'legExtension', 'seatedCalfRaise'].includes(exercise.id)) return 'seated';
   return null;
 };
 
-const skeletonEquipment = (exercise: TechniqueExercise): SkeletonEquipment | null => {
+const mannequinEquipment = (exercise: TechniqueExercise, weightKg = 0): MannequinEquipment | null => {
   if (exercise.equipment === 'machine' || exercise.equipment === 'cable') return null;
   const kind =
     exercise.equipment === 'dumbbell'
@@ -132,10 +142,12 @@ const skeletonEquipment = (exercise: TechniqueExercise): SkeletonEquipment | nul
       : exercise.equipment === 'bodyweight'
         ? 'bodyweight'
         : 'barbell';
-  return { kind, weightKg: 0, anchor: equipmentAnchor(exercise) };
+  return { kind, weightKg, anchor: equipmentAnchor(exercise) };
 };
 
-const specForRule = (rule: AngleRule): SkeletonAngleSpec | null => {
+const HEAT_GRADIENT = 'linear-gradient(90deg, #569e5c 0%, #d6b042 38%, #e27a34 70%, #c94232 100%)';
+
+const specForRule = (rule: AngleRule): MannequinAngleSpec | null => {
   if (rule.metric === 'side.kneeFlex') {
     return { id: rule.metric, label: rule.label, value: 0, min: rule.min, max: rule.max, joint: 'knee', a: 'hip', b: 'ankle' };
   }
@@ -158,10 +170,10 @@ const ControlSlider: React.FC<{
 }> = ({ control, value, onChange }) => {
   const isBipolar = control.min < 0;
   return (
-    <label className="block rounded-xl border border-[#223442] bg-[#0b131a] px-2.5 py-2">
+    <label className="block rounded-xl border border-[#ddd2bf] bg-[#fbf7ee] px-2.5 py-2">
       <span className="flex items-center justify-between gap-2">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{control.label}</span>
-        <span className="text-[10px] font-black text-slate-200">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8b7a64]">{control.label}</span>
+        <span className="text-[10px] font-black text-[#3f3529]">
           {isBipolar && value > 0 ? '+' : ''}
           {formatNumber(value, control.step < 0.1 ? 2 : 1)}
         </span>
@@ -173,14 +185,14 @@ const ControlSlider: React.FC<{
         step={control.step}
         value={value}
         onChange={(event) => onChange(Number(event.target.value))}
-        className="mt-1.5 w-full accent-amber-400"
+        className="mt-1.5 w-full accent-[#b45309]"
         aria-label={control.label}
       />
-      <span className="flex justify-between text-[10px] text-slate-600">
+      <span className="flex justify-between text-[10px] text-[#9a8b74]">
         <span>{control.lowLabel}</span>
         <span>{control.highLabel}</span>
       </span>
-      {control.hint && <span className="mt-0.5 block text-[10px] leading-snug text-slate-600">{control.hint}</span>}
+      {control.hint && <span className="mt-0.5 block text-[10px] leading-snug text-[#8b7a64]">{control.hint}</span>}
     </label>
   );
 };
@@ -198,6 +210,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
   onAddOneRepMaxToProgress,
 }) => {
   const [values, setValues] = useState<ControlValues>(() => defaultControlValues(exercise));
+  const [stanceId, setStanceId] = useState<string | null>(() => defaultStanceId(exercise));
   const [weight, setWeight] = useState(0);
   const [oneRmDraft, setOneRmDraft] = useState('');
   const [oneRmPrompt, setOneRmPrompt] = useState<number | null>(null);
@@ -225,6 +238,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
 
   useEffect(() => {
     setValues(defaultControlValues(exercise));
+    setStanceId(defaultStanceId(exercise));
   }, [exercise]);
 
   useEffect(() => {
@@ -252,11 +266,33 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
     setOneRmPrompt(null);
   }, [exercise.id]);
 
-  const pose = useMemo(() => buildTechniquePose(exercise, values, dimensions), [exercise, values, dimensions]);
+  const stances = useMemo(() => techniqueStances(exercise), [exercise]);
+  const resolvedStanceId =
+    stanceId && stances.some((stance) => stance.id === stanceId) ? stanceId : defaultStanceId(exercise);
+  const activeStance = stances.find((stance) => stance.id === resolvedStanceId) ?? null;
+  const activePosture = activeStance?.posture;
+
+  const pose = useMemo(
+    () => buildTechniquePose(exercise, values, dimensions, resolvedStanceId),
+    [exercise, values, dimensions, resolvedStanceId],
+  );
   const metrics = useMemo(() => computePoseMetrics(pose), [pose]);
-  const intensities = useMemo(() => muscleIntensity(exercise, values), [exercise, values]);
-  const shifts = useMemo(() => activeShifts(exercise, values), [exercise, values]);
+  const intensities = useMemo(
+    () => muscleIntensity(exercise, values, resolvedStanceId),
+    [exercise, values, resolvedStanceId],
+  );
+  const shifts = useMemo(
+    () => activeShifts(exercise, values, resolvedStanceId),
+    [exercise, values, resolvedStanceId],
+  );
   const notes = useMemo(() => proportionNotes(exercise, dimensions), [exercise, dimensions]);
+
+  const handleControlChange = (controlId: string, next: number) => {
+    setValues((prev) => ({ ...prev, [controlId]: next }));
+    if (activeStance?.values) {
+      setStanceId(defaultStanceId(exercise));
+    }
+  };
 
   const angleRows = exercise.angles.map((rule) => {
     const raw = metrics[rule.metric as keyof typeof metrics];
@@ -268,7 +304,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
       const spec = specForRule(row.rule);
       return spec ? { ...spec, value: row.value } : null;
     })
-    .filter((spec): spec is SkeletonAngleSpec => Boolean(spec));
+    .filter((spec): spec is MannequinAngleSpec => Boolean(spec));
 
   const geo = useMemo(() => buildSideGeometry(pose.side, dimensions), [pose.side, dimensions]);
   const anchor =
@@ -304,6 +340,7 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
   const intensity = oneRm.valueKg > 0 ? Math.round((loadKg / oneRm.valueKg) * 1000) / 10 : 0;
   const zone = intensityZone(intensity);
   const zoneMeta = intensityMeta(intensity);
+  const momentNm = loadKg > 0 && maxMoment > 0 ? (loadKg * 9.81 * maxMoment) / 100 : 0;
 
   const muscleUp = new Set<MuscleId>();
   const muscleDown = new Set<MuscleId>();
@@ -425,95 +462,184 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
         </label>
       </div>
 
-      <div className="rounded-2xl border border-[#223442] bg-[#0d151c] p-3">
-        <div className="flex items-center justify-between gap-2">
+      <div className="rounded-2xl border border-[#223442] bg-[#0d151c] p-2.5">
+        <div className="flex items-center justify-between gap-2 px-1 pb-2">
           <div className="flex items-center gap-1.5">
             <Target className="h-4 w-4 text-amber-400" />
-            <span className="text-xs font-bold text-slate-200">Схема и углы</span>
+            <span className="text-xs font-bold text-slate-200">Анатомическая модель</span>
           </div>
-          <span className="text-[10px] uppercase tracking-wider text-slate-600">сбоку · по вашим замерам</span>
+          <span className="text-[10px] uppercase tracking-wider text-slate-600">сбоку · ориентир</span>
         </div>
-        <div className="mt-2 flex justify-center">
-          <SkeletonModel2D
-            pose={pose}
-            dimensions={dimensions}
-            muscleIntensity={intensities}
-            angles={angleSpecs}
-            equipment={skeletonEquipment(exercise)}
-            station={stationFor(exercise)}
-          />
+
+        <div className="rounded-xl border border-[#d8cdb8] bg-[#f3eee2] p-2 text-[#4f4335] shadow-[inset_0_1px_0_rgba(255,255,255,0.65)]">
+          <div className="grid grid-cols-[minmax(0,1.06fr)_minmax(0,0.94fr)] gap-2">
+            <div className="flex min-w-0 flex-col justify-between">
+              <div className="flex justify-center">
+                <BodyMannequin
+                  pose={pose}
+                  dimensions={dimensions}
+                  muscleIntensity={intensities}
+                  angles={angleSpecs}
+                  equipment={mannequinEquipment(exercise, weight)}
+                  station={stationFor(exercise, activePosture)}
+                  className="w-full max-w-[330px] select-none"
+                />
+              </div>
+              <div className="mt-1 space-y-0.5 text-[9px] leading-tight text-[#8b7a64]">
+                <div className="flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="h-1.5 w-10 rounded-full" style={{ background: HEAT_GRADIENT }} />
+                  <span>нагрузка</span>
+                </div>
+                <div className="whitespace-nowrap">ориентир, не измерение</div>
+              </div>
+            </div>
+
+            <div className="min-w-0">
+              <div className="flex items-baseline justify-between gap-1">
+                <span className="text-[10px] font-black uppercase leading-tight tracking-wide text-[#3f3529]">Карта работы</span>
+                <span className="text-[9px] text-[#8b7a64]">ориентировочно</span>
+              </div>
+              <div className="mt-1 space-y-0.5">
+                {muscleRows.map((id) => {
+                  const meta = MUSCLES[id];
+                  const value = intensities[id] ?? 0;
+                  const up = muscleUp.has(id);
+                  const down = muscleDown.has(id);
+                  return (
+                    <div
+                      key={id}
+                      data-muscle-row={id}
+                      data-active={value > 0 ? 'true' : 'false'}
+                      className="rounded-lg px-1 py-0.5 transition-colors duration-300"
+                      style={{
+                        backgroundColor:
+                          value >= 60
+                            ? 'rgba(201,66,50,0.09)'
+                            : value >= 35
+                              ? 'rgba(226,121,52,0.08)'
+                              : value >= 15
+                                ? 'rgba(214,176,66,0.09)'
+                                : 'transparent',
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[9px] leading-tight">
+                        <span className="flex min-w-0 items-center gap-0.5 font-bold text-[#3f3529]">
+                          <span className="truncate">{meta.label}</span>
+                          {up && <ArrowUp className="h-2 w-2 shrink-0 text-[#b91c1c]" />}
+                          {down && <ArrowDown className="h-2 w-2 shrink-0 text-[#1d6b52]" />}
+                        </span>
+                        <span className="shrink-0 font-mono text-[8px] font-bold text-[#6d5d4a]">{Math.round(value)}%</span>
+                      </div>
+                      <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-[#e3d9c7]">
+                        <div
+                          className="h-full rounded-full transition-[width] duration-500 ease-out"
+                          style={{
+                            width: `${Math.min(100, Math.max(0, value))}%`,
+                            backgroundImage: HEAT_GRADIENT,
+                            backgroundSize: `${value > 0 ? 10000 / value : 100}% 100%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="mt-1 text-[9px] leading-snug text-[#8b7a64]">
+                Качественная оценка по 2D-геометрии. Не ЭМГ и не медицинский диагноз.
+              </p>
+            </div>
+          </div>
         </div>
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-[#1f303d] bg-[#091117] px-2 py-1.5">
-          <span className="text-[10px] text-slate-500">Насыщеннее — больше вовлечённость:</span>
-          {[
-            { label: 'низкая', opacity: 0.18 },
-            { label: 'средняя', opacity: 0.34 },
-            { label: 'высокая', opacity: 0.54 },
-          ].map((item) => (
-            <span key={item.label} className="inline-flex items-center gap-1 text-[10px] text-slate-500">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#e04a38]" style={{ opacity: item.opacity }} />
-              {item.label}
-            </span>
-          ))}
-          <span className="ml-auto text-[10px] text-slate-600">ориентир, не измерение</span>
+
+        <div className="mt-2 grid grid-cols-4 overflow-hidden rounded-xl border border-[#223442] bg-[#0a1218]">
+          <div className="min-w-0 px-1 py-2 text-center">
+            <div className="text-[8px] font-semibold uppercase leading-tight tracking-wider text-slate-500">Плечо момента</div>
+            <div className="mt-0.5 truncate text-[11px] font-black text-slate-100">
+              {maxMoment > 0 ? `${formatNumber(maxMoment)} см` : '—'}
+            </div>
+          </div>
+          <div className="min-w-0 border-l border-[#1b2c38] px-1 py-2 text-center">
+            <div className="text-[8px] font-semibold uppercase leading-tight tracking-wider text-slate-500">Нагрузка</div>
+            <div className="mt-0.5 truncate text-[11px] font-black text-slate-100">
+              {loadKg > 0 ? `${formatNumber(loadKg)} кг` : '—'}
+            </div>
+          </div>
+          <div className="min-w-0 border-l border-[#1b2c38] px-1 py-2 text-center">
+            <div className="text-[8px] font-semibold uppercase leading-tight tracking-wider text-slate-500">% от 1ПМ</div>
+            <div className="mt-0.5 truncate text-[11px] font-black text-slate-100">
+              {oneRm.valueKg > 0 && loadKg > 0 ? `${formatNumber(intensity, 0)}%` : '—'}
+            </div>
+          </div>
+          <div className="min-w-0 border-l border-[#1b2c38] px-1 py-2 text-center" title="Расчётная оценка по 2D-геометрии">
+            <div className="text-[8px] font-semibold uppercase leading-tight tracking-wider text-slate-500">Момент</div>
+            <div className="mt-0.5 truncate text-[11px] font-black text-slate-100">
+              {momentNm > 0 ? `${formatNumber(momentNm)} Н·м` : '—'}
+            </div>
+          </div>
         </div>
+        <p className="mt-1 px-1 text-[9px] leading-snug text-slate-600">
+          Момент (Н·м) = нагрузка × 9,81 × плечо момента. Это расчётная оценка по 2D-геометрии, а не измерение усилия.
+        </p>
       </div>
 
-      <div className="rounded-2xl border border-[#223442] bg-[#0d151c] p-3">
-        <div className="flex items-center gap-1.5">
-          <Activity className="h-4 w-4 text-cyan-400" />
-          <span className="text-xs font-bold text-slate-200">Настройки позиции</span>
+      <div className="rounded-2xl border border-[#d8cdb8] bg-[#f3eee2] p-3 text-[#4f4335]">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <Activity className="h-4 w-4 text-[#b45309]" />
+            <span className="text-xs font-black text-[#3f3529]">Настройки подхода</span>
+          </div>
+          <span className="text-[10px] text-[#8b7a64]">{activeStance ? activeStance.label : 'ползунки'}</span>
         </div>
+        {stances.length > 0 && (
+          <div className="mt-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8b7a64]">Стойка</span>
+              <span className="text-[10px] text-[#8b7a64]">меняет геометрию и карту</span>
+            </div>
+            <div
+              role="group"
+              aria-label="Стойка"
+              className="mt-1 grid gap-1 rounded-xl border border-[#ddd2bf] bg-[#e9e1d2] p-1"
+              style={{ gridTemplateColumns: `repeat(${stances.length}, minmax(0, 1fr))` }}
+            >
+              {stances.map((stance) => {
+                const active = activeStance?.id === stance.id;
+                return (
+                  <button
+                    key={stance.id}
+                    type="button"
+                    data-stance={stance.id}
+                    aria-pressed={active}
+                    onClick={() => setStanceId(stance.id)}
+                    className={`rounded-lg px-1 py-1.5 text-[10px] font-bold transition-colors ${
+                      active
+                        ? 'bg-[#fbf7ee] text-[#1f3d31] shadow-sm ring-1 ring-[#b8c9bc]'
+                        : 'text-[#7b6a54] hover:text-[#3f3529]'
+                    }`}
+                  >
+                    {stance.label}
+                  </button>
+                );
+              })}
+            </div>
+            {activeStance && (
+              <p className="mt-1 text-[10px] leading-snug text-[#7b6a54]">
+                {activeStance.description}
+                {activeStance.values ? ' Двигайте ползунок, чтобы вернуться к своим значениям.' : ''}
+              </p>
+            )}
+          </div>
+        )}
         <div className="mt-2 grid gap-2">
           {exercise.controls.map((control) => (
             <ControlSlider
               key={control.id}
               control={control}
               value={values[control.id] ?? control.defaultValue}
-              onChange={(next) => setValues((prev) => ({ ...prev, [control.id]: next }))}
+              onChange={(next) => handleControlChange(control.id, next)}
             />
           ))}
         </div>
-      </div>
-
-      <div className="rounded-2xl border border-[#223442] bg-[#0d151c] p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <Sparkles className="h-4 w-4 text-amber-400" />
-            <span className="text-xs font-bold text-slate-200">Карта мышц</span>
-          </div>
-          <span className="text-[10px] text-slate-600">ориентировочно</span>
-        </div>
-        <div className="mt-2 space-y-1.5">
-          {muscleRows.map((id) => {
-            const meta = MUSCLES[id];
-            const value = intensities[id] ?? 0;
-            const up = muscleUp.has(id);
-            const down = muscleDown.has(id);
-            return (
-              <div key={id} className="space-y-0.5">
-                <div className="flex items-center justify-between gap-2 text-[10px]">
-                  <span className="flex items-center gap-1 font-semibold text-slate-300">
-                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: meta.color }} />
-                    {meta.label}
-                    {up && <ArrowUp className="h-2.5 w-2.5 text-rose-400" />}
-                    {down && <ArrowDown className="h-2.5 w-2.5 text-cyan-400" />}
-                  </span>
-                  <span className="font-mono text-slate-500">{Math.round(value)}%</span>
-                </div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-[#162530]">
-                  <div
-                    className="h-full rounded-full"
-                    style={{ width: `${Math.min(100, value)}%`, backgroundColor: meta.color, opacity: 0.8 }}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-        <p className="mt-2 text-[10px] leading-relaxed text-slate-600">
-          Это качественная карта, а не электромиография. Она показывает, куда смещается акцент при изменении позиции.
-        </p>
       </div>
 
       <div className="rounded-2xl border border-[#223442] bg-[#0d151c] p-3">

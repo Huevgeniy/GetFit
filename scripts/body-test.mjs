@@ -39,7 +39,8 @@ execFileSync(
     'src/lib/exerciseSimulation.ts',
     'src/lib/exerciseTechnique.ts',
     'src/components/BodyBiomechanicsView.tsx',
-    'src/components/BodyModel2D.tsx',
+    'src/components/BodyMannequin.tsx',
+    'src/components/TechniquePanel.tsx',
     'src/components/BodyMeasurementForm.tsx',
   ],
   { stdio: 'inherit' },
@@ -753,38 +754,184 @@ if (!viewError) {
   check('экран показывает кнопки добавления замера', viewHtml.includes('Новый'));
 }
 
-const BodyModel = require_(path.join(outDir, 'components', 'BodyModel2D.js')).BodyModel2D;
-let modelHtml = '';
-let modelError = null;
+/* ------------------------------------------------------------------ */
+/* Эффективный профиль, стойки и плавность нагрузки                    */
+/* ------------------------------------------------------------------ */
+const effectiveProfile = model.effectiveBodyProfile(undefined, { heightCm: 188, gender: 'female' });
+check(
+  'рост и пол подставляются из профиля пользователя',
+  effectiveProfile.heightCm === 188 && effectiveProfile.sex === 'female',
+  JSON.stringify({ heightCm: effectiveProfile.heightCm, sex: effectiveProfile.sex }),
+);
+const overrideProfile = model.effectiveBodyProfile(
+  { heightCm: 170, sex: 'male', measurements: [] },
+  { heightCm: 188, gender: 'female' },
+);
+check('рост и пол из профиля тела важнее общих', overrideProfile.heightCm === 170 && overrideProfile.sex === 'male');
+const dimsFromUser = model.computeBodyDimensions({ measurements: [] }, { heightCm: 190, gender: 'female' });
+check('размеры учитывают рост и пол пользователя', dimsFromUser.heightCm === 190 && dimsFromUser.sex === 'female');
+
+const overheadTech = technique.TECHNIQUE_BY_ID.overhead;
+const overheadDefaults = technique.defaultControlValues(overheadTech);
+const overheadStances = technique.techniqueStances(overheadTech);
+check(
+  'у жима стоя есть три стойки',
+  ['Стоя', 'На стуле', 'На корточках'].every((label) => overheadStances.some((stance) => stance.label === label)),
+  overheadStances.map((stance) => stance.label).join(' / '),
+);
+check('по умолчанию выбрана базовая стойка', technique.defaultStanceId(overheadTech) === 'standing');
+const overheadStanding = technique.buildTechniquePose(overheadTech, overheadDefaults, dims);
+const overheadSeated = technique.buildTechniquePose(overheadTech, overheadDefaults, dims, 'seated');
+const overheadSquat = technique.buildTechniquePose(overheadTech, overheadDefaults, dims, 'squat');
+check(
+  'смена стойки меняет геометрию',
+  overheadSeated.side.hipY !== overheadStanding.side.hipY && overheadSquat.side.hipY !== overheadStanding.side.hipY,
+  `${overheadStanding.side.hipY} / ${overheadSeated.side.hipY} / ${overheadSquat.side.hipY}`,
+);
+check(
+  'на стуле бедро горизонтально, колено под 90°',
+  Math.abs(overheadSeated.side.thighAngle - 4) < 1 && Math.abs(overheadSeated.side.shinAngle - 90) < 1,
+);
+const overheadMusclesStanding = technique.muscleIntensity(overheadTech, overheadDefaults);
+const overheadMusclesSeated = technique.muscleIntensity(overheadTech, overheadDefaults, 'seated');
+const overheadMusclesSquat = technique.muscleIntensity(overheadTech, overheadDefaults, 'squat');
+check(
+  'стойка меняет карту работы',
+  JSON.stringify(overheadMusclesSeated) !== JSON.stringify(overheadMusclesStanding) &&
+    JSON.stringify(overheadMusclesSquat) !== JSON.stringify(overheadMusclesStanding),
+);
+const squatStances = technique.techniqueStances(techniqueSquat);
+check(
+  'у приседа есть фазовые стойки',
+  squatStances.length === 3 && technique.defaultStanceId(techniqueSquat) === 'bottom',
+  squatStances.map((stance) => stance.id).join(','),
+);
+const squatStandingPose = technique.buildTechniquePose(techniqueSquat, squatDefaults, dims, 'standing');
+check(
+  'стойка «Стоя» в приседе выпрямляет ноги',
+  model.computePoseMetrics(squatStandingPose)['side.kneeFlex'] <
+    model.computePoseMetrics(technique.buildTechniquePose(techniqueSquat, squatDefaults, dims))['side.kneeFlex'],
+);
+check(
+  'override стойки не портит значения ползунков',
+  technique.applyTechniqueStance(techniqueSquat, squatDefaults, 'standing').depth === 0 && squatDefaults.depth > 0.5,
+);
+const smoothNear = technique.muscleIntensity(techniqueSquat, { ...squatDefaults, depth: 0.86 }).quads;
+const smoothFar = technique.muscleIntensity(techniqueSquat, { ...squatDefaults, depth: 0.98 }).quads;
+check(
+  'интенсивность мышц меняется плавно',
+  smoothFar > smoothNear && smoothFar - smoothNear < 10,
+  `${smoothNear} -> ${smoothFar}`,
+);
+let allStancesOk = true;
+for (const item of technique.EXERCISE_CATALOG) {
+  const base = technique.defaultControlValues(item);
+  for (const stance of technique.techniqueStances(item)) {
+    const stancePose = technique.buildTechniquePose(item, base, dims, stance.id);
+    if (!Object.values(stancePose.side).filter((value) => typeof value === 'number').every((value) => Number.isFinite(value))) {
+      allStancesOk = false;
+    }
+    const stanceIntensity = technique.muscleIntensity(item, base, stance.id);
+    if (Object.values(stanceIntensity).some((value) => typeof value !== 'number' || value < 0 || value > 100)) {
+      allStancesOk = false;
+    }
+  }
+}
+check('все стойки каталога дают конечную геометрию и нагрузку 0–100', allStancesOk);
+
+const latTech = technique.TECHNIQUE_BY_ID.latPulldown;
+const latPose = technique.buildTechniquePose(latTech, technique.defaultControlValues(latTech), dims);
+const latGeo = model.buildSideGeometry(latPose.side, dims);
+const latMetrics = model.computePoseMetrics(latPose);
+check(
+  'лат-пулдаун: локоть согнут в рабочем коридоре',
+  latMetrics['side.elbowFlex'] >= 45 && latMetrics['side.elbowFlex'] <= 140,
+  String(latMetrics['side.elbowFlex']),
+);
+check(
+  'лат-пулдаун: стопа не уходит под пол',
+  latGeo.ankle.y <= model.BODY_DRAW.soleY,
+  `${latGeo.ankle.y.toFixed(1)} / ${model.BODY_DRAW.soleY}`,
+);
+const seatedCalf = technique.TECHNIQUE_BY_ID.seatedCalfRaise;
+const calfPose = technique.buildTechniquePose(seatedCalf, technique.defaultControlValues(seatedCalf), dims);
+const calfGeo = model.buildSideGeometry(calfPose.side, dims);
+check(
+  'сидя: лодыжка на высоте стопы, не под полом',
+  calfGeo.ankle.y + model.footSoleOffset(dims) <= model.BODY_DRAW.soleY + 0.5,
+  String(calfGeo.ankle.y),
+);
+const plankTech = technique.TECHNIQUE_BY_ID.plank;
+const plankDefaults = technique.defaultControlValues(plankTech);
+const plankShort = technique.buildTechniquePose(plankTech, { ...plankDefaults, lever: 0.1 }, dims);
+const plankLong = technique.buildTechniquePose(plankTech, { ...plankDefaults, lever: 0.9 }, dims);
+check(
+  'планка горизонтальная и рычаг меняет позу',
+  Math.abs(plankShort.side.torsoAngle) < 45 && JSON.stringify(plankShort.side) !== JSON.stringify(plankLong.side),
+  `${plankShort.side.torsoAngle}°`,
+);
+const pushTech = technique.TECHNIQUE_BY_ID.pushUp;
+const pushDefaults = technique.defaultControlValues(pushTech);
+const pushHigh = technique.buildTechniquePose(pushTech, { ...pushDefaults, depth: 0.3 }, dims);
+const pushLow = technique.buildTechniquePose(pushTech, { ...pushDefaults, depth: 1 }, dims);
+check(
+  'отжимания: глубина опускает корпус',
+  pushLow.side.hipY > pushHigh.side.hipY,
+  `${pushHigh.side.hipY} -> ${pushLow.side.hipY}`,
+);
+
+/* ------------------------------------------------------------------ */
+/* Анатомический манекен и панель техники                              */
+/* ------------------------------------------------------------------ */
+const Mannequin = require_(path.join(outDir, 'components', 'BodyMannequin.js')).BodyMannequin;
+const mannequinAngles = [
+  { id: 'side.kneeFlex', label: 'Сгибание колена', value: 100, min: 60, max: 130, joint: 'knee', a: 'hip', b: 'ankle' },
+];
+let mannequinHtml = '';
+let mannequinError = null;
 try {
-  modelHtml = renderToString(
-    React.createElement(BodyModel, {
-      view: 'side',
+  mannequinHtml = renderToString(
+    React.createElement(Mannequin, {
       pose: squatPose,
       dimensions: dims,
-      showAngles: true,
-      evaluation: squatEvaluation,
-      onChangePose: () => undefined,
+      muscleIntensity: technique.muscleIntensity(techniqueSquat, squatDefaults),
+      angles: mannequinAngles,
+      equipment: { kind: 'barbell', weightKg: 80, anchor: 'shoulder' },
+      station: null,
     }),
   );
 } catch (err) {
-  modelError = err;
+  mannequinError = err;
 }
-check('2D-модель рендерится', !modelError && modelHtml.includes('<svg'), modelError ? modelError.message : '');
-if (!modelError) {
-  check('2D-модель подписана для скринридера', modelHtml.includes('2D-модель тела'));
-  check('2D-модель помечена полом', modelHtml.includes('data-sex="male"'));
-  check('в модели нет drag-маркеров', !modelHtml.includes('Двигать:'));
-  check('стопа сбоку нарисована', modelHtml.includes('data-foot="side"'));
-  const footGroup = modelHtml.match(/<g data-foot="side">([\s\S]*?)<\/g>/);
-  const footYs = footGroup
-    ? [...footGroup[1].matchAll(/(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g)].map((match) => Number(match[2]))
-    : [];
-  const footMaxY = footYs.length ? Math.max(...footYs) : 0;
+check(
+  'анатомическая модель рендерится',
+  !mannequinError && mannequinHtml.includes('<svg'),
+  mannequinError ? mannequinError.message : '',
+);
+if (!mannequinError) {
   check(
-    'стопа сбоку заканчивается на полу',
-    Boolean(footGroup) && Math.abs(footMaxY - model.BODY_DRAW.soleY) <= 5,
-    String(footMaxY),
+    'анатомическая модель подписана для скринридера',
+    mannequinHtml.includes('aria-label="Анатомическая модель с углами и зонами мышц"'),
+  );
+  check('анатомическая модель помечена полом', mannequinHtml.includes('data-sex="male"'));
+  check(
+    'в модели есть слои, мышцы и суставы',
+    ['torso', 'limbs', 'head', 'muscles', 'joints', 'angles', 'lengths'].every((layer) =>
+      mannequinHtml.includes(`data-layer="${layer}"`),
+    ) &&
+      mannequinHtml.includes('data-muscle="quads"') &&
+      !mannequinHtml.includes('NaN'),
+  );
+  check(
+    'в модели есть подписи длин сегментов',
+    mannequinHtml.includes('корпус') && mannequinHtml.includes('бедро') && mannequinHtml.includes('голень'),
+  );
+  const seatedStationHtml = renderToString(
+    React.createElement(Mannequin, { pose: squatPose, dimensions: dims, station: 'seated' }),
+  );
+  check(
+    'станция добавляется в манекен по стойке',
+    seatedStationHtml.includes('data-layer="station"') && !mannequinHtml.includes('data-layer="station"'),
   );
   const femaleDims = model.computeBodyDimensions({
     heightCm: 165,
@@ -792,16 +939,59 @@ if (!modelError) {
     measurements: [{ date: '2026-01-01', weightKg: 60 }],
   });
   const femaleHtml = renderToString(
-    React.createElement(BodyModel, {
-      view: 'front',
+    React.createElement(Mannequin, {
       pose: squatPose,
       dimensions: femaleDims,
-      onChangePose: () => undefined,
+      muscleIntensity: technique.muscleIntensity(techniqueSquat, squatDefaults),
     }),
   );
   check(
     'женская модель отличается от мужской',
-    femaleHtml.includes('data-sex="female"') && femaleHtml !== modelHtml,
+    femaleHtml.includes('data-sex="female"') && femaleHtml !== mannequinHtml,
+  );
+}
+
+const TechniquePanel = require_(path.join(outDir, 'components', 'TechniquePanel.js')).TechniquePanel;
+let techniqueHtml = '';
+let techniqueError = null;
+try {
+  techniqueHtml = renderToString(
+    React.createElement(TechniquePanel, {
+      exercise: overheadTech,
+      dimensions: dims,
+      bodyWeightKg: 80,
+      profile: { heightCm: 180, sex: 'male', measurements: [] },
+      pastWorkouts: [],
+      onUpdateBody: () => undefined,
+      onSelectExercise: () => undefined,
+      onOpenLibrary: () => undefined,
+    }),
+  );
+} catch (err) {
+  techniqueError = err;
+}
+check(
+  'панель техники рендерится',
+  !techniqueError &&
+    techniqueHtml.includes('Анатомическая модель') &&
+    techniqueHtml.includes('Карта работы'),
+  techniqueError ? techniqueError.message : '',
+);
+if (!techniqueError) {
+  check(
+    'панель техники показывает стойки и 4 метрики',
+    ['standing', 'seated', 'squat'].every((id) => techniqueHtml.includes(`data-stance="${id}"`)) &&
+      techniqueHtml.includes('Плечо момента') &&
+      techniqueHtml.includes('Н·м') &&
+      techniqueHtml.includes('% от 1ПМ'),
+  );
+  check(
+    'панель техники честно помечает оценку',
+    techniqueHtml.includes('Не ЭМГ') && techniqueHtml.includes('расчётная оценка'),
+  );
+  check(
+    'панель техники рисует анатомическую модель',
+    techniqueHtml.includes('aria-label="Анатомическая модель с углами и зонами мышц"'),
   );
 }
 

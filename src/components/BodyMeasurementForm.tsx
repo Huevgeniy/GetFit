@@ -202,12 +202,12 @@ export const BodyMeasurementForm: React.FC<BodyMeasurementFormProps> = ({
           {heightCm ? (
             <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
               <Info className="h-3 w-3 text-cyan-400" />
-              Рост для модели: {heightCm} см. Меняется во вкладке «Модель».
+              Рост для модели: {heightCm} см. Меняется в профиле.
             </div>
           ) : (
             <div className="flex items-center gap-1.5 rounded-xl border border-amber-500/25 bg-amber-500/5 px-2.5 py-2 text-[10px] text-amber-300">
               <Info className="h-3 w-3" />
-              Укажите рост во вкладке «Модель», чтобы пропорции были точнее.
+              Укажите рост в профиле, чтобы пропорции были точнее.
             </div>
           )}
 

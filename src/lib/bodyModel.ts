@@ -2,6 +2,7 @@ import type {
   BodyCustomMetric,
   BodyMeasurementEntry,
   BodyProfile,
+  UserProfile,
   WorkoutRecord,
 } from '../types';
 import { localDayKey, localDayKeyOffset } from './date.ts';
@@ -233,6 +234,22 @@ export function normalizeBodyProfile(raw: unknown): BodyProfile {
   return { heightCm: height, sex, avatarUrl, measurements, customMetrics, oneRepMaxKg };
 }
 
+/**
+ * Профиль тела с подстановкой роста и пола из общего профиля пользователя.
+ * Во вкладке «Тело» поля роста/пола не редактируются отдельно: если в
+ * bodyProfile они не заданы, берём их из UserProfile.
+ */
+export function effectiveBodyProfile(
+  profile: BodyProfile | null | undefined,
+  user?: Pick<UserProfile, 'heightCm' | 'gender'> | null,
+): BodyProfile {
+  const normalized = normalizeBodyProfile(profile);
+  const heightCm = normalized.heightCm ?? cleanNumber(user?.heightCm, 100, 250);
+  const rawSex = normalized.sex ?? user?.gender;
+  const sex = rawSex === 'female' ? 'female' : rawSex === 'male' ? 'male' : undefined;
+  return { ...normalized, heightCm, sex };
+}
+
 /** Свежие замеры первыми. */
 export function sortMeasurements(entries: BodyMeasurementEntry[]): BodyMeasurementEntry[] {
   return [...entries].sort((a, b) => {
@@ -346,10 +363,14 @@ export interface BodyDimensions {
  * Пропорции строятся от роста, а обхваты уточняют ширину плеч, груди,
  * талии и таза. Это схема для техники, а не антропометрический сканер.
  */
-export function computeBodyDimensions(profile: BodyProfile): BodyDimensions {
+export function computeBodyDimensions(
+  profile: BodyProfile,
+  user?: Pick<UserProfile, 'heightCm' | 'gender'> | null,
+): BodyDimensions {
   const latest = latestMeasurement(profile);
-  const heightCm = profile.heightCm || 175;
-  const sex = profile.sex || 'male';
+  const heightCm = cleanNumber(profile?.heightCm, 100, 250) ?? cleanNumber(user?.heightCm, 100, 250) ?? 175;
+  const rawSex = profile?.sex ?? user?.gender;
+  const sex: 'male' | 'female' = rawSex === 'female' ? 'female' : 'male';
   const female = sex === 'female';
   const scale = BODY_DRAW.drawHeight / heightCm;
   const shoulderFactor = female ? 0.225 : 0.25;

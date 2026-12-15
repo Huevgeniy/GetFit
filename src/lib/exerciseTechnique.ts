@@ -5,7 +5,10 @@ import {
   BodyDimensions,
   DEFAULT_FRONT_POSE,
   DEFAULT_SIDE_POSE,
+  SidePose,
   computePoseMetrics,
+  footSoleOffset,
+  solveTwoBoneIK,
   standingPose,
 } from './bodyModel';
 import {
@@ -1418,14 +1421,75 @@ export function defaultControlValues(exercise: TechniqueExercise): ControlValues
 const valueOf = (values: ControlValues, id: string, fallback: number): number =>
   typeof values[id] === 'number' ? values[id] : fallback;
 
+const roundStance = (value: number): number => Math.round(value * 10) / 10;
+
+function plankSidePose(exercise: TechniqueExercise, values: ControlValues, dims: BodyDimensions): SidePose {
+  const scale = dims.scale;
+  const footOff = footSoleOffset(dims);
+  const upperArm = dims.upperArmLengthCm * scale;
+  const forearm = dims.forearmLengthCm * scale;
+  const armLength = upperArm + forearm;
+  const torso = dims.torsoLengthCm * scale;
+  const thigh = dims.thighLengthCm * scale;
+  const shin = dims.shinLengthCm * scale;
+  const bodyLength = torso + thigh + shin;
+  const isPushUp = exercise.id === 'pushUp';
+  const floorY = BODY_DRAW.soleY;
+  const handY = floorY - 6;
+  let armDx = 0;
+  let verticalReach: number;
+  if (isPushUp) {
+    const depth = Math.min(1, Math.max(0.3, valueOf(values, 'depth', 0.85)));
+    const press = (depth - 0.3) / 0.7;
+    // Сверху руки почти прямые, в нижней точке локти согнуты и плечо ниже.
+    verticalReach = armLength * (0.97 - press * 0.42);
+  } else {
+    const lever = Math.min(1, Math.max(0, valueOf(values, 'lever', 0.5)));
+    armDx = (lever - 0.5) * armLength * 0.8;
+    const maxReach = armLength * 0.985;
+    verticalReach = Math.sqrt(Math.max(maxReach * maxReach - armDx * armDx, maxReach * maxReach * 0.2));
+  }
+  const ankleY = floorY - footOff;
+  const shoulderY = handY - verticalReach;
+  const drop = Math.max(1, shoulderY - ankleY);
+  const span = Math.sqrt(Math.max(bodyLength * bodyLength - drop * drop, bodyLength * bodyLength * 0.05));
+  const ankleX = BODY_DRAW.width / 2 - span * ((thigh + shin) / bodyLength);
+  const ankle = { x: ankleX, y: ankleY };
+  const shoulder = { x: ankleX + span, y: shoulderY };
+  const dir = { x: (shoulder.x - ankle.x) / bodyLength, y: (shoulder.y - ankle.y) / bodyLength };
+  const hip = { x: shoulder.x - dir.x * torso, y: shoulder.y - dir.y * torso };
+  const torsoAngle = (Math.atan2(dir.y, dir.x) * 180) / Math.PI;
+  // Рука строится от пола: кисть на полу, локоть уходит назад (bend = -1).
+  const hand = { x: shoulder.x + armDx, y: handY };
+  const arm = solveTwoBoneIK(shoulder, hand, upperArm, forearm, -1);
+  return {
+    ...DEFAULT_SIDE_POSE,
+    hipX: roundStance(hip.x),
+    hipY: roundStance(hip.y),
+    torsoAngle: roundStance(torsoAngle),
+    headAngle: roundStance(Math.min(-12, torsoAngle - 12)),
+    upperArmAngle: roundStance(arm.thighAngle),
+    forearmAngle: roundStance(arm.shinAngle),
+    thighAngle: roundStance(torsoAngle + 180),
+    shinAngle: roundStance(torsoAngle + 180),
+    footAngle: 125,
+  };
+}
+
 function staticSidePose(exercise: TechniqueExercise, values: ControlValues, dims: BodyDimensions): BodyPose {
   const scale = dims.scale;
-  const side = { ...DEFAULT_SIDE_POSE, headAngle: -90 };
+  const side: SidePose = { ...DEFAULT_SIDE_POSE, headAngle: -90 };
   const range = valueOf(values, 'range', valueOf(values, 'depth', 0.8));
   switch (exercise.poseFamily) {
     case 'seated': {
+      const thigh = dims.thighLengthCm * scale;
+      const shin = dims.shinLengthCm * scale;
       side.hipX = BODY_DRAW.width / 2;
-      side.hipY = BODY_DRAW.soleY - dims.shinLengthCm * scale * 0.92;
+      side.hipY =
+        BODY_DRAW.soleY -
+        footSoleOffset(dims) -
+        shin -
+        thigh * Math.sin((4 * Math.PI) / 180);
       side.torsoAngle = -88;
       side.headAngle = -88;
       side.thighAngle = 4;
@@ -1433,40 +1497,39 @@ function staticSidePose(exercise: TechniqueExercise, values: ControlValues, dims
       side.footAngle = 0;
       side.upperArmAngle = 78;
       side.forearmAngle = 90;
-      if (exercise.id === 'legExtension' || exercise.id === 'legPress') {
-        side.shinAngle = 92 - range * 88;
+      if (exercise.id === 'legExtension') {
+        side.shinAngle = 94 - range * 80;
+      } else if (exercise.id === 'legPress') {
+        side.shinAngle = 64 + range * 55;
       }
       if (exercise.id === 'seatedCalfRaise') {
         side.footAngle = -range * 24;
       }
       if (exercise.id === 'latPulldown') {
-        side.upperArmAngle = -90 + range * 80;
-        side.forearmAngle = -90 + range * 80;
+        const lean = valueOf(values, 'lean', 0.2);
+        side.torsoAngle = -88 - (lean - 0.2) * 12;
+        side.headAngle = side.torsoAngle;
+        const upper = -70 + range * 60;
+        side.upperArmAngle = upper;
+        side.forearmAngle = upper - (50 + range * 60);
       }
       break;
     }
     case 'lying': {
+      const shin = dims.shinLengthCm * scale;
       side.hipX = BODY_DRAW.width / 2;
-      side.hipY = BODY_DRAW.soleY - 92;
+      side.hipY = BODY_DRAW.soleY - shin - footSoleOffset(dims) - 10;
       side.torsoAngle = 180;
       side.headAngle = 180;
       side.thighAngle = 0;
-      side.shinAngle = range * 90;
+      side.shinAngle = exercise.id === 'nordicCurl' ? 10 + range * 75 : 20 + range * 100;
       side.footAngle = 0;
-      side.upperArmAngle = 180;
-      side.forearmAngle = 180;
+      side.upperArmAngle = 0;
+      side.forearmAngle = 0;
       break;
     }
     case 'plank': {
-      side.hipX = BODY_DRAW.width / 2;
-      side.hipY = BODY_DRAW.soleY - 96;
-      side.torsoAngle = 180;
-      side.headAngle = 180;
-      side.thighAngle = 0;
-      side.shinAngle = 0;
-      side.footAngle = 0;
-      side.upperArmAngle = 90;
-      side.forearmAngle = 90;
+      Object.assign(side, plankSidePose(exercise, values, dims));
       break;
     }
     case 'hipThrust': {
@@ -1502,53 +1565,294 @@ function staticSidePose(exercise: TechniqueExercise, values: ControlValues, dims
   return { side, front: { ...DEFAULT_FRONT_POSE } };
 }
 
+/* ------------------------------------------------------------------ */
+/* Стойки и позы                                                       */
+/* ------------------------------------------------------------------ */
+
+export type TechniquePosture = 'standing' | 'seated' | 'squat';
+
+export interface TechniqueStance {
+  id: string;
+  label: string;
+  description: string;
+  values?: Partial<ControlValues>;
+  posture?: TechniquePosture;
+  muscleDelta?: Partial<Record<MuscleId, number>>;
+}
+
+export function techniqueStances(exercise: TechniqueExercise): TechniqueStance[] {
+  switch (exercise.id) {
+    case 'squat':
+    case 'frontSquat':
+      return [
+        {
+          id: 'standing',
+          label: 'Стоя',
+          description: 'Исходное положение: ноги прямые, корпус вертикально.',
+          values: { depth: 0 },
+        },
+        {
+          id: 'box',
+          label: 'На стуле',
+          description: 'Неглубокий сед до уровня стула — промежуточная глубина.',
+          values: { depth: 0.72 },
+        },
+        {
+          id: 'bottom',
+          label: 'На корточках',
+          description: 'Глубокий присед по значениям ползунков.',
+        },
+      ];
+    case 'rdl':
+    case 'goodMorning':
+      return [
+        {
+          id: 'standing',
+          label: 'Стоя',
+          description: 'Верхнее положение: корпус вертикально, руки с весом у бёдер.',
+          values: { hinge: 0 },
+        },
+        {
+          id: 'hinge',
+          label: 'Наклон',
+          description: 'Наклон в тазобедренном шарнире по значениям ползунков.',
+        },
+      ];
+    case 'deadlift':
+    case 'sumoDeadlift':
+      return [
+        {
+          id: 'standing',
+          label: 'Стоя',
+          description: 'Верхняя точка: корпус выпрямлен, штанга у бёдер.',
+          values: { pull: 0 },
+        },
+        {
+          id: 'start',
+          label: 'Старт с пола',
+          description: 'Нижнее положение перед съёмом штанги по значениям ползунков.',
+        },
+      ];
+    case 'lunge':
+    case 'bulgarian':
+      return [
+        {
+          id: 'standing',
+          label: 'Стоя',
+          description: 'Исходное положение: ноги вместе, корпус вертикально.',
+          values: { depth: 0 },
+        },
+        {
+          id: 'lunge',
+          label: 'Выпад',
+          description: 'Глубина выпада по значениям ползунков.',
+        },
+      ];
+    case 'latPulldown':
+    case 'seatedCalfRaise':
+      return [
+        {
+          id: 'seated',
+          label: 'На стуле',
+          description: 'Сед на скамье или тренажёре: таз и колени согнуты, стопы на полу.',
+        },
+        {
+          id: 'standing',
+          label: 'Стоя',
+          description: 'Вертикальная стойка: таз и колени выпрямлены.',
+          posture: 'standing',
+        },
+      ];
+    case 'overhead':
+    case 'lateralRaise':
+    case 'bicepsCurl':
+    case 'tricepsPushdown': {
+      const seatedDelta: Partial<Record<MuscleId, number>> =
+        exercise.id === 'overhead'
+          ? { core: 3, quads: -4, glutes: -4 }
+          : exercise.id === 'lateralRaise'
+            ? { core: 2, sideDelts: 3 }
+            : exercise.id === 'bicepsCurl'
+              ? { core: 2, biceps: 3 }
+              : { core: 2, triceps: 3 };
+      const squatDelta: Partial<Record<MuscleId, number>> =
+        exercise.id === 'overhead'
+          ? { core: 4, quads: 4, glutes: 3 }
+          : exercise.id === 'lateralRaise'
+            ? { core: 4, sideDelts: 2 }
+            : exercise.id === 'bicepsCurl'
+              ? { core: 3, biceps: 2 }
+              : { core: 3, triceps: 2 };
+      return [
+        {
+          id: 'standing',
+          label: 'Стоя',
+          description: 'Вертикальная стойка, стопы на полу.',
+        },
+        {
+          id: 'seated',
+          label: 'На стуле',
+          description: 'Сед на скамье: таз и колени согнуты, стопы на полу, меньше опоры ногами.',
+          posture: 'seated',
+          muscleDelta: seatedDelta,
+        },
+        {
+          id: 'squat',
+          label: 'На корточках',
+          description: 'Глубокий сед на корточках с прямой спиной и напряжённым кором.',
+          posture: 'squat',
+          muscleDelta: squatDelta,
+        },
+      ];
+    }
+    default:
+      return [];
+  }
+}
+
+export function defaultStanceId(exercise: TechniqueExercise): string | null {
+  const stances = techniqueStances(exercise);
+  if (stances.length === 0) return null;
+  const base = stances.find((stance) => !stance.values && !stance.posture);
+  return (base ?? stances[0]).id;
+}
+
+export function resolveTechniqueStance(
+  exercise: TechniqueExercise,
+  stanceId?: string | null,
+): TechniqueStance | null {
+  const stances = techniqueStances(exercise);
+  if (stances.length === 0) return null;
+  if (stanceId) {
+    const found = stances.find((stance) => stance.id === stanceId);
+    if (found) return found;
+  }
+  const fallbackId = defaultStanceId(exercise);
+  return stances.find((stance) => stance.id === fallbackId) ?? stances[0];
+}
+
+export function applyTechniqueStance(
+  exercise: TechniqueExercise,
+  values: ControlValues,
+  stanceId?: string | null,
+): ControlValues {
+  const stance = resolveTechniqueStance(exercise, stanceId);
+  if (!stance?.values) return { ...values };
+  return { ...values, ...stance.values };
+}
+
+function applyStancePosture(
+  pose: BodyPose,
+  posture: TechniquePosture | undefined,
+  dims: BodyDimensions,
+): BodyPose {
+  if (!posture) return pose;
+  const scale = dims.scale;
+  const base = pose.side;
+  const side: SidePose = { ...base };
+  const headDelta = (base.headAngle ?? base.torsoAngle) - base.torsoAngle;
+  if (posture === 'standing') {
+    const standing = standingPose(dims).side;
+    side.hipX = standing.hipX;
+    side.hipY = standing.hipY;
+    side.torsoAngle = standing.torsoAngle;
+    side.headAngle = standing.headAngle ?? standing.torsoAngle;
+    side.thighAngle = standing.thighAngle;
+    side.shinAngle = standing.shinAngle;
+    side.footAngle = base.footAngle;
+  } else if (posture === 'seated') {
+    const thigh = dims.thighLengthCm * scale;
+    const shin = dims.shinLengthCm * scale;
+    const torsoAngle = -88;
+    side.hipX = BODY_DRAW.width / 2;
+    side.hipY =
+      BODY_DRAW.soleY -
+      footSoleOffset(dims) -
+      shin -
+      thigh * Math.sin((4 * Math.PI) / 180);
+    side.torsoAngle = torsoAngle;
+    side.headAngle = torsoAngle + headDelta;
+    side.thighAngle = 4;
+    side.shinAngle = 90;
+    side.footAngle = 0;
+  } else {
+    const thigh = dims.thighLengthCm * scale;
+    const shin = dims.shinLengthCm * scale;
+    const torsoAngle = -72;
+    const ankle = {
+      x: BODY_DRAW.width / 2 + 26,
+      y: BODY_DRAW.soleY - footSoleOffset(dims),
+    };
+    const hip = {
+      x: BODY_DRAW.width / 2 - 8,
+      y: BODY_DRAW.soleY - footSoleOffset(dims) - (thigh + shin) * 0.36,
+    };
+    const leg = solveTwoBoneIK(hip, ankle, thigh, shin, 1);
+    side.hipX = roundStance(hip.x);
+    side.hipY = roundStance(hip.y);
+    side.torsoAngle = torsoAngle;
+    side.headAngle = torsoAngle + headDelta;
+    side.thighAngle = leg.thighAngle;
+    side.shinAngle = leg.shinAngle;
+    side.footAngle = 0;
+  }
+  side.farThighAngle = side.thighAngle;
+  side.farShinAngle = side.shinAngle;
+  side.farFootAngle = side.footAngle;
+  return { ...pose, side };
+}
+
 export function buildTechniquePose(
   exercise: TechniqueExercise,
   values: ControlValues,
   dims: BodyDimensions,
+  stanceId?: string | null,
 ): BodyPose {
+  const stance = resolveTechniqueStance(exercise, stanceId);
+  const effective = applyTechniqueStance(exercise, values, stanceId);
+  let pose: BodyPose | null = null;
   if (exercise.simId) {
     const sim = exerciseById(exercise.simId);
     if (sim) {
       let phase = 0.9;
       if (exercise.id === 'squat' || exercise.id === 'frontSquat') {
-        phase = valueOf(values, 'depth', 0.88);
+        phase = valueOf(effective, 'depth', 0.88);
       } else if (exercise.id === 'rdl' || exercise.id === 'goodMorning') {
-        phase = valueOf(values, 'hinge', 0.85);
+        phase = valueOf(effective, 'hinge', 0.85);
       } else if (exercise.id === 'deadlift' || exercise.id === 'sumoDeadlift') {
-        phase = valueOf(values, 'pull', 0.9);
+        phase = valueOf(effective, 'pull', 0.9);
       } else if (exercise.category === 'horizontalPush') {
-        phase = valueOf(values, 'depth', 0.9);
+        phase = valueOf(effective, 'depth', 0.9);
       } else if (exercise.id === 'overhead') {
-        phase = valueOf(values, 'press', 0.9);
+        phase = valueOf(effective, 'press', 0.9);
       } else if (exercise.category === 'horizontalPull') {
-        phase = valueOf(values, 'pull', 0.9);
+        phase = valueOf(effective, 'pull', 0.9);
       } else if (exercise.id === 'pullup' || exercise.id === 'latPulldown') {
-        phase = valueOf(values, 'range', 0.9);
+        phase = valueOf(effective, 'range', 0.9);
       } else if (exercise.id === 'dips') {
-        phase = valueOf(values, 'depth', 0.88);
+        phase = valueOf(effective, 'depth', 0.88);
       } else if (exercise.id === 'lunge' || exercise.id === 'bulgarian') {
-        phase = valueOf(values, 'depth', 0.88);
+        phase = valueOf(effective, 'depth', 0.88);
       } else if (exercise.id === 'hangingLegRaise') {
         phase = 1;
       }
-      let lean = valueOf(values, 'lean', 0);
+      let lean = valueOf(effective, 'lean', 0);
       if (exercise.category === 'horizontalPull') {
-        lean = (valueOf(values, 'torso', 0.5) - 0.5) * 2;
+        lean = (valueOf(effective, 'torso', 0.5) - 0.5) * 2;
       }
       if (exercise.id === 'goodMorning') {
         lean = 0;
       }
-      const pose = exercisePose(sim, phase, dims, { amplitude: 1, lean });
+      pose = exercisePose(sim, phase, dims, { amplitude: 1, lean });
       if (exercise.id === 'hangingLegRaise') {
-        const lift = valueOf(values, 'range', 0.8);
+        const lift = valueOf(effective, 'range', 0.8);
         pose.side.thighAngle = Math.round(90 - lift * 82);
         pose.side.shinAngle = Math.round(90 - lift * 55);
       }
-      return pose;
     }
   }
-  return staticSidePose(exercise, values, dims);
+  if (!pose) pose = staticSidePose(exercise, effective, dims);
+  return applyStancePosture(pose, stance?.posture, dims);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1558,20 +1862,33 @@ export function buildTechniquePose(
 export function muscleIntensity(
   exercise: TechniqueExercise,
   values: ControlValues,
+  stanceId?: string | null,
 ): Partial<Record<MuscleId, number>> {
+  const stance = resolveTechniqueStance(exercise, stanceId);
+  const effective = applyTechniqueStance(exercise, values, stanceId);
   const result: Partial<Record<MuscleId, number>> = { ...exercise.muscleMap };
   for (const shift of exercise.shifts) {
     const control = exercise.controls.find((item) => item.id === shift.controlId);
     if (!control) continue;
-    const current = valueOf(values, control.id, control.defaultValue);
+    const current = valueOf(effective, control.id, control.defaultValue);
     const diff = current - control.defaultValue;
     if (Math.abs(diff) < control.step * 0.5) continue;
+    const span = Math.max(control.max - control.min, 0.0001);
+    const burst = Math.round(Math.min(1, Math.abs(diff) / span) * 140) / 10;
     const direction = diff > 0 ? 1 : -1;
     for (const id of direction > 0 ? shift.up : shift.down) {
-      result[id] = Math.min(100, Math.max(0, (result[id] ?? 0) + 12));
+      result[id] = Math.round(Math.min(100, Math.max(0, (result[id] ?? 0) + burst)) * 10) / 10;
     }
     for (const id of direction > 0 ? shift.down : shift.up) {
-      result[id] = Math.min(100, Math.max(0, (result[id] ?? 0) - 12));
+      result[id] = Math.round(Math.min(100, Math.max(0, (result[id] ?? 0) - burst)) * 10) / 10;
+    }
+  }
+  if (stance?.muscleDelta) {
+    for (const [rawId, delta] of Object.entries(stance.muscleDelta)) {
+      if (typeof delta !== 'number' || !Number.isFinite(delta)) continue;
+      const id = rawId as MuscleId;
+      if (!(id in result)) continue;
+      result[id] = Math.round(Math.min(100, Math.max(0, (result[id] ?? 0) + delta)) * 10) / 10;
     }
   }
   return result;
@@ -1580,12 +1897,14 @@ export function muscleIntensity(
 export function activeShifts(
   exercise: TechniqueExercise,
   values: ControlValues,
+  stanceId?: string | null,
 ): Array<{ shift: ShiftRule; direction: 1 | -1; text: string }> {
+  const effective = applyTechniqueStance(exercise, values, stanceId);
   const result: Array<{ shift: ShiftRule; direction: 1 | -1; text: string }> = [];
   for (const shift of exercise.shifts) {
     const control = exercise.controls.find((item) => item.id === shift.controlId);
     if (!control) continue;
-    const current = valueOf(values, control.id, control.defaultValue);
+    const current = valueOf(effective, control.id, control.defaultValue);
     const diff = current - control.defaultValue;
     if (Math.abs(diff) < control.step * 0.5) continue;
     result.push({
