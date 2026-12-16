@@ -460,7 +460,9 @@ export default function App() {
   /** Прямой переход в «Режим» на нужную под-вкладку (еда, нутриенты, сон). */
   const [nutritionRequest, setNutritionRequest] = useState<NutritionOpenRequest | null>(null);
   /** Прямой переход в профиль: например, к форме InBody из «Прогресса». */
-  const [profileInitialTab, setProfileInitialTab] = useState<'general' | 'inbody'>('general');
+  const [profileInitialTab, setProfileInitialTab] = useState<'general' | 'inbody' | 'settings'>('general');
+  const [profileScrollTarget, setProfileScrollTarget] = useState<string | null>(null);
+  const [profileFocusNonce, setProfileFocusNonce] = useState(0);
 
   // Сигнал одноразовый: уходя с «Тренировок», сбрасываем его, чтобы при
   // возврате открывался основной список, а не графики.
@@ -1050,10 +1052,11 @@ export default function App() {
   }, [currentTab, nutritionRequest]);
 
   useEffect(() => {
-    if (currentTab !== 'profile' && profileInitialTab !== 'general') {
+    if (currentTab !== 'profile' && (profileInitialTab !== 'general' || profileScrollTarget)) {
       setProfileInitialTab('general');
+      setProfileScrollTarget(null);
     }
-  }, [currentTab, profileInitialTab]);
+  }, [currentTab, profileInitialTab, profileScrollTarget]);
 
   // Если пользователь ушёл с «Тренировок», марафоны больше не считаются открытыми:
   // обучение запустится при следующем осознанном заходе в под-вкладку.
@@ -2109,9 +2112,11 @@ export default function App() {
     setCurrentTab('nutrition');
   };
 
-  /** Переход в профиль на конкретную вкладку (сейчас — «Состав тела»). */
-  const openProfileAt = (tab: 'general' | 'inbody') => {
+  /** Переход в профиль на конкретную вкладку (например, «Состав тела» или «Настройки»). */
+  const openProfileAt = (tab: 'general' | 'inbody' | 'settings', options?: { scrollTo?: string }) => {
     setProfileInitialTab(tab);
+    setProfileScrollTarget(options?.scrollTo ?? null);
+    setProfileFocusNonce((nonce) => nonce + 1);
     setCurrentTab('profile');
   };
 
@@ -2829,6 +2834,8 @@ export default function App() {
                   pastWorkouts={pastWorkouts}
                   onOpenBodyProgress={() => openProgressAt({ bodyMetricKey: 'body.weight' })}
                   initialTab={profileInitialTab}
+                  scrollTarget={profileScrollTarget}
+                  focusNonce={profileFocusNonce}
                 />
               )}
             </>
@@ -2999,6 +3006,7 @@ export default function App() {
           }}
           pendingPenaltiesCount={pendingPenaltiesCount}
           features={features}
+          onOpenSectionSettings={() => openProfileAt('settings', { scrollTo: 'feature-settings' })}
         />
       </div>
     </div>

@@ -36,6 +36,8 @@ interface NavigationProps {
   onChangeTab: (tab: NavTab) => void;
   pendingPenaltiesCount?: number;
   features?: FeatureFlags;
+  /** Прямой переход из «Ещё» к настройкам разделов в профиле. */
+  onOpenSectionSettings?: () => void;
 }
 
 interface TabDef {
@@ -54,6 +56,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   onChangeTab,
   pendingPenaltiesCount = 0,
   features,
+  onOpenSectionSettings,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -204,7 +207,9 @@ export const Navigation: React.FC<NavigationProps> = ({
             <button
               type="button"
               onClick={() => {
-                onChangeTab('profile');
+                hapticSelect();
+                if (onOpenSectionSettings) onOpenSectionSettings();
+                else onChangeTab('profile');
                 setMenuOpen(false);
               }}
               className="mt-2 w-full rounded-xl border border-[#22303f] bg-[#111a23] px-3 py-2 text-[11px] font-semibold text-slate-400 hover:text-slate-200"

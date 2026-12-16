@@ -472,82 +472,78 @@ export const TechniquePanel: React.FC<TechniquePanelProps> = ({
         </div>
 
         <div className="rounded-xl border border-[#d8cdb8] bg-[#f3eee2] p-2 text-[#4f4335] shadow-[inset_0_1px_0_rgba(255,255,255,0.65)]">
-          <div className="grid grid-cols-[minmax(0,1.06fr)_minmax(0,0.94fr)] gap-2">
-            <div className="flex min-w-0 flex-col justify-between">
-              <div className="flex justify-center">
-                <BodyMannequin
-                  pose={pose}
-                  dimensions={dimensions}
-                  muscleIntensity={intensities}
-                  angles={angleSpecs}
-                  equipment={mannequinEquipment(exercise, weight)}
-                  station={stationFor(exercise, activePosture)}
-                  className="w-full max-w-[330px] select-none"
-                />
-              </div>
-              <div className="mt-1 space-y-0.5 text-[9px] leading-tight text-[#8b7a64]">
-                <div className="flex items-center gap-1.5 whitespace-nowrap">
-                  <span className="h-1.5 w-10 rounded-full" style={{ background: HEAT_GRADIENT }} />
-                  <span>нагрузка</span>
-                </div>
-                <div className="whitespace-nowrap">ориентир, не измерение</div>
-              </div>
+          <div className="flex justify-center">
+            <BodyMannequin
+              pose={pose}
+              dimensions={dimensions}
+              muscleIntensity={intensities}
+              angles={angleSpecs}
+              equipment={mannequinEquipment(exercise, weight)}
+              station={stationFor(exercise, activePosture)}
+              className="w-full select-none"
+            />
+          </div>
+          <div className="mt-1 flex items-center justify-between gap-2 px-1 text-[9px] leading-tight text-[#8b7a64]">
+            <div className="flex items-center gap-1.5 whitespace-nowrap">
+              <span className="h-1.5 w-10 rounded-full" style={{ background: HEAT_GRADIENT }} />
+              <span>нагрузка</span>
             </div>
+            <span className="whitespace-nowrap">ориентир, не измерение</span>
+          </div>
 
-            <div className="min-w-0">
-              <div className="flex items-baseline justify-between gap-1">
-                <span className="text-[10px] font-black uppercase leading-tight tracking-wide text-[#3f3529]">Карта работы</span>
-                <span className="text-[9px] text-[#8b7a64]">ориентировочно</span>
-              </div>
-              <div className="mt-1 space-y-0.5">
-                {muscleRows.map((id) => {
-                  const meta = MUSCLES[id];
-                  const value = intensities[id] ?? 0;
-                  const up = muscleUp.has(id);
-                  const down = muscleDown.has(id);
-                  return (
-                    <div
-                      key={id}
-                      data-muscle-row={id}
-                      data-active={value > 0 ? 'true' : 'false'}
-                      className="rounded-lg px-1 py-0.5 transition-colors duration-300"
-                      style={{
-                        backgroundColor:
-                          value >= 60
-                            ? 'rgba(201,66,50,0.09)'
-                            : value >= 35
-                              ? 'rgba(226,121,52,0.08)'
-                              : value >= 15
-                                ? 'rgba(214,176,66,0.09)'
-                                : 'transparent',
-                      }}
-                    >
-                      <div className="flex items-center justify-between gap-1 text-[9px] leading-tight">
-                        <span className="flex min-w-0 items-center gap-0.5 font-bold text-[#3f3529]">
-                          <span className="truncate">{meta.label}</span>
-                          {up && <ArrowUp className="h-2 w-2 shrink-0 text-[#b91c1c]" />}
-                          {down && <ArrowDown className="h-2 w-2 shrink-0 text-[#1d6b52]" />}
-                        </span>
-                        <span className="shrink-0 font-mono text-[8px] font-bold text-[#6d5d4a]">{Math.round(value)}%</span>
-                      </div>
-                      <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-[#e3d9c7]">
-                        <div
-                          className="h-full rounded-full transition-[width] duration-500 ease-out"
-                          style={{
-                            width: `${Math.min(100, Math.max(0, value))}%`,
-                            backgroundImage: HEAT_GRADIENT,
-                            backgroundSize: `${value > 0 ? 10000 / value : 100}% 100%`,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              <p className="mt-1 text-[9px] leading-snug text-[#8b7a64]">
-                Качественная оценка по 2D-геометрии. Не ЭМГ и не медицинский диагноз.
-              </p>
+          <div className="mt-2 rounded-lg border border-[#ded3c0] bg-[#f8f3e8] px-2 py-1.5">
+            <div className="flex items-baseline justify-between gap-1">
+              <span className="text-[10px] font-black uppercase leading-tight tracking-wide text-[#3f3529]">Карта работы</span>
+              <span className="text-[9px] text-[#8b7a64]">ориентировочно</span>
             </div>
+            <div className="mt-1 grid grid-cols-2 gap-x-2 gap-y-1">
+              {muscleRows.map((id) => {
+                const meta = MUSCLES[id];
+                const value = intensities[id] ?? 0;
+                const up = muscleUp.has(id);
+                const down = muscleDown.has(id);
+                return (
+                  <div
+                    key={id}
+                    data-muscle-row={id}
+                    data-active={value > 0 ? 'true' : 'false'}
+                    className="min-w-0 rounded-md px-1 py-0.5 transition-colors duration-300"
+                    style={{
+                      backgroundColor:
+                        value >= 60
+                          ? 'rgba(201,66,50,0.09)'
+                          : value >= 35
+                            ? 'rgba(226,121,52,0.08)'
+                            : value >= 15
+                              ? 'rgba(214,176,66,0.09)'
+                              : 'transparent',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[9px] leading-tight">
+                      <span className="flex min-w-0 items-center gap-0.5 font-bold text-[#3f3529]">
+                        <span className="truncate">{meta.label}</span>
+                        {up && <ArrowUp className="h-2 w-2 shrink-0 text-[#b91c1c]" />}
+                        {down && <ArrowDown className="h-2 w-2 shrink-0 text-[#1d6b52]" />}
+                      </span>
+                      <span className="shrink-0 font-mono text-[8px] font-bold text-[#6d5d4a]">{Math.round(value)}%</span>
+                    </div>
+                    <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-[#e3d9c7]">
+                      <div
+                        className="h-full rounded-full transition-[width] duration-500 ease-out"
+                        style={{
+                          width: `${Math.min(100, Math.max(0, value))}%`,
+                          backgroundImage: HEAT_GRADIENT,
+                          backgroundSize: `${value > 0 ? 10000 / value : 100}% 100%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="mt-1 text-[9px] leading-snug text-[#8b7a64]">
+              Качественная оценка по 2D-геометрии. Не ЭМГ и не медицинский диагноз.
+            </p>
           </div>
         </div>
 

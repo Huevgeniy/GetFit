@@ -56,7 +56,7 @@ import { FEATURES, FeatureKey, getFeatureFlags, isAdvancedMode } from '../lib/fe
 import { TourId } from '../lib/tours';
 import { localDayKey } from '../lib/steps';
 
-type ProfileTab = 'general' | 'records' | 'disciplines' | 'inbody' | 'achievements' | 'settings';
+export type ProfileTab = 'general' | 'records' | 'disciplines' | 'inbody' | 'achievements' | 'settings';
 
 interface ProfileViewProps {
   user: UserProfile;
@@ -98,6 +98,10 @@ interface ProfileViewProps {
   onOpenBodyProgress?: () => void;
   /** Начальная под-вкладка: удобно для прямых ссылок и тестов. */
   initialTab?: ProfileTab;
+  /** Необязательный id блока, к которому нужно прокрутить при прямом переходе. */
+  scrollTarget?: string | null;
+  /** Меняется при каждом прямом переходе, чтобы повторить переход на ту же вкладку. */
+  focusNonce?: number;
 }
 
 const RECORD_METRICS: Array<{ id: PersonalRecordMetric; label: string }> = [
@@ -150,9 +154,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   pastWorkouts = [],
   onOpenBodyProgress,
   initialTab = 'general',
+  scrollTarget = null,
+  focusNonce = 0,
 }) => {
   const [profileTab, setProfileTab] = useState<ProfileTab>(initialTab);
   const [importStatus, setImportStatus] = useState<string | null>(null);
+
+  // Прямой переход (например, «Настроить разделы» из меню «Ещё»):
+  // переключаем под-вкладку и при необходимости подкручиваем к нужному блоку.
+  useEffect(() => {
+    setProfileTab(initialTab);
+    if (!scrollTarget) return;
+    const timer = window.setTimeout(() => {
+      const target = document.getElementById(scrollTarget);
+      if (target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [initialTab, scrollTarget, focusNonce]);
 
   // Базовый режим: четыре вкладки. Дополнительные разделы включает пользователь.
   const advancedMode = isAdvancedMode(user);
@@ -1136,7 +1156,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
 
           {/* Режим приложения: базовый или расширенный */}
-          <div id="feature-settings" className="bg-[#101820] border border-[#22303f] rounded-2xl p-3.5 space-y-3">
+          <div id="feature-settings" className="scroll-mt-20 bg-[#101820] border border-[#22303f] rounded-2xl p-3.5 space-y-3">
             <div className="flex items-center gap-2">
               <Settings className="w-4 h-4 text-emerald-400" />
               <div>

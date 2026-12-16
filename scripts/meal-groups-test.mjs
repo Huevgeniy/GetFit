@@ -1,6 +1,6 @@
 /**
  * Unit-проверки группировки истории питания по приёмам.
- * Запуск: node scripts/meal-groups-test.mjs
+ * Запуск: npm run test:meals (через tsx: скрипт импортирует .ts напрямую)
  */
 import {
   groupMealsForDay,

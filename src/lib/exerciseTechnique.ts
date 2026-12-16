@@ -1849,6 +1849,11 @@ export function buildTechniquePose(
         pose.side.thighAngle = Math.round(90 - lift * 82);
         pose.side.shinAngle = Math.round(90 - lift * 55);
       }
+      if (exercise.id === 'inclineBench') {
+        /* Наклонная скамья: голова выше таза примерно на 25-26°, ноги остаются на полу. */
+        pose.side.torsoAngle = 206;
+        pose.side.headAngle = 206;
+      }
     }
   }
   if (!pose) pose = staticSidePose(exercise, effective, dims);
