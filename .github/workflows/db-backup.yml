@@ -1,0 +1,163 @@
+name: DB backup
+
+on:
+  schedule:
+    # Ежедневно в 02:17 UTC (05:17 МСК) — не в начале часа, чтобы не толпиться в очереди GitHub.
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      # Одноразовый Postgres для проверки, что зашифрованный дамп действительно восстанавливается.
+      restore-db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: restore
+          POSTGRES_PASSWORD: restore_check_only
+          POSTGRES_DB: restore_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U restore -d restore_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      # Секреты репозитория (Settings → Secrets and variables → Actions):
+      # DATABASE_URL (Session pooler), BACKUP_PASSPHRASE, BACKUP_REPO, BACKUP_REPO_TOKEN.
+      # YANDEX_DISK_TOKEN необязателен; папку на Диске можно задать переменной YANDEX_DISK_DIR.
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      BACKUP_REPO: ${{ secrets.BACKUP_REPO }}
+      BACKUP_REPO_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
+      YANDEX_DISK_TOKEN: ${{ secrets.YANDEX_DISK_TOKEN }}
+      GH_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
+      RETENTION_DAYS: 30
+    steps:
+      - name: Проверить секреты
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in DATABASE_URL BACKUP_PASSPHRASE BACKUP_REPO BACKUP_REPO_TOKEN; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Не задан секрет репозитория $name (Settings → Secrets and variables → Actions)"
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+
+      - name: Снять дамп и зашифровать (AES-256)
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p .db-backup
+          stamp="$(date -u +%Y%m%d-%H%M%S)"
+          file="getfit-db-${stamp}.dump.enc"
+          echo "BACKUP_FILE=$file" >> "$GITHUB_ENV"
+          echo "BACKUP_TAG=db-${stamp}" >> "$GITHUB_ENV"
+          # Пароль и DATABASE_URL передаются контейнеру через переменные окружения,
+          # а не аргументами командной строки, чтобы не светиться в логах и процессах.
+          docker run --rm \
+            -e DATABASE_URL \
+            -e PGSSLMODE=require \
+            postgres:17-alpine \
+            sh -c 'pg_dump --format=custom --no-owner --no-privileges --compress=9 --dbname="$DATABASE_URL"' \
+            | openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 -md sha256 \
+                -pass env:BACKUP_PASSPHRASE -out ".db-backup/$file"
+          test -s ".db-backup/$file"
+          (cd .db-backup && sha256sum "$file" > "$file.sha256")
+          echo "Зашифрованный дамп: $(du -h ".db-backup/$file" | cut -f1)"
+
+      - name: Проверить восстановление в сервисном Postgres
+        run: |
+          set -euo pipefail
+          umask 077
+          dump=".db-backup/restore.dump"
+          trap 'rm -f "$dump"' EXIT
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \
+            -pass env:BACKUP_PASSPHRASE \
+            -in ".db-backup/$BACKUP_FILE" -out "$dump"
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/.db-backup:/work:ro" \
+            -e PGPASSWORD=restore_check_only \
+            postgres:17-alpine \
+            pg_restore --exit-on-error --single-transaction --no-owner --no-privileges \
+              -h 127.0.0.1 -p 5432 -U restore -d restore_test /work/restore.dump
+          tables="$(docker run --rm --network host -e PGPASSWORD=restore_check_only postgres:17-alpine \
+            psql -h 127.0.0.1 -p 5432 -U restore -d restore_test -At -v ON_ERROR_STOP=1 \
+            -c "select count(*) from information_schema.tables where table_schema='public' and table_name in ('user_state','user_backup_log','battles','shared_templates','discipline_contracts')")"
+          if [ "$tables" != "5" ]; then
+            echo "::error::После восстановления найдено таблиц: $tables из 5"
+            exit 1
+          fi
+          rows="$(docker run --rm --network host -e PGPASSWORD=restore_check_only postgres:17-alpine \
+            psql -h 127.0.0.1 -p 5432 -U restore -d restore_test -At -v ON_ERROR_STOP=1 \
+            -c "select count(*) from user_state")"
+          echo "Восстановление проверено: 5 таблиц, записей user_state: $rows"
+
+      - name: Опубликовать в приватный репозиторий бэкапов
+        run: |
+          set -euo pipefail
+          visibility="$(gh repo view "$BACKUP_REPO" --json visibility --jq .visibility)"
+          if [ "$visibility" != "PRIVATE" ]; then
+            echo "::error::Репозиторий $BACKUP_REPO должен быть приватным, сейчас: $visibility"
+            exit 1
+          fi
+          gh release create "$BACKUP_TAG" \
+            ".db-backup/$BACKUP_FILE" \
+            ".db-backup/$BACKUP_FILE.sha256" \
+            --repo "$BACKUP_REPO" \
+            --title "Бэкап БД $(date -u +"%Y-%m-%d %H:%M") UTC" \
+            --notes "Зашифрованный pg_dump (AES-256-CBC + PBKDF2). Проверка восстановления в сервисном Postgres пройдена. Пароль — секрет BACKUP_PASSPHRASE."
+
+      - name: Ротация старых бэкапов
+        run: |
+          set -euo pipefail
+          cutoff="$(date -u -d "$RETENTION_DAYS days ago" +%s)"
+          gh release list --repo "$BACKUP_REPO" --limit 100 --json tagName,createdAt \
+            | jq -r --argjson cutoff "$cutoff" '.[] | select((.createdAt | fromdateiso8601) < $cutoff) | .tagName' \
+            | while IFS= read -r tag; do
+                [ -n "$tag" ] || continue
+                echo "Удаляю старый бэкап: $tag"
+                gh release delete "$tag" --repo "$BACKUP_REPO" --yes --cleanup-tag
+              done
+
+      - name: Залить копию на Яндекс.Диск (если настроен)
+        if: ${{ env.YANDEX_DISK_TOKEN != '' }}
+        env:
+          YANDEX_DISK_DIR: ${{ vars.YANDEX_DISK_DIR || 'GetFit-backups' }}
+        run: |
+          set -euo pipefail
+          api="https://cloud-api.yandex.net/v1/disk/resources"
+          dir="disk:/${YANDEX_DISK_DIR:-GetFit-backups}"
+          status="$(curl -sS -o /dev/null -w '%{http_code}' -X PUT \
+            -H "Authorization: OAuth $YANDEX_DISK_TOKEN" -G "$api" \
+            --data-urlencode "path=$dir")"
+          case "$status" in
+            200|201|409) ;;
+            *) echo "::error::Яндекс.Диск: не удалось создать папку (HTTP $status)"; exit 1 ;;
+          esac
+          meta="$(curl -fsS -H "Authorization: OAuth $YANDEX_DISK_TOKEN" -G "${api}/upload" \
+            --data-urlencode "path=${dir}/${BACKUP_FILE}" \
+            --data-urlencode "overwrite=true")"
+          href="$(printf '%s' "$meta" | jq -r '.href // empty')"
+          if [ -z "$href" ]; then
+            echo "::error::Яндекс.Диск не вернул ссылку на загрузку"
+            exit 1
+          fi
+          curl -fsS --retry 3 -X PUT --upload-file ".db-backup/$BACKUP_FILE" "$href"
+          echo "Копия отправлена на Яндекс.Диск: ${dir}/${BACKUP_FILE}"
+
+      - name: Удалить локальные файлы с дампом
+        if: always()
+        run: rm -rf .db-backup
