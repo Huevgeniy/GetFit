@@ -49,9 +49,6 @@ const { window } = dom;
 
 // В интеграционном тесте не нужен онбординг-оверлей: он сам переключает вкладки
 window.localStorage.setItem('getfit_tour_completed', 'true');
-// Обучение по «Телу» проверяется отдельным тестом туров: здесь оно только мешало бы кликам.
-window.localStorage.setItem('getfit_tour_done:tg:555:body', 'true');
-window.localStorage.setItem('getfit_tour_done:local:body', 'true');
 
 // Дневник для проверки микронутриентов: 7 дней с рыбой, овсянкой и брокколи.
 const domNow = new Date();
@@ -529,7 +526,7 @@ if (process.env.DOM_DEBUG === '1') {
 }
 
 const BASIC_TABS = ['Сегодня', 'Тренировки', 'Режим', 'Профиль', 'Ещё'];
-const ADVANCED_TABS = ['Лаборатория', 'Циклы', 'Разряды', 'Дисциплина', 'Тело', 'Зарубы'];
+const ADVANCED_TABS = ['Лаборатория', 'Циклы', 'Разряды', 'Дисциплина', 'Зарубы'];
 check(
   'базовый режим: внизу ежедневные разделы, профиль и «Ещё»',
   BASIC_TABS.every((label) => navLabels().some((l) => l.includes(label))) &&
@@ -814,6 +811,23 @@ if (bodyModeButton) {
       Boolean(container.querySelector('#progress-body-group-measurements')) &&
       Boolean(container.querySelector('#progress-body-group-custom')),
   );
+  const measurementsGroup = container.querySelector('#progress-body-group-measurements');
+  if (measurementsGroup) {
+    await act(async () => {
+      measurementsGroup.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    check(
+      'группа «Замеры» показывает анализ без манекена',
+      text().includes('Объём по группам') &&
+        text().includes('Рост замеров и нагрузка') &&
+        !text().includes('Анатомическая модель') &&
+        !text().includes('Плечо момента'),
+      text().slice(-220),
+    );
+  }
   const customGroup = container.querySelector('#progress-body-group-custom');
   if (customGroup) {
     await act(async () => {
@@ -1198,7 +1212,7 @@ if (advancedToggle) {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
   });
-  const featureToggles = ['marathons', 'battles', 'discipline', 'ranks', 'body', 'lab', 'periodization', 'knowledge'];
+  const featureToggles = ['marathons', 'battles', 'discipline', 'ranks', 'lab', 'periodization', 'knowledge'];
   check(
     'расширенный режим показывает все тумблеры разделов',
     featureToggles.every((key) => Boolean(container.querySelector(`#feature-toggle-${key}`))),
@@ -1208,7 +1222,6 @@ if (advancedToggle) {
     text().includes('Серии дней с шагами') &&
       text().includes('Дуэли 1 на 1') &&
       text().includes('Нормативы по пауэрлифтингу') &&
-      text().includes('Замеры, пропорции') &&
       text().includes('Личные эксперименты') &&
       text().includes('Блоки роста мышц') &&
       text().includes('Личные шпаргалки'),
@@ -1267,7 +1280,7 @@ if (enableAll) {
   );
   check(
     'дополнительные разделы убраны в «Ещё»',
-    !['Зарубы', 'Дисциплина', 'Разряды', 'Тело', 'Лаборатория', 'Циклы', 'База знаний'].some((label) =>
+    !['Зарубы', 'Дисциплина', 'Разряды', 'Лаборатория', 'Циклы', 'База знаний'].some((label) =>
       navLabels().some((item) => item.includes(label)),
     ),
     JSON.stringify(navLabels()),
@@ -1282,7 +1295,7 @@ if (enableAll) {
     });
     check(
       'меню «Ещё» показывает все включённые разделы',
-      ['Зарубы', 'Дисциплина', 'Разряды', 'Тело', 'Лаборатория', 'Циклы', 'База знаний'].every((label) => text().includes(label)),
+      ['Зарубы', 'Дисциплина', 'Разряды', 'Лаборатория', 'Циклы', 'База знаний'].every((label) => text().includes(label)),
       text().slice(-260),
     );
     const closeMore = container.querySelector('[role="dialog"] [aria-label="Закрыть"]');
@@ -1298,7 +1311,7 @@ if (enableAll) {
   }
 }
 
-// 4a-3. Раздел «Тело»: открывается из «Ещё», замеры, модель и упражнения
+// 4a-3. Раздел «Тело» удалён: в «Ещё» его нет, а его функции живут в профиле, тренировках и прогрессе
 const moreForBody = navButton('Ещё');
 if (moreForBody) {
   await act(async () => {
@@ -1310,307 +1323,346 @@ if (moreForBody) {
   const bodyEntry = [...container.querySelectorAll('[role="dialog"] button')].find((el) =>
     (el.textContent || '').trim().startsWith('Тело'),
   );
-  check('в меню «Ещё» есть раздел «Тело»', Boolean(bodyEntry), text().slice(-200));
-  if (bodyEntry) {
+  check('в меню «Ещё» больше нет раздела «Тело»', !bodyEntry, text().slice(-220));
+  check('нет экрана «Тело и биомеханика»', !text().includes('Тело и биомеханика') && !renderError);
+  const closeMoreBody = container.querySelector('[role="dialog"] [aria-label="Закрыть"]');
+  if (closeMoreBody) {
     await act(async () => {
-      bodyEntry.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      closeMoreBody.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     });
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 220));
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+  }
+}
+
+// 4a-4. База знаний: открывается из «Ещё», поиск, редактор и примеры
+const moreForKnowledge = navButton('Ещё');
+if (moreForKnowledge) {
+  await act(async () => {
+    moreForKnowledge.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  });
+  const knowledgeEntry = [...container.querySelectorAll('[role="dialog"] button')].find((el) =>
+    (el.textContent || '').trim().startsWith('База знаний'),
+  );
+  check('в меню «Ещё» есть раздел «База знаний»', Boolean(knowledgeEntry), text().slice(-220));
+  if (knowledgeEntry) {
+    await act(async () => {
+      knowledgeEntry.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 240));
     });
     check(
-      'вкладка «Тело» открывается',
-      !renderError && text().includes('Тело и биомеханика'),
-      text().slice(0, 160),
+      'раздел «База знаний» открывается',
+      !renderError && text().includes('Заметки с источниками, статусом проверки'),
+      text().slice(0, 180),
     );
-    check('без замеров показан стартовый экран', text().includes('Начните с первого замера'));
-
-    const measurementTab = container.querySelector('#body-tab-measurements');
-    check('у раздела есть вкладка «Замеры»', Boolean(measurementTab));
-    if (measurementTab) {
+    check(
+      'пустая база предлагает стартовые примеры',
+      text().includes('Пока нет заметок') && text().includes('Начать с примера'),
+      text().slice(-260),
+    );
+    check(
+      'в базе есть поиск по заметкам',
+      Boolean(container.querySelector('input[placeholder*="Поиск по заметкам"]')),
+    );
+    const newNoteButton = buttons().find((el) => (el.textContent || '').trim() === 'Заметка');
+    check('в базе можно создать заметку', Boolean(newNoteButton));
+    if (newNoteButton) {
       await act(async () => {
-        measurementTab.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        newNoteButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
       });
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 80));
+        await new Promise((resolve) => setTimeout(resolve, 120));
       });
-      const addMeasurement = container.querySelector('#body-add-measurement-empty');
-      check('можно начать с добавления замера', Boolean(addMeasurement));
-      if (addMeasurement) {
+      check(
+        'редактор заметки открывается',
+        text().includes('Новая заметка') && text().includes('Текст заметки'),
+        text().slice(-240),
+      );
+      check(
+        'в редакторе есть вкладка проверки ИИ и источники',
+        text().includes('Проверка ИИ') && text().includes('Источники'),
+      );
+      const cancelNote = buttons().find((el) => (el.textContent || '').trim() === 'Отмена');
+      if (cancelNote) {
         await act(async () => {
-          addMeasurement.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+          cancelNote.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
         });
         await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 80));
+          await new Promise((resolve) => setTimeout(resolve, 100));
         });
-        check('форма замера открывается', Boolean(container.querySelector('#body-measurement-form')));
-        const weightInput = container.querySelector('#body-measurement-weight');
-        const waistInput = container.querySelector('#body-measurement-waistCm');
-        check('в форме есть вес и обхваты', Boolean(weightInput) && Boolean(waistInput));
-        if (weightInput && waistInput) {
-          const setValue = (input, value) => {
-            const setter = Object.getOwnPropertyDescriptor(
-              window.HTMLInputElement.prototype,
-              'value',
-            ).set;
-            setter.call(input, value);
-            input.dispatchEvent(new window.Event('input', { bubbles: true }));
-          };
-          await act(async () => {
-            setValue(waistInput, '82');
-          });
-          const saveMeasurement = container.querySelector('#body-measurement-save');
-          check('замер можно сохранить', Boolean(saveMeasurement));
-          if (saveMeasurement) {
-            await act(async () => {
-              saveMeasurement.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-            });
-            await act(async () => {
-              await new Promise((resolve) => setTimeout(resolve, 1700));
-            });
-            check('замер появился в истории', text().includes('Все замеры') && text().includes('82'), text().slice(0, 160));
-            check(
-              'замер уходит в облако вместе с профилем',
-              requests.some(
-                (r) => r.url === '/api/db/sync' && String(r.body || '').includes('bodyProfile'),
-              ),
-            );
-          }
-        }
       }
     }
+  }
+}
 
-    const exercisesTab = container.querySelector('#body-tab-exercises');
-    if (exercisesTab) {
+// 4a-5. Замеры тела переехали в «Профиль» → «Состав тела»
+await clickNav('Профиль');
+const bodyTabClicked = await clickByText('Состав тела');
+check('в профиле открывается вкладка «Состав тела»', bodyTabClicked);
+if (bodyTabClicked) {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 160));
+  });
+  check(
+    'во вкладке «Состав тела» есть блок замеров',
+    Boolean(container.querySelector('#profile-body-measurements')) &&
+      text().includes('Замеры тела') &&
+      text().includes('Начните с первого замера'),
+    text().slice(-240),
+  );
+  const addMeasurement = container.querySelector('#body-add-measurement');
+  check('новый замер открывается из «Состава тела»', Boolean(addMeasurement));
+  if (addMeasurement) {
+    await act(async () => {
+      addMeasurement.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    check('форма замера открывается', Boolean(container.querySelector('#body-measurement-form')));
+    const weightInput = container.querySelector('#body-measurement-weight');
+    const waistInput = container.querySelector('#body-measurement-waistCm');
+    check('в форме есть вес и обхваты', Boolean(weightInput) && Boolean(waistInput));
+    if (weightInput && waistInput) {
+      const setValue = (input, value) => {
+        const setter = Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          'value',
+        ).set;
+        setter.call(input, value);
+        input.dispatchEvent(new window.Event('input', { bubbles: true }));
+      };
       await act(async () => {
-        exercisesTab.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        setValue(weightInput, '77');
+        setValue(waistInput, '82');
+      });
+      const saveMeasurement = container.querySelector('#body-measurement-save');
+      check('замер можно сохранить', Boolean(saveMeasurement));
+      if (saveMeasurement) {
+        await act(async () => {
+          saveMeasurement.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        });
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 1700));
+        });
+        check('замер появился в истории', text().includes('Все замеры') && text().includes('82'), text().slice(0, 200));
+        check(
+          'замер уходит в облако вместе с профилем',
+          requests.some(
+            (r) => r.url === '/api/db/sync' && String(r.body || '').includes('bodyProfile'),
+          ),
+        );
+      }
+    }
+  }
+}
+
+// 4a-6. Библиотека упражнений переехала в «Тренировки»
+await clickNav('Тренировки');
+const libraryBtn = container.querySelector('#workouts-exercise-library');
+check('в «Тренировках» есть карточка библиотеки упражнений', Boolean(libraryBtn) && !renderError);
+if (libraryBtn) {
+  await act(async () => {
+    libraryBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 320));
+  });
+  check(
+    'карточка открывает библиотеку упражнений с поиском',
+    Boolean(container.querySelector('#body-exercise-search')) &&
+      Boolean(container.querySelector('#tour-body-exercises')) &&
+      text().includes('Библиотека упражнений'),
+    text().slice(-220),
+  );
+  check(
+    'в библиотеке много упражнений',
+    container.querySelectorAll('[id^="body-library-"]').length >= 24,
+    String(container.querySelectorAll('[id^="body-library-"]').length),
+  );
+  const search = container.querySelector('#body-exercise-search');
+  if (search) {
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      'value',
+    )?.set;
+    await act(async () => {
+      setter?.call(search, 'румын');
+      search.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 160));
+    });
+    check(
+      'поиск находит румынскую тягу',
+      Boolean(container.querySelector('#body-library-rdl')) && text().includes('Румынская тяга'),
+    );
+    const rdlCard = container.querySelector('#body-library-rdl');
+    if (rdlCard) {
+      await act(async () => {
+        rdlCard.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
       });
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 160));
+        await new Promise((resolve) => setTimeout(resolve, 200));
       });
+      const techniqueText = text();
       check(
-        'вкладка упражнений открывает библиотеку с поиском',
-        Boolean(container.querySelector('#body-exercise-search')) &&
-          text().includes('Библиотека упражнений'),
+        'карточка открывает разбор техники',
+        Boolean(container.querySelector('#tour-body-technique')) &&
+          techniqueText.includes('Румынская тяга') &&
+          techniqueText.includes('Как выполнять'),
+        techniqueText.slice(-260),
       );
       check(
-        'в библиотеке много упражнений',
-        container.querySelectorAll('[id^="body-library-"]').length >= 24,
-        String(container.querySelectorAll('[id^="body-library-"]').length),
+        'мышцы описаны честными тегами без процентов',
+        techniqueText.includes('Основные') &&
+          techniqueText.includes('Вспомогательные') &&
+          techniqueText.includes('Стабилизаторы') &&
+          techniqueText.includes('не проценты активации') &&
+          !techniqueText.includes('Карта работы'),
       );
-      const search = container.querySelector('#body-exercise-search');
-      if (search) {
+      check(
+        'манекен, стойки и момент удалены из техники',
+        !container.querySelector('svg[role="img"][aria-label*="Анатомическая модель"]') &&
+          !container.querySelector('[data-stance]') &&
+          !techniqueText.includes('Анатомическая модель') &&
+          !techniqueText.includes('Плечо момента') &&
+          !techniqueText.includes('Н·м'),
+      );
+      check(
+        'в технике есть риски, FAQ и источники',
+        techniqueText.includes('Риски и что с ними делать') &&
+          techniqueText.includes('Что снижает риск') &&
+          techniqueText.includes('Вопросы по упражнению') &&
+          techniqueText.includes('Источники'),
+      );
+      check(
+        'в технике есть калькулятор 1ПМ',
+        Boolean(container.querySelector('#one-rm-calculator')) &&
+          Boolean(container.querySelector('#one-rm-weight')) &&
+          Boolean(container.querySelector('#one-rm-reps')) &&
+          Boolean(container.querySelector('#one-rm-result')),
+      );
+      const rmWeight = container.querySelector('#one-rm-weight');
+      const rmResult = container.querySelector('#one-rm-result');
+      if (rmWeight && rmResult) {
+        const before = rmResult.textContent || '';
         const setter = Object.getOwnPropertyDescriptor(
           window.HTMLInputElement.prototype,
           'value',
         )?.set;
         await act(async () => {
-          setter?.call(search, 'румын');
-          search.dispatchEvent(new window.Event('input', { bubbles: true }));
+          setter?.call(rmWeight, '150');
+          rmWeight.dispatchEvent(new window.Event('input', { bubbles: true }));
+        });
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        });
+        const after = container.querySelector('#one-rm-result')?.textContent || '';
+        check('калькулятор 1ПМ пересчитывает результат', after !== before && after.includes('кг'), `${before} -> ${after}`);
+      }
+      const addOneRm = buttons().find((el) =>
+        (el.textContent || '').includes('Добавить 1ПМ в прогресс'),
+      );
+      check('в технике есть кнопка «Добавить 1ПМ в прогресс»', Boolean(addOneRm));
+      if (addOneRm) {
+        await act(async () => {
+          addOneRm.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        });
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 240));
+        });
+        const history = String(window.localStorage.getItem('getfit_history') || '');
+        check(
+          '1ПМ из библиотеки попадает в историю прогресса',
+          history.includes('Внесено из библиотеки упражнений') && history.includes('Румынская тяга'),
+          history.slice(-240),
+        );
+      }
+      const backToLibrary = buttons().find((el) => (el.textContent || '').trim() === 'К библиотеке');
+      check('из техники можно вернуться к библиотеке', Boolean(backToLibrary));
+      if (backToLibrary) {
+        await act(async () => {
+          backToLibrary.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
         });
         await act(async () => {
           await new Promise((resolve) => setTimeout(resolve, 160));
         });
         check(
-          'поиск находит румынскую тягу',
-          Boolean(container.querySelector('#body-library-rdl')) && text().includes('Румынская тяга'),
+          'возврат к списку библиотеки работает',
+          !container.querySelector('#tour-body-technique') &&
+            Boolean(container.querySelector('#body-exercise-search')),
         );
-        const rdlCard = container.querySelector('#body-library-rdl');
-        if (rdlCard) {
-          await act(async () => {
-            rdlCard.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-          });
-          await act(async () => {
-            await new Promise((resolve) => setTimeout(resolve, 180));
-          });
-          check(
-            'карточка открывает разбор техники',
-            Boolean(container.querySelector('#tour-body-technique')) &&
-              text().includes('Румынская тяга') &&
-              text().includes('Карта работы'),
-          );
-          check(
-            'анатомическая модель с углами отрисована',
-            Boolean(container.querySelector('svg[role="img"][aria-label*="Анатомическая модель"]')) &&
-              Boolean(container.querySelector('svg[data-sex] [data-layer="muscles"]')),
-          );
-          check(
-            'в технике есть риски, пропорции и нагрузка',
-            text().includes('Риски и что с ними делать') &&
-              text().includes('Под ваши пропорции') &&
-              text().includes('Плечо момента'),
-          );
-          const stanceButton = container.querySelector('[data-stance="standing"]');
-          const mannequinSelector = 'svg[role="img"][aria-label*="Анатомическая модель"]';
-          const mannequinBeforeStance = container.querySelector(mannequinSelector)?.outerHTML || '';
-          if (stanceButton) {
-            await act(async () => {
-              stanceButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-            });
-            await act(async () => {
-              await new Promise((resolve) => setTimeout(resolve, 160));
-            });
-            const mannequinAfterStance = container.querySelector(mannequinSelector)?.outerHTML || '';
-            check(
-              'переключатель стойки меняет манекен',
-              container.querySelector('[data-stance="standing"]')?.getAttribute('aria-pressed') === 'true' &&
-                mannequinAfterStance !== mannequinBeforeStance,
-            );
-          }
-          const techniqueWeight = container.querySelector('#body-technique-weight');
-          const techniqueOneRm = container.querySelector('#body-technique-1rm');
-          check(
-            'в технике есть вес и 1ПМ',
-            Boolean(techniqueWeight) && Boolean(techniqueOneRm),
-          );
-          if (techniqueWeight) {
-            const setter = Object.getOwnPropertyDescriptor(
-              window.HTMLInputElement.prototype,
-              'value',
-            )?.set;
-            await act(async () => {
-              setter?.call(techniqueWeight, '140');
-              techniqueWeight.dispatchEvent(new window.Event('input', { bubbles: true }));
-            });
-            await act(async () => {
-              await new Promise((resolve) => setTimeout(resolve, 140));
-            });
-            check(
-              'техника показывает очень высокую зону',
-              text().includes('очень высокая'),
-              text().slice(-260),
-            );
-          }
-          if (techniqueOneRm) {
-            const setter = Object.getOwnPropertyDescriptor(
-              window.HTMLInputElement.prototype,
-              'value',
-            )?.set;
-            await act(async () => {
-              setter?.call(techniqueOneRm, '150');
-              techniqueOneRm.dispatchEvent(new window.Event('input', { bubbles: true }));
-            });
-            const saveOneRm = container.querySelector('#body-technique-1rm-save');
-            if (saveOneRm) {
-              await act(async () => {
-                saveOneRm.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-              });
-              await act(async () => {
-                await new Promise((resolve) => setTimeout(resolve, 160));
-              });
-              check('1ПМ в технике можно поправить вручную', text().includes('вручную') && text().includes('150'));
-
-              // После сохранения спрашиваем, добавить ли 1ПМ в прогресс.
-              const oneRmToProgress = container.querySelector('#body-technique-1rm-to-progress');
-              check('после сохранения 1ПМ предлагается добавить в прогресс', Boolean(oneRmToProgress));
-              if (oneRmToProgress) {
-                await act(async () => {
-                  oneRmToProgress.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-                });
-                await act(async () => {
-                  await new Promise((resolve) => setTimeout(resolve, 220));
-                });
-                check(
-                  'ручной 1ПМ из «Тела» попал в историю',
-                  String(window.localStorage.getItem('getfit_history') || '').includes('Ручной 1ПМ'),
-                );
-              }
-            }
-          }
-          check(
-            'есть чат по схеме',
-            Boolean(container.querySelector('input[placeholder*="Свой вопрос"]')),
-          );
-          const lowBackQuestion = buttons().find((el) =>
-            (el.textContent || '').trim() === 'Почему может тянуть поясницу?',
-          );
-          if (lowBackQuestion) {
-            await act(async () => {
-              lowBackQuestion.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-            });
-            await act(async () => {
-              await new Promise((resolve) => setTimeout(resolve, 80));
-            });
-            check(
-              'чат отвечает по схеме',
-              text().includes('Держите кор') || text().includes('поясницу'),
-              text().slice(-320),
-            );
-          }
-        }
       }
-    }
-
-    // 4a-4. База знаний: открывается из «Ещё», поиск, редактор и примеры
-    const moreForKnowledge = navButton('Ещё');
-    if (moreForKnowledge) {
-      await act(async () => {
-        moreForKnowledge.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-      });
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 80));
-      });
-      const knowledgeEntry = [...container.querySelectorAll('[role="dialog"] button')].find((el) =>
-        (el.textContent || '').trim().startsWith('База знаний'),
-      );
-      check('в меню «Ещё» есть раздел «База знаний»', Boolean(knowledgeEntry), text().slice(-220));
-      if (knowledgeEntry) {
+      const closeLibrary = container.querySelector('[aria-label="Закрыть библиотеку упражнений"]');
+      if (closeLibrary) {
         await act(async () => {
-          knowledgeEntry.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+          closeLibrary.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
         });
         await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 240));
+          await new Promise((resolve) => setTimeout(resolve, 160));
         });
-        check(
-          'раздел «База знаний» открывается',
-          !renderError && text().includes('Заметки с источниками, статусом проверки'),
-          text().slice(0, 180),
-        );
-        check(
-          'пустая база предлагает стартовые примеры',
-          text().includes('Пока нет заметок') && text().includes('Начать с примера'),
-          text().slice(-260),
-        );
-        check(
-          'в базе есть поиск по заметкам',
-          Boolean(container.querySelector('input[placeholder*="Поиск по заметкам"]')),
-        );
-        const newNoteButton = buttons().find((el) => (el.textContent || '').trim() === 'Заметка');
-        check('в базе можно создать заметку', Boolean(newNoteButton));
-        if (newNoteButton) {
-          await act(async () => {
-            newNoteButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-          });
-          await act(async () => {
-            await new Promise((resolve) => setTimeout(resolve, 120));
-          });
-          check(
-            'редактор заметки открывается',
-            text().includes('Новая заметка') && text().includes('Текст заметки'),
-            text().slice(-240),
-          );
-          check(
-            'в редакторе есть вкладка проверки ИИ и источники',
-            text().includes('Проверка ИИ') && text().includes('Источники'),
-          );
-          const cancelNote = buttons().find((el) => (el.textContent || '').trim() === 'Отмена');
-          if (cancelNote) {
-            await act(async () => {
-              cancelNote.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-            });
-            await act(async () => {
-              await new Promise((resolve) => setTimeout(resolve, 100));
-            });
-          }
-        }
+        check('библиотека упражнений закрывается', !container.querySelector('#body-exercise-search'));
       }
     }
-
-    // Возвращаемся в профиль для проверок напоминаний и резервной копии.
-    await clickNav('Профиль');
-    await openProfileSettings();
   }
 }
+
+// 4a-7. Анализ замеров переехал в «Прогресс» → «Своё тело» → «Замеры»
+const workoutProgressTab = container.querySelector('#tour-workout-progress-tab');
+check('в «Тренировках» есть под-вкладка «Прогресс»', Boolean(workoutProgressTab));
+if (workoutProgressTab) {
+  await act(async () => {
+    workoutProgressTab.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+  const bodyModeButton = container.querySelector('#progress-mode-body');
+  if (bodyModeButton) {
+    await act(async () => {
+      bodyModeButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    });
+  }
+  const measurementsGroup = container.querySelector('#progress-body-group-measurements');
+  check('в «Прогрессе» есть группа «Замеры»', Boolean(measurementsGroup));
+  if (measurementsGroup) {
+    await act(async () => {
+      measurementsGroup.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 160));
+    });
+    const analysisText = text();
+    check(
+      'в «Замерах» прогресса показывается анализ замеров',
+      ['Объём по группам', 'Рост замеров и нагрузка', 'Сильные стороны и пропорции', 'Симметрия сторон', 'Что сделать дальше'].every(
+        (label) => analysisText.includes(label),
+      ),
+      analysisText.slice(-260),
+    );
+    check(
+      'в анализе замеров нет манекена и Н·м',
+      !container.querySelector('svg[role="img"][aria-label*="Анатомическая модель"]') &&
+        !analysisText.includes('Анатомическая модель') &&
+        !analysisText.includes('Плечо момента') &&
+        !analysisText.includes('Н·м'),
+    );
+  }
+}
+
+// Возвращаемся в профиль для проверок напоминаний и резервной копии.
+await clickNav('Профиль');
+await openProfileSettings();
 
 // 4b. Напоминания: переключатель и проверка доставки
 if (!container.querySelector('#notifications-toggle')) {
@@ -2013,6 +2065,22 @@ if (finalBodyMode) {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 120));
   });
+}
+const finalMeasurements = container.querySelector('#progress-body-group-measurements');
+if (finalMeasurements) {
+  await act(async () => {
+    finalMeasurements.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 140));
+  });
+  check(
+    'в «Прогрессе» → «Замеры» есть анализ перенесённых данных',
+    ['Объём по группам', 'Рост замеров и нагрузка', 'Сильные стороны и пропорции', 'Симметрия сторон', 'Что сделать дальше'].every(
+      (label) => text().includes(label),
+    ),
+    text().slice(-260),
+  );
 }
 const finalComposition = container.querySelector('#progress-body-group-composition');
 if (finalComposition) {

@@ -1,6 +1,6 @@
 /**
- * Проверка модели тела: нормализация замеров, пропорции, позы, упражнения,
- * объём по группам мышц и анализ роста.
+ * Проверка модели тела после удаления раздела «Тело»: замеры в профиле,
+ * анализ в прогрессе, библиотека упражнений в тренировках и честные теги мышц.
  * Запуск: npm run test:body
  */
 import fs from 'node:fs';
@@ -36,12 +36,17 @@ execFileSync(
     '--lib', 'es2022,dom',
     '--rootDir', 'src',
     'src/lib/bodyModel.ts',
-    'src/lib/exerciseSimulation.ts',
+    'src/lib/bodyProgress.ts',
+    'src/lib/date.ts',
     'src/lib/exerciseTechnique.ts',
-    'src/components/BodyBiomechanicsView.tsx',
-    'src/components/BodyMannequin.tsx',
-    'src/components/TechniquePanel.tsx',
+    'src/lib/features.ts',
     'src/components/BodyMeasurementForm.tsx',
+    'src/components/BodyMeasurementsSection.tsx',
+    'src/components/BodyMeasurementsAnalysis.tsx',
+    'src/components/ExerciseLibraryPanel.tsx',
+    'src/components/ExerciseLibrarySheet.tsx',
+    'src/components/ExerciseTechniqueSheet.tsx',
+    'src/components/OneRepMaxCalculator.tsx',
   ],
   { stdio: 'inherit' },
 );
@@ -52,8 +57,10 @@ const require_ = createRequire(import.meta.url);
 const React = require_('react');
 const { renderToString } = require_(path.join(projectRoot, 'node_modules', 'react-dom', 'server.js'));
 const model = require_(path.join(outDir, 'lib', 'bodyModel.js'));
-const sim = require_(path.join(outDir, 'lib', 'exerciseSimulation.js'));
+const bodyProgress = require_(path.join(outDir, 'lib', 'bodyProgress.js'));
+const dateLib = require_(path.join(outDir, 'lib', 'date.js'));
 const technique = require_(path.join(outDir, 'lib', 'exerciseTechnique.js'));
+const features = require_(path.join(outDir, 'lib', 'features.js'));
 
 /* ------------------------------------------------------------------ */
 /* 1. Нормализация замеров                                             */
@@ -127,9 +134,47 @@ check('ручной 1ПМ сохраняется', rmProfile.oneRepMaxKg?.bench 
 check('числовой 1ПМ из строки парсится', rmProfile.oneRepMaxKg?.squat === 90.5, JSON.stringify(rmProfile.oneRepMaxKg));
 check('слишком короткий ключ 1ПМ отбрасывается', rmProfile.oneRepMaxKg?.x === undefined);
 
+const customNormalized = model.normalizeBodyProfile({
+  customMetrics: [
+    {
+      id: 'cm',
+      name: '  Обхват шеи  ',
+      unit: ' см ',
+      values: [
+        { date: '2026-02-01', value: '38,5' },
+        { date: '2026-02-01', value: 40 },
+        { date: 'плохо', value: 1 },
+        { date: '2026-01-01', value: 37 },
+      ],
+    },
+    { name: '' },
+  ],
+});
+check('свои метрики тела нормализуются', customNormalized.customMetrics.length === 1, String(customNormalized.customMetrics.length));
+check('название и единица своей метрики чистятся', customNormalized.customMetrics[0].name === 'Обхват шеи' && customNormalized.customMetrics[0].unit === 'см');
+check(
+  'точки своей метрики сортируются и без дублей дат',
+  customNormalized.customMetrics[0].values.length === 2 &&
+    customNormalized.customMetrics[0].values[0].date === '2026-02-01' &&
+    customNormalized.customMetrics[0].values[0].value === 38.5,
+  JSON.stringify(customNormalized.customMetrics[0].values),
+);
+
 /* ------------------------------------------------------------------ */
-/* 2. Сортировка, последний и предыдущий замер                         */
+/* 2. Эффективный профиль, сортировка и серии                          */
 /* ------------------------------------------------------------------ */
+const effectiveProfile = model.effectiveBodyProfile(undefined, { heightCm: 188, gender: 'female' });
+check(
+  'рост и пол подставляются из профиля пользователя',
+  effectiveProfile.heightCm === 188 && effectiveProfile.sex === 'female',
+  JSON.stringify({ heightCm: effectiveProfile.heightCm, sex: effectiveProfile.sex }),
+);
+const overrideProfile = model.effectiveBodyProfile(
+  { heightCm: 170, sex: 'male', measurements: [] },
+  { heightCm: 188, gender: 'female' },
+);
+check('рост и пол из профиля тела важнее общих', overrideProfile.heightCm === 170 && overrideProfile.sex === 'male');
+
 const orderedProfile = {
   heightCm: 178,
   measurements: [
@@ -143,194 +188,19 @@ check('свежие замеры идут первыми', sorted.map((entry) =>
 check('последний замер определяется верно', model.latestMeasurement(orderedProfile).id === 'm3');
 check('предыдущий замер определяется верно', model.previousMeasurement(orderedProfile).id === 'm2');
 const delta = model.metricDelta(orderedProfile, 'waistCm');
-check('дельта к прошлому замеру считается', delta.current === 80 && delta.previous === 82 && delta.delta === -2, JSON.stringify(delta));
+check(
+  'дельта к прошлому замеру считается',
+  delta.current === 80 && delta.previous === 82 && delta.delta === -2,
+  JSON.stringify(delta),
+);
 const series = model.measurementSeries(orderedProfile, 'waistCm');
 check('серия замеров идёт по возрастанию даты', series.map((point) => point.value).join(',') === '84,82,80');
+check('значение последнего замера читается', model.measurementValue(model.latestMeasurement(orderedProfile), 'waistCm') === 80);
+check('даты форматируются для интерфейса', model.formatDateLong('2026-02-10') === '10.02.2026' && model.formatDateShort('2026-02-10') === '10.02');
+check('сегодняшняя дата в формате ISO', /^\d{4}-\d{2}-\d{2}$/.test(model.todayKey()));
 
 /* ------------------------------------------------------------------ */
-/* 3. Размеры и геометрия модели                                       */
-/* ------------------------------------------------------------------ */
-const measuredProfile = {
-  heightCm: 180,
-  sex: 'male',
-  measurements: [
-    {
-      id: 'dim',
-      date: '2026-01-01',
-      createdAt: '2026-01-01T09:00:00Z',
-      shouldersCm: 130,
-      chestCm: 110,
-      waistCm: 80,
-      hipsCm: 100,
-    },
-  ],
-};
-const dims = model.computeBodyDimensions(measuredProfile);
-check('рост попадает в размеры', dims.heightCm === 180);
-check('масштаб считается от роста', close(dims.scale, 440 / 180), String(dims.scale));
-check('высота головы пропорциональна росту', close(dims.headHeightCm, 180 * 0.13));
-check('ширина плеч считается от обхвата', close(dims.shoulderWidthCm, 130 * 0.36), String(dims.shoulderWidthCm));
-check('ширина груди считается от обхвата', close(dims.chestWidthCm, 110 * 0.33), String(dims.chestWidthCm));
-check('ширина талии считается от обхвата', close(dims.waistWidthCm, 80 * 0.31), String(dims.waistWidthCm));
-check('ширина таза считается от обхвата', close(dims.hipWidthCm, 100 * 0.34), String(dims.hipWidthCm));
-const defaultDims = model.computeBodyDimensions({ measurements: [] });
-check('без замеров берётся рост по умолчанию', defaultDims.heightCm === 175);
-check('без замеров модель всё равно строится', defaultDims.shoulderWidthCm > 30);
-const lengthDims = model.computeBodyDimensions({
-  heightCm: 180,
-  measurements: [
-    {
-      id: 'len',
-      date: '2026-01-01',
-      createdAt: '2026-01-01T09:00:00Z',
-      torsoLengthCm: 60,
-      armLengthLCm: 70,
-      armLengthRCm: 70,
-      legLengthLCm: 100,
-      legLengthRCm: 100,
-    },
-  ],
-});
-check('длина корпуса переносится в размеры', lengthDims.torsoLengthCm === 60, String(lengthDims.torsoLengthCm));
-check(
-  'длина руки делится 56/44',
-  close(lengthDims.upperArmLengthCm, 39.2) && close(lengthDims.forearmLengthCm, 30.8),
-  `${lengthDims.upperArmLengthCm} / ${lengthDims.forearmLengthCm}`,
-);
-check(
-  'длина ноги делится 50/50',
-  close(lengthDims.thighLengthCm, 50) && close(lengthDims.shinLengthCm, 50),
-  `${lengthDims.thighLengthCm} / ${lengthDims.shinLengthCm}`,
-);
-
-const defaultPose = model.createDefaultPose();
-const sideGeometry = model.buildSideGeometry(defaultPose.side, dims);
-const frontGeometry = model.buildFrontGeometry(defaultPose.front, dims);
-check('сбоку семь маркеров суставов', sideGeometry.handles.length === 7, String(sideGeometry.handles.length));
-check('спереди девять маркеров суставов', frontGeometry.handles.length === 9, String(frontGeometry.handles.length));
-check('сбоку туловище направлено вверх', sideGeometry.shoulder.y < sideGeometry.hip.y, `${sideGeometry.shoulder.y} / ${sideGeometry.hip.y}`);
-check(
-  'длина бедра сохраняется при построении',
-  close(Math.hypot(sideGeometry.knee.x - sideGeometry.hip.x, sideGeometry.knee.y - sideGeometry.hip.y), dims.thighLengthCm * dims.scale, 0.02),
-);
-check(
-  'ширина плеч спереди соответствует расчёту',
-  close(frontGeometry.rightShoulder.x - frontGeometry.leftShoulder.x, dims.shoulderWidthCm * dims.scale, 0.02),
-);
-check('все маркеры имеют уникальные id', new Set([...sideGeometry.handles, ...frontGeometry.handles].map((handle) => handle.id)).size === 16);
-
-const ikUpper = dims.thighLengthCm * dims.scale;
-const ikLower = dims.shinLengthCm * dims.scale;
-const ikHip = { x: 132, y: 310 };
-const ikAnkle = { x: 160, y: 482 };
-const ik = model.solveTwoBoneIK(ikHip, ikAnkle, ikUpper, ikLower);
-check(
-  'IK сохраняет длину бедра',
-  close(Math.hypot(ik.knee.x - ikHip.x, ik.knee.y - ikHip.y), ikUpper, 0.6),
-  Math.hypot(ik.knee.x - ikHip.x, ik.knee.y - ikHip.y).toFixed(2),
-);
-check(
-  'IK сохраняет длину голени',
-  close(Math.hypot(ikAnkle.x - ik.knee.x, ikAnkle.y - ik.knee.y), ikLower, 0.6),
-  Math.hypot(ikAnkle.x - ik.knee.x, ikAnkle.y - ik.knee.y).toFixed(2),
-);
-const ikRebuilt = model.pointAlong(ik.knee, ik.shinAngle, ikLower);
-check(
-  'IK возвращает голень в точку опоры',
-  close(ikRebuilt.x, ikAnkle.x, 1.5) && close(ikRebuilt.y, ikAnkle.y, 1.5),
-  `${ikRebuilt.x.toFixed(1)},${ikRebuilt.y.toFixed(1)}`,
-);
-
-const bentPose = {
-  side: { ...defaultPose.side, thighAngle: 10, shinAngle: 100 },
-  front: { ...defaultPose.front },
-};
-const bentKnee = model.buildSideGeometry(bentPose.side, dims).knee;
-check('сгибание колена меняет положение сустава', bentKnee.x !== sideGeometry.knee.x);
-const straightKneePose = { ...defaultPose, side: { ...defaultPose.side, thighAngle: 90, shinAngle: 90 } };
-check(
-  'колено не разгибается вперёд',
-  model.clampSegmentAngle('side', 'shinAngle', 30, straightKneePose) === 90,
-  String(model.clampSegmentAngle('side', 'shinAngle', 30, straightKneePose)),
-);
-const deepKneeAngle = model.clampSegmentAngle('side', 'shinAngle', 210, straightKneePose);
-const deepKneeMetrics = model.computePoseMetrics({
-  ...straightKneePose,
-  side: { ...straightKneePose.side, shinAngle: deepKneeAngle },
-});
-check('глубокий изгиб колена остаётся в допустимом диапазоне', deepKneeMetrics['side.kneeFlex'] === 120, String(deepKneeMetrics['side.kneeFlex']));
-
-/* ------------------------------------------------------------------ */
-/* 4. Метрики позы                                                     */
-/* ------------------------------------------------------------------ */
-const defaultMetrics = model.computePoseMetrics(defaultPose);
-check('в стойке наклон корпуса 0', defaultMetrics['side.torsoLean'] === 0, String(defaultMetrics['side.torsoLean']));
-check('в стойке сгибание колена 0', defaultMetrics['side.kneeFlex'] === 0, String(defaultMetrics['side.kneeFlex']));
-check('в стойке сгибание локтя 0', defaultMetrics['side.elbowFlex'] === 0, String(defaultMetrics['side.elbowFlex']));
-check('в стойке нет асимметрии', defaultMetrics['front.kneeAsym'] === 0 && defaultMetrics['front.elbowAsym'] === 0);
-
-const squat = model.exerciseById('squat');
-const squatPose = model.poseForExercise(squat);
-const squatMetrics = model.computePoseMetrics(squatPose);
-check('присед: наклон корпуса 25°', squatMetrics['side.torsoLean'] === 25, String(squatMetrics['side.torsoLean']));
-check('присед: бедро согнуто на 105°', squatMetrics['side.hipFlex'] === 105, String(squatMetrics['side.hipFlex']));
-check('присед: колено согнуто на 110°', squatMetrics['side.kneeFlex'] === 110, String(squatMetrics['side.kneeFlex']));
-const squatSideGeometry = model.buildSideGeometry(squatPose.side, dims);
-const draggedSide = model.dragSidePelvis(squatPose.side, { x: 132, y: 310 }, squatSideGeometry.ankle, dims);
-const draggedGeometry = model.buildSideGeometry(draggedSide, dims);
-check(
-  'перетаскивание таза оставляет стопу на полу',
-  close(draggedGeometry.ankle.x, squatSideGeometry.ankle.x, 1.5) &&
-    close(draggedGeometry.ankle.y, squatSideGeometry.ankle.y, 1.5),
-  `${draggedGeometry.ankle.x.toFixed(1)},${draggedGeometry.ankle.y.toFixed(1)}`,
-);
-const draggedMetrics = model.computePoseMetrics({ ...squatPose, side: draggedSide });
-check(
-  'перетаскивание таза сгибает колено',
-  draggedMetrics['side.kneeFlex'] > 0,
-  String(draggedMetrics['side.kneeFlex']),
-);
-const squatEvaluation = model.evaluateExercise(squat, squatPose);
-check('эталонный присед проходит проверку', squatEvaluation.tone === 'good' && squatEvaluation.score === 100, `${squatEvaluation.tone} / ${squatEvaluation.score}`);
-check('эталонный присед не имеет провалов', squatEvaluation.failed === 0, String(squatEvaluation.failed));
-check('подсчёт пройденных правил корректен', squatEvaluation.passed === squat.rules.length, `${squatEvaluation.passed}/${squat.rules.length}`);
-
-const badSquatPose = model.poseForExercise(squat);
-badSquatPose.side.torsoAngle = -20;
-badSquatPose.front.leftThighAngle = 120;
-badSquatPose.front.leftShinAngle = 80;
-const badEvaluation = model.evaluateExercise(squat, badSquatPose);
-check('ошибки техники дают риск', badEvaluation.tone === 'risk', `${badEvaluation.tone} / ${badEvaluation.score}`);
-check('ошибки техники уменьшают балл', badEvaluation.score < 100, String(badEvaluation.score));
-check('правила вне коридора помечаются fail', badEvaluation.failed >= 2, String(badEvaluation.failed));
-const risks = model.jointRisk(badEvaluation);
-check('риск привязан к колену', risks.knee === 'fail', JSON.stringify(risks));
-check('риск привязан к корпусу', risks.spine === 'fail', JSON.stringify(risks));
-
-/* ------------------------------------------------------------------ */
-/* 5. Пресеты упражнений                                               */
-/* ------------------------------------------------------------------ */
-check('пресеты упражнений не пустые', model.EXERCISE_PRESETS.length >= 6, String(model.EXERCISE_PRESETS.length));
-check(
-  'id пресетов уникальны',
-  new Set(model.EXERCISE_PRESETS.map((preset) => preset.id)).size === model.EXERCISE_PRESETS.length,
-);
-const presetProblem = model.EXERCISE_PRESETS.find((preset) => {
-  const pose = model.poseForExercise(preset);
-  const metrics = model.computePoseMetrics(pose);
-  const unknown = preset.rules.find((rule) => metrics[rule.metric] === undefined);
-  return Boolean(unknown) || preset.rules.length === 0;
-});
-check('у каждого пресета есть валидные правила', !presetProblem, presetProblem ? presetProblem.id : '');
-const riskyPreset = model.EXERCISE_PRESETS.find(
-  (preset) => model.evaluateExercise(preset, model.poseForExercise(preset)).tone === 'risk',
-);
-check('эталонные позы не попадают в красную зону', !riskyPreset, riskyPreset ? riskyPreset.id : '');
-check('поиск упражнения по id работает', model.exerciseById('dips')?.name === 'Отжимания на брусьях');
-check('неизвестное упражнение не находится', model.exerciseById('unknown') === undefined);
-
-/* ------------------------------------------------------------------ */
-/* 6. Группы мышц и объём                                              */
+/* 3. Группы мышц и объём                                              */
 /* ------------------------------------------------------------------ */
 check('жим лёжа относится к груди', model.muscleGroupForExercise('Жим лёжа') === 'chest');
 check('приседания относятся к квадрицепсу', model.muscleGroupForExercise('Приседания со штангой') === 'quads');
@@ -371,7 +241,7 @@ check('объёмы отсортированы по убыванию', volumes[0
 check('группа с нулём остаётся в списке', volumes.length === model.MUSCLE_GROUPS.length, String(volumes.length));
 
 /* ------------------------------------------------------------------ */
-/* 7. Рост замеров и нагрузка                                          */
+/* 4. Рост замеров и нагрузка                                          */
 /* ------------------------------------------------------------------ */
 const growthProfile = {
   heightCm: 180,
@@ -410,11 +280,12 @@ const waistGrowth = growth.find((row) => row.key === 'waistCm');
 check('рост груди считается между замерами', chestGrowth && chestGrowth.deltaCm === 3, JSON.stringify(chestGrowth));
 check('рост связан с объёмом груди', chestGrowth && chestGrowth.volumeKg === 1000, String(chestGrowth?.volumeKg));
 check('см на тонну считаются', chestGrowth && close(chestGrowth.ratioCmPerTon, 3, 0.001), String(chestGrowth?.ratioCmPerTon));
+check('рост отмечается статусом grow', chestGrowth?.status === 'grow', String(chestGrowth?.status));
 check('снижение талии помечается down', waistGrowth?.status === 'down', JSON.stringify(waistGrowth));
 check('росту нужен второй замер', model.buildGrowthRows({ measurements: [growthProfile.measurements[1]] }, [], 90, 80).length === 0);
 
 /* ------------------------------------------------------------------ */
-/* 8. Пропорции и симметрия                                            */
+/* 5. Пропорции и симметрия                                            */
 /* ------------------------------------------------------------------ */
 const idealProfile = {
   heightCm: 180,
@@ -474,153 +345,151 @@ const asymRow = asymmetric.find((insight) => insight.id === 'symmetry');
 check('асимметрия рук определяется', asymRow?.status === 'grow' && asymRow.value.includes('10.0%'), asymRow?.value);
 
 /* ------------------------------------------------------------------ */
-/* 9. Моментные плечи                                                  */
+/* 6. «Своё тело» в прогрессе: метрики, серии и свои метрики           */
 /* ------------------------------------------------------------------ */
-const momentSquat = model.estimateMomentArms('squat', sideGeometry, frontGeometry, dims);
-const momentBench = model.estimateMomentArms('bench', sideGeometry, frontGeometry, dims);
-check('моментные плечи приседа считаются', momentSquat.length === 3 && momentSquat.every((arm) => arm.valueCm >= 0));
-check('для жима лёжа используется вид спереди', momentBench.length === 3 && momentBench.some((arm) => arm.id === 'shoulder'));
-
-/* ------------------------------------------------------------------ */
-/* 10. Симуляция упражнений и нагрузка                                 */
-/* ------------------------------------------------------------------ */
-const simDims = model.computeBodyDimensions({
+const todayKey = dateLib.localDayKey();
+const progressProfile = {
   heightCm: 180,
   sex: 'male',
-  measurements: [{ date: '2026-01-01', weightKg: 82 }],
+  measurements: [
+    { id: 'pm1', date: '2026-03-01', createdAt: '2026-03-01T09:00:00Z', weightKg: 82, waistCm: 84 },
+    { id: 'pm2', date: '2026-04-01', createdAt: '2026-04-01T09:00:00Z', weightKg: 80, waistCm: 81 },
+  ],
+  customMetrics: [
+    {
+      id: 'neck',
+      name: 'Обхват шеи',
+      unit: 'см',
+      values: [
+        { id: 'nv2', date: '2026-04-02', value: 38, createdAt: '2026-04-02T09:00:00Z' },
+        { id: 'nv1', date: '2026-03-02', value: 37.5, createdAt: '2026-03-02T09:00:00Z' },
+      ],
+      createdAt: '2026-03-01T09:00:00Z',
+    },
+    {
+      id: 'sleep',
+      name: 'Качество сна',
+      unit: 'балл',
+      values: [],
+      createdAt: '2026-03-01T09:00:00Z',
+    },
+  ],
+};
+const progressUser = {
+  currentWeight: 79,
+  inBodyRecords: [
+    { id: 'ib1', date: '2026-04-01', weightKg: 79.5, bodyFatPercent: 15, coachNotes: 'замер' },
+    { id: 'ib2', date: '2026-04-03', weightKg: 79.2, bodyFatPercent: 0 },
+  ],
+};
+const metricList = bodyProgress.listBodyProgressMetrics(progressProfile);
+check('список метрик включает вес из состава', metricList.some((metric) => metric.key === 'body.weight' && metric.group === 'composition'));
+check('список метрик включает замеры талии', metricList.some((metric) => metric.key === 'measure.waistCm' && metric.group === 'measurements'));
+check(
+  'своя метрика-обхват попадает в группу «Замеры»',
+  metricList.some((metric) => metric.key === 'custom.neck' && metric.group === 'measurements'),
+  JSON.stringify(metricList.find((metric) => metric.key === 'custom.neck')),
+);
+check(
+  'своя метрика другого типа попадает в группу «Своё»',
+  metricList.some((metric) => metric.key === 'custom.sleep' && metric.group === 'custom'),
+);
+check(
+  'описание метрики по ключу возвращает единицу и группу',
+  bodyProgress.bodyProgressMetricInfo(progressProfile, 'measure.waistCm')?.unit === 'см' &&
+    bodyProgress.bodyProgressMetricInfo(progressProfile, 'measure.waistCm')?.group === 'measurements',
+);
+
+const waistSeries = bodyProgress.buildBodyProgressSeries(progressProfile, progressUser, 'measure.waistCm');
+check(
+  'серия замеров талии строится по датам',
+  waistSeries.length === 2 && waistSeries[0].value === 84 && waistSeries[1].value === 81,
+  JSON.stringify(waistSeries.map((point) => [point.date, point.value])),
+);
+const weightSeries = bodyProgress.buildBodyProgressSeries(progressProfile, progressUser, 'body.weight');
+const sameDateWeight = weightSeries.find((point) => point.date === '2026-04-01');
+check(
+  'InBody важнее замера за ту же дату',
+  sameDateWeight?.value === 79.5 && sameDateWeight?.source === 'inbody',
+  JSON.stringify(sameDateWeight),
+);
+check(
+  'вес из профиля добавляется на сегодня при отсутствии замера',
+  weightSeries.some((point) => point.date === todayKey && point.value === 79),
+  JSON.stringify(weightSeries.map((point) => [point.date, point.value, point.source])),
+);
+const fatSeries = bodyProgress.buildBodyProgressSeries(progressProfile, progressUser, 'body.fatPercent');
+check(
+  'нулевые значения InBody не строят точки',
+  fatSeries.length === 1 && fatSeries[0].value === 15,
+  JSON.stringify(fatSeries.map((point) => point.value)),
+);
+const neckSeries = bodyProgress.buildBodyProgressSeries(progressProfile, progressUser, 'custom.neck');
+check(
+  'серия своей метрики строится по датам',
+  neckSeries.length === 2 && neckSeries[0].value === 37.5 && neckSeries[1].value === 38,
+  JSON.stringify(neckSeries.map((point) => point.value)),
+);
+check(
+  'счётчик точек метрики работает',
+  bodyProgress.bodyProgressPointCount(progressProfile, progressUser, 'measure.waistCm') === 2,
+);
+
+const emptyBodyProfile = model.normalizeBodyProfile(undefined);
+const addedNeck = bodyProgress.addBodyCustomMetric(emptyBodyProfile, {
+  name: ' Обхват шеи ',
+  unit: 'см',
 });
-check('в симуляции одиннадцать базовых упражнений', sim.EXERCISES.length === 11);
+check('своя метрика добавляется в профиль', Boolean(addedNeck.metric) && addedNeck.profile.customMetrics.length === 1);
+const duplicateNeck = bodyProgress.addBodyCustomMetric(addedNeck.profile, { name: 'обхват шеи', unit: 'см' });
+check('дубль своей метрики не создаётся', duplicateNeck.profile.customMetrics.length === 1 && duplicateNeck.metric?.id === addedNeck.metric.id);
+let customProfile = bodyProgress.setBodyCustomMetricValue(addedNeck.profile, addedNeck.metric.id, {
+  date: '2026-05-01',
+  value: 38.2,
+  note: ' утро ',
+});
+customProfile = bodyProgress.setBodyCustomMetricValue(customProfile, addedNeck.metric.id, {
+  date: '2026-05-01',
+  value: 38.6,
+});
+const customMetric = customProfile.customMetrics[0];
 check(
-  'у каждого упражнения есть снаряд и суставы',
-  sim.EXERCISES.every(
-    (item) =>
-      ['barbell', 'dumbbell', 'bodyweight'].includes(item.equipment) &&
-      item.joints.length > 0 &&
-      item.phaseLabels.length === 2,
-  ),
-);
-check(
-  'упражнения используют правильные станции',
-  sim.exerciseById('bench')?.station === 'bench' &&
-    sim.exerciseById('pullup')?.station === 'pullup' &&
-    sim.exerciseById('dips')?.station === 'dips',
-);
-const simSquat = sim.exerciseById('squat');
-const simTop = sim.exercisePose(simSquat, 0, simDims, { amplitude: 1, lean: 0 });
-const simBottom = sim.exercisePose(simSquat, 1, simDims, { amplitude: 1, lean: 0 });
-const simTopGeo = model.buildSideGeometry(simTop.side, simDims);
-const simBottomGeo = model.buildSideGeometry(simBottom.side, simDims);
-const simBottomMetrics = model.computePoseMetrics(simBottom);
-check(
-  'присед в практике сгибает колено',
-  simBottomMetrics['side.kneeFlex'] >= 70 && simBottomMetrics['side.kneeFlex'] <= 150,
-  String(simBottomMetrics['side.kneeFlex']),
+  'значение своей метрики обновляется за ту же дату',
+  customMetric.values.length === 1 && customMetric.values[0].value === 38.6 && customMetric.values[0].note === undefined,
+  JSON.stringify(customMetric.values),
 );
 check(
-  'стопа в приседе остаётся на полу',
-  Math.abs(simTopGeo.ankle.y - simBottomGeo.ankle.y) < 2 && simBottomGeo.ankle.y <= model.BODY_DRAW.soleY,
-  `${simTopGeo.ankle.y} → ${simBottomGeo.ankle.y}`,
+  'нечисловое значение своей метрики игнорируется',
+  bodyProgress.setBodyCustomMetricValue(customProfile, addedNeck.metric.id, { date: '2026-05-02', value: NaN }) === customProfile,
 );
-const simDeadlift = sim.exercisePose(sim.exerciseById('deadlift'), 1, simDims, { amplitude: 1, lean: 0 });
-const simDeadliftGeo = model.buildSideGeometry(simDeadlift.side, simDims);
-check(
-  'становая опускает гриф ниже колена',
-  simDeadliftGeo.hand.y > simDeadliftGeo.knee.y + 10,
-  `${simDeadliftGeo.hand.y.toFixed(0)} / ${simDeadliftGeo.knee.y.toFixed(0)}`,
-);
-check(
-  'все эталонные позы проходят проверку техники',
-  sim.EXERCISES.every((item) =>
-    sim
-      .evaluateTechnique(item, simDims, { amplitude: 1, lean: 0 })
-      .every((result) => result.status !== 'fail'),
-  ),
-);
-const shallowSquat = sim.evaluateTechnique(simSquat, simDims, { amplitude: 0.5, lean: 0 });
-check(
-  'короткая амплитуда не проходит проверку глубины',
-  shallowSquat.some((result) => result.status === 'fail'),
-  shallowSquat.map((result) => `${result.rule.metric}:${result.status}`).join(' '),
-);
-
-const simLoads = sim.estimateJointLoads(simSquat, simBottom, simDims, 82, 100);
-check(
-  'нагрузка считается по суставам',
-  simLoads.length === simSquat.joints.length && simLoads.every((load) => load.torqueNm > 0 && load.share > 0),
-  simLoads.map((load) => `${load.joint}:${load.share}`).join(' '),
-);
-check(
-  'доли нагрузки суммируются к 100%',
-  Math.abs(simLoads.reduce((sum, load) => sum + load.share, 0) - 100) < 0.5,
-  String(simLoads.reduce((sum, load) => sum + load.share, 0)),
-);
-const simSeries = sim.loadSeries(simSquat, simDims, 82, 100, { amplitude: 1, lean: 0 }, 11);
-check(
-  'график нагрузки содержит все фазы',
-  simSeries.length === 11 && simSeries[0].phase === 0 && simSeries[10].phase === 1,
-);
-check(
-  'график нормируется к 100%',
-  Math.max(...simSeries.map((point) => point.relativePeak)) === 100,
-);
-
-const historyWorkouts = [
-  {
-    id: 'rm1',
-    date: '2026-01-01',
-    exercises: [{ name: 'Жим лёжа', sets: [{ weight: 100, reps: 5 }] }],
-  },
-];
-const benchExercise = sim.exerciseById('bench');
-const historyRm = sim.estimateOneRepMax(benchExercise, historyWorkouts, 82, 'male');
-check(
-  '1ПМ берётся из истории тренировок',
-  historyRm.source === 'history' && historyRm.valueKg > 100,
-  `${historyRm.source} ${historyRm.valueKg}`,
-);
-const manualRm = sim.estimateOneRepMax(benchExercise, historyWorkouts, 82, 'male', 140);
-check(
-  'ручная поправка 1ПМ важнее истории',
-  manualRm.source === 'manual' && manualRm.valueKg === 140,
-  `${manualRm.source} ${manualRm.valueKg}`,
-);
-const fallbackRm = sim.estimateOneRepMax(benchExercise, [], 82, 'male');
-check(
-  'без истории 1ПМ оценивается от веса тела',
-  fallbackRm.source === 'estimate' && fallbackRm.valueKg === Math.round(82 * 0.75 * 10) / 10,
-  `${fallbackRm.source} ${fallbackRm.valueKg}`,
-);
-const fakeRm = { exerciseId: 'bench', valueKg: 100, source: 'manual', bodyweightIncluded: false, basis: 'test' };
-check(
-  'процент от 1ПМ считается от рабочего веса',
-  sim.intensityPercent(benchExercise, fakeRm, 82, 70) === 70,
-  String(sim.intensityPercent(benchExercise, fakeRm, 82, 70)),
-);
-check(
-  'зоны интенсивности разделены на 60/75/85',
-  sim.intensityZone(59) === 'light' &&
-    sim.intensityZone(60) === 'moderate' &&
-    sim.intensityZone(75) === 'hard' &&
-    sim.intensityZone(85) === 'max',
-);
-const simPeakLight = Math.max(
-  ...sim.estimateJointLoads(simSquat, simBottom, simDims, 82, 0).map((load) => load.share),
-);
-const simPeakHeavy = Math.max(
-  ...sim.estimateJointLoads(simSquat, simBottom, simDims, 82, 150).map((load) => load.share),
-);
-check('дополнительный вес меняет расчёт нагрузки', simPeakHeavy > 0 && simPeakLight > 0);
+const renamedProfile = bodyProgress.renameBodyCustomMetric(customProfile, addedNeck.metric.id, 'Шея');
+check('своя метрика переименовывается', renamedProfile.customMetrics[0].name === 'Шея');
+check('пустое имя не меняет метрику', bodyProgress.renameBodyCustomMetric(customProfile, addedNeck.metric.id, '  ') === customProfile);
+const removedProfile = bodyProgress.removeBodyCustomMetric(customProfile, addedNeck.metric.id);
+check('своя метрика удаляется целиком', removedProfile.customMetrics.length === 0);
 
 /* ------------------------------------------------------------------ */
-/* 10. Библиотека техники и схемы                                      */
+/* 7. Библиотека техники без геометрии и процентов                     */
 /* ------------------------------------------------------------------ */
 const catalog = technique.EXERCISE_CATALOG;
 check('в библиотеке не меньше 24 упражнений', catalog.length >= 24, String(catalog.length));
-check('румынская тяга есть в библиотеке', catalog.some((item) => item.id === 'rdl'));
+check('id упражнений уникальны', new Set(catalog.map((item) => item.id)).size === catalog.length);
+check('румынская тяга есть в библиотеке', catalog.some((item) => item.id === 'rdl' && item.name === 'Румынская тяга'));
 check(
   'поиск находит румынскую тягу',
   technique.searchTechniqueExercises('румын').some((item) => item.id === 'rdl'),
 );
+check(
+  'поиск не чувствителен к «ё»',
+  technique.searchTechniqueExercises('подъем').length > 0,
+);
+const barbellSquats = technique.searchTechniqueExercises('', 'squat', 'barbell');
+check(
+  'фильтр по категории и инвентарю работает',
+  barbellSquats.length > 0 && barbellSquats.every((item) => item.category === 'squat' && item.equipment === 'barbell'),
+);
+check('по id упражнение находится', technique.techniqueExerciseById('rdl')?.name === 'Румынская тяга');
+check('неизвестное упражнение не находится', technique.techniqueExerciseById('unknown') === undefined);
 check(
   'у каждого упражнения есть риски, FAQ и источники',
   catalog.every((item) => item.risks.length > 0 && item.faq.length > 0 && item.sources.length > 0),
@@ -629,65 +498,61 @@ check(
   'у каждого упражнения есть основная мышца',
   catalog.every((item) => item.primary.length > 0),
 );
-let poseError = null;
-try {
-  for (const item of catalog) {
-    technique.buildTechniquePose(item, technique.defaultControlValues(item), simDims);
-  }
-} catch (error) {
-  poseError = error;
-}
-check('все схемы упражнений строятся', !poseError, poseError ? poseError.message : '');
-const techniqueSquat = technique.techniqueExerciseById('squat');
-const squatDefaults = technique.defaultControlValues(techniqueSquat);
-const deepPose = technique.buildTechniquePose(techniqueSquat, { ...squatDefaults, depth: 1 }, simDims);
-const shallowPose = technique.buildTechniquePose(techniqueSquat, { ...squatDefaults, depth: 0.6 }, simDims);
-check(
-  'глубина меняет угол колена',
-  model.computePoseMetrics(deepPose)['side.kneeFlex'] > model.computePoseMetrics(shallowPose)['side.kneeFlex'],
-  `${model.computePoseMetrics(deepPose)['side.kneeFlex']} / ${model.computePoseMetrics(shallowPose)['side.kneeFlex']}`,
-);
-const deepMuscles = technique.muscleIntensity(techniqueSquat, { ...squatDefaults, depth: 1 });
-const shallowMuscles = technique.muscleIntensity(techniqueSquat, { ...squatDefaults, depth: 0.6 });
-check(
-  'глубина смещает нагрузку на квадрицепс',
-  deepMuscles.quads > shallowMuscles.quads,
-  `${deepMuscles.quads} / ${shallowMuscles.quads}`,
-);
-check(
-  'активные сдвиги появляются при изменении ползунка',
-  technique.activeShifts(techniqueSquat, { ...squatDefaults, lean: 0.6 }).length > 0,
-);
-const longLimbDims = model.computeBodyDimensions({
-  heightCm: 180,
-  measurements: [
-    {
-      id: 'long',
-      date: '2026-01-01',
-      createdAt: '2026-01-01T09:00:00Z',
-      torsoLengthCm: 58,
-      armLengthLCm: 78,
-      armLengthRCm: 78,
-      legLengthLCm: 104,
-      legLengthRCm: 104,
-    },
-  ],
+const validLevels = new Set(['info', 'caution', 'warning']);
+const catalogProblem = catalog.find((item) => {
+  const muscleIdsOk = [item.primary, item.secondary, item.stabilizers].every((ids) =>
+    Array.isArray(ids) && ids.every((id) => Boolean(technique.MUSCLES[id])),
+  );
+  const risksOk = item.risks.every(
+    (risk) => risk.title && risk.text && risk.prevention && validLevels.has(risk.level),
+  );
+  const sourcesOk = item.sources.every((key) => Boolean(technique.SOURCES[key]));
+  const faqOk = item.faq.every((entry) => entry.question && entry.answer);
+  const textOk = item.name && item.summary && item.setup && item.execution.length > 0;
+  return !muscleIdsOk || !risksOk || !sourcesOk || !faqOk || !textOk;
 });
+check('все записи каталога структурно корректны', !catalogProblem, catalogProblem ? catalogProblem.id : '');
+const catalogJson = JSON.stringify(catalog);
 check(
-  'персональные пропорции дают текст',
-  technique.proportionNotes(techniqueSquat, longLimbDims).length > 0,
+  'в тексте техники нет угловых диапазонов и процентов нагрузки',
+  !/[°]|градус/i.test(catalogJson) && !/\d+\s*%/.test(catalogJson),
+  (catalogJson.match(/.{0,30}(?:°|градус|%)\S*/i) || [''])[0],
 );
-const techniqueRm = technique.estimateTechniqueOneRepMax(techniqueSquat, growthWorkouts, 80, 'male', 150);
 check(
-  'ручная поправка 1ПМ работает в технике',
-  techniqueRm.source === 'manual' && techniqueRm.valueKg === 150,
-  `${techniqueRm.source} ${techniqueRm.valueKg}`,
+  'каталог не хранит стойки, позы и нагрузку мышц',
+  !/\b(stances?|poses?|muscleIntensity|momentArms?|angles?)\b/i.test(catalogJson),
+);
+const techniqueSource = fs.readFileSync(path.join(projectRoot, 'src', 'lib', 'exerciseTechnique.ts'), 'utf8');
+check(
+  'модуль техники не содержит старых расчётов манекена',
+  !['buildTechniquePose', 'muscleIntensity', 'techniqueStances', 'estimateTechniqueOneRepMax', 'Карта работы', 'Плечо момента', 'Н·м'].some((token) =>
+    techniqueSource.includes(token),
+  ),
 );
 
 /* ------------------------------------------------------------------ */
-/* 10. Компоненты                                                      */
+/* 8. Удалённые файлы и фича «body»                                    */
 /* ------------------------------------------------------------------ */
-const BodyView = require_(path.join(outDir, 'components', 'BodyBiomechanicsView.js')).BodyBiomechanicsView;
+for (const removed of [
+  'src/components/BodyBiomechanicsView.tsx',
+  'src/components/BodyMannequin.tsx',
+  'src/components/TechniquePanel.tsx',
+  'src/lib/exerciseSimulation.ts',
+]) {
+  check(`удалён старый файл ${removed}`, !fs.existsSync(path.join(projectRoot, removed)));
+}
+check(
+  'фича «body» убрана из списка дополнительных разделов',
+  features.FEATURES.length === 7 && !features.FEATURES.some((feature) => feature.key === 'body'),
+);
+check(
+  'в базовых флагах нет ключа body',
+  features.DEFAULT_FEATURES.body === undefined && features.ALL_FEATURES_ON.body === undefined,
+);
+
+/* ------------------------------------------------------------------ */
+/* 9. SSR компонентов                                                  */
+/* ------------------------------------------------------------------ */
 const user = {
   id: 'u1',
   name: 'Тест',
@@ -715,6 +580,8 @@ const user = {
         chestCm: 110,
         waistCm: 82,
         hipsCm: 100,
+        bicepLCm: 38,
+        bicepRCm: 37.5,
       },
       {
         id: 'c2',
@@ -725,275 +592,14 @@ const user = {
         chestCm: 112,
         waistCm: 80,
         hipsCm: 100,
+        bicepLCm: 38.5,
+        bicepRCm: 38,
       },
     ],
   },
 };
-let viewHtml = '';
-let viewError = null;
-try {
-  viewHtml = renderToString(
-    React.createElement(BodyView, {
-      user,
-      pastWorkouts: growthWorkouts,
-      onUpdateUser: () => undefined,
-    }),
-  );
-} catch (err) {
-  viewError = err;
-}
-check('экран «Тело» рендерится', !viewError && viewHtml.length > 500, viewError ? viewError.message : `${(viewHtml.length / 1024).toFixed(1)} КБ`);
-if (!viewError) {
-  check('экран показывает заголовок', viewHtml.includes('Тело и биомеханика'));
-  check(
-    'экран показывает четыре вкладки',
-    ['Замеры', 'Упражнения', 'Техника', 'Анализ'].every((label) => viewHtml.includes(label)),
-  );
-  check('экран показывает последний замер', viewHtml.includes('01.02.2026') && viewHtml.includes('Все замеры'));
-  check('экран предупреждает, что это не диагностика', viewHtml.includes('не медицинская диагностика'));
-  check('экран показывает кнопки добавления замера', viewHtml.includes('Новый'));
-}
-
-/* ------------------------------------------------------------------ */
-/* Эффективный профиль, стойки и плавность нагрузки                    */
-/* ------------------------------------------------------------------ */
-const effectiveProfile = model.effectiveBodyProfile(undefined, { heightCm: 188, gender: 'female' });
-check(
-  'рост и пол подставляются из профиля пользователя',
-  effectiveProfile.heightCm === 188 && effectiveProfile.sex === 'female',
-  JSON.stringify({ heightCm: effectiveProfile.heightCm, sex: effectiveProfile.sex }),
-);
-const overrideProfile = model.effectiveBodyProfile(
-  { heightCm: 170, sex: 'male', measurements: [] },
-  { heightCm: 188, gender: 'female' },
-);
-check('рост и пол из профиля тела важнее общих', overrideProfile.heightCm === 170 && overrideProfile.sex === 'male');
-const dimsFromUser = model.computeBodyDimensions({ measurements: [] }, { heightCm: 190, gender: 'female' });
-check('размеры учитывают рост и пол пользователя', dimsFromUser.heightCm === 190 && dimsFromUser.sex === 'female');
-
-const overheadTech = technique.TECHNIQUE_BY_ID.overhead;
-const overheadDefaults = technique.defaultControlValues(overheadTech);
-const overheadStances = technique.techniqueStances(overheadTech);
-check(
-  'у жима стоя есть три стойки',
-  ['Стоя', 'На стуле', 'На корточках'].every((label) => overheadStances.some((stance) => stance.label === label)),
-  overheadStances.map((stance) => stance.label).join(' / '),
-);
-check('по умолчанию выбрана базовая стойка', technique.defaultStanceId(overheadTech) === 'standing');
-const overheadStanding = technique.buildTechniquePose(overheadTech, overheadDefaults, dims);
-const overheadSeated = technique.buildTechniquePose(overheadTech, overheadDefaults, dims, 'seated');
-const overheadSquat = technique.buildTechniquePose(overheadTech, overheadDefaults, dims, 'squat');
-check(
-  'смена стойки меняет геометрию',
-  overheadSeated.side.hipY !== overheadStanding.side.hipY && overheadSquat.side.hipY !== overheadStanding.side.hipY,
-  `${overheadStanding.side.hipY} / ${overheadSeated.side.hipY} / ${overheadSquat.side.hipY}`,
-);
-check(
-  'на стуле бедро горизонтально, колено под 90°',
-  Math.abs(overheadSeated.side.thighAngle - 4) < 1 && Math.abs(overheadSeated.side.shinAngle - 90) < 1,
-);
-const overheadMusclesStanding = technique.muscleIntensity(overheadTech, overheadDefaults);
-const overheadMusclesSeated = technique.muscleIntensity(overheadTech, overheadDefaults, 'seated');
-const overheadMusclesSquat = technique.muscleIntensity(overheadTech, overheadDefaults, 'squat');
-check(
-  'стойка меняет карту работы',
-  JSON.stringify(overheadMusclesSeated) !== JSON.stringify(overheadMusclesStanding) &&
-    JSON.stringify(overheadMusclesSquat) !== JSON.stringify(overheadMusclesStanding),
-);
-const squatStances = technique.techniqueStances(techniqueSquat);
-check(
-  'у приседа есть фазовые стойки',
-  squatStances.length === 3 && technique.defaultStanceId(techniqueSquat) === 'bottom',
-  squatStances.map((stance) => stance.id).join(','),
-);
-const squatStandingPose = technique.buildTechniquePose(techniqueSquat, squatDefaults, dims, 'standing');
-check(
-  'стойка «Стоя» в приседе выпрямляет ноги',
-  model.computePoseMetrics(squatStandingPose)['side.kneeFlex'] <
-    model.computePoseMetrics(technique.buildTechniquePose(techniqueSquat, squatDefaults, dims))['side.kneeFlex'],
-);
-check(
-  'override стойки не портит значения ползунков',
-  technique.applyTechniqueStance(techniqueSquat, squatDefaults, 'standing').depth === 0 && squatDefaults.depth > 0.5,
-);
-const smoothNear = technique.muscleIntensity(techniqueSquat, { ...squatDefaults, depth: 0.86 }).quads;
-const smoothFar = technique.muscleIntensity(techniqueSquat, { ...squatDefaults, depth: 0.98 }).quads;
-check(
-  'интенсивность мышц меняется плавно',
-  smoothFar > smoothNear && smoothFar - smoothNear < 10,
-  `${smoothNear} -> ${smoothFar}`,
-);
-let allStancesOk = true;
-for (const item of technique.EXERCISE_CATALOG) {
-  const base = technique.defaultControlValues(item);
-  for (const stance of technique.techniqueStances(item)) {
-    const stancePose = technique.buildTechniquePose(item, base, dims, stance.id);
-    if (!Object.values(stancePose.side).filter((value) => typeof value === 'number').every((value) => Number.isFinite(value))) {
-      allStancesOk = false;
-    }
-    const stanceIntensity = technique.muscleIntensity(item, base, stance.id);
-    if (Object.values(stanceIntensity).some((value) => typeof value !== 'number' || value < 0 || value > 100)) {
-      allStancesOk = false;
-    }
-  }
-}
-check('все стойки каталога дают конечную геометрию и нагрузку 0–100', allStancesOk);
-
-const latTech = technique.TECHNIQUE_BY_ID.latPulldown;
-const latPose = technique.buildTechniquePose(latTech, technique.defaultControlValues(latTech), dims);
-const latGeo = model.buildSideGeometry(latPose.side, dims);
-const latMetrics = model.computePoseMetrics(latPose);
-check(
-  'лат-пулдаун: локоть согнут в рабочем коридоре',
-  latMetrics['side.elbowFlex'] >= 45 && latMetrics['side.elbowFlex'] <= 140,
-  String(latMetrics['side.elbowFlex']),
-);
-check(
-  'лат-пулдаун: стопа не уходит под пол',
-  latGeo.ankle.y <= model.BODY_DRAW.soleY,
-  `${latGeo.ankle.y.toFixed(1)} / ${model.BODY_DRAW.soleY}`,
-);
-const seatedCalf = technique.TECHNIQUE_BY_ID.seatedCalfRaise;
-const calfPose = technique.buildTechniquePose(seatedCalf, technique.defaultControlValues(seatedCalf), dims);
-const calfGeo = model.buildSideGeometry(calfPose.side, dims);
-check(
-  'сидя: лодыжка на высоте стопы, не под полом',
-  calfGeo.ankle.y + model.footSoleOffset(dims) <= model.BODY_DRAW.soleY + 0.5,
-  String(calfGeo.ankle.y),
-);
-const plankTech = technique.TECHNIQUE_BY_ID.plank;
-const plankDefaults = technique.defaultControlValues(plankTech);
-const plankShort = technique.buildTechniquePose(plankTech, { ...plankDefaults, lever: 0.1 }, dims);
-const plankLong = technique.buildTechniquePose(plankTech, { ...plankDefaults, lever: 0.9 }, dims);
-check(
-  'планка горизонтальная и рычаг меняет позу',
-  Math.abs(plankShort.side.torsoAngle) < 45 && JSON.stringify(plankShort.side) !== JSON.stringify(plankLong.side),
-  `${plankShort.side.torsoAngle}°`,
-);
-const pushTech = technique.TECHNIQUE_BY_ID.pushUp;
-const pushDefaults = technique.defaultControlValues(pushTech);
-const pushHigh = technique.buildTechniquePose(pushTech, { ...pushDefaults, depth: 0.3 }, dims);
-const pushLow = technique.buildTechniquePose(pushTech, { ...pushDefaults, depth: 1 }, dims);
-check(
-  'отжимания: глубина опускает корпус',
-  pushLow.side.hipY > pushHigh.side.hipY,
-  `${pushHigh.side.hipY} -> ${pushLow.side.hipY}`,
-);
-
-/* ------------------------------------------------------------------ */
-/* Анатомический манекен и панель техники                              */
-/* ------------------------------------------------------------------ */
-const Mannequin = require_(path.join(outDir, 'components', 'BodyMannequin.js')).BodyMannequin;
-const mannequinAngles = [
-  { id: 'side.kneeFlex', label: 'Сгибание колена', value: 100, min: 60, max: 130, joint: 'knee', a: 'hip', b: 'ankle' },
-];
-let mannequinHtml = '';
-let mannequinError = null;
-try {
-  mannequinHtml = renderToString(
-    React.createElement(Mannequin, {
-      pose: squatPose,
-      dimensions: dims,
-      muscleIntensity: technique.muscleIntensity(techniqueSquat, squatDefaults),
-      angles: mannequinAngles,
-      equipment: { kind: 'barbell', weightKg: 80, anchor: 'shoulder' },
-      station: null,
-    }),
-  );
-} catch (err) {
-  mannequinError = err;
-}
-check(
-  'анатомическая модель рендерится',
-  !mannequinError && mannequinHtml.includes('<svg'),
-  mannequinError ? mannequinError.message : '',
-);
-if (!mannequinError) {
-  check(
-    'анатомическая модель подписана для скринридера',
-    mannequinHtml.includes('aria-label="Анатомическая модель с углами и зонами мышц"'),
-  );
-  check('анатомическая модель помечена полом', mannequinHtml.includes('data-sex="male"'));
-  check(
-    'в модели есть слои, мышцы и суставы',
-    ['torso', 'limbs', 'head', 'muscles', 'joints', 'angles', 'lengths'].every((layer) =>
-      mannequinHtml.includes(`data-layer="${layer}"`),
-    ) &&
-      mannequinHtml.includes('data-muscle="quads"') &&
-      !mannequinHtml.includes('NaN'),
-  );
-  check(
-    'в модели есть подписи длин сегментов',
-    mannequinHtml.includes('корпус') && mannequinHtml.includes('бедро') && mannequinHtml.includes('голень'),
-  );
-  const seatedStationHtml = renderToString(
-    React.createElement(Mannequin, { pose: squatPose, dimensions: dims, station: 'seated' }),
-  );
-  check(
-    'станция добавляется в манекен по стойке',
-    seatedStationHtml.includes('data-layer="station"') && !mannequinHtml.includes('data-layer="station"'),
-  );
-  const femaleDims = model.computeBodyDimensions({
-    heightCm: 165,
-    sex: 'female',
-    measurements: [{ date: '2026-01-01', weightKg: 60 }],
-  });
-  const femaleHtml = renderToString(
-    React.createElement(Mannequin, {
-      pose: squatPose,
-      dimensions: femaleDims,
-      muscleIntensity: technique.muscleIntensity(techniqueSquat, squatDefaults),
-    }),
-  );
-  check(
-    'женская модель отличается от мужской',
-    femaleHtml.includes('data-sex="female"') && femaleHtml !== mannequinHtml,
-  );
-}
-
-const TechniquePanel = require_(path.join(outDir, 'components', 'TechniquePanel.js')).TechniquePanel;
-let techniqueHtml = '';
-let techniqueError = null;
-try {
-  techniqueHtml = renderToString(
-    React.createElement(TechniquePanel, {
-      exercise: overheadTech,
-      dimensions: dims,
-      bodyWeightKg: 80,
-      profile: { heightCm: 180, sex: 'male', measurements: [] },
-      pastWorkouts: [],
-      onUpdateBody: () => undefined,
-      onSelectExercise: () => undefined,
-      onOpenLibrary: () => undefined,
-    }),
-  );
-} catch (err) {
-  techniqueError = err;
-}
-check(
-  'панель техники рендерится',
-  !techniqueError &&
-    techniqueHtml.includes('Анатомическая модель') &&
-    techniqueHtml.includes('Карта работы'),
-  techniqueError ? techniqueError.message : '',
-);
-if (!techniqueError) {
-  check(
-    'панель техники показывает стойки и 4 метрики',
-    ['standing', 'seated', 'squat'].every((id) => techniqueHtml.includes(`data-stance="${id}"`)) &&
-      techniqueHtml.includes('Плечо момента') &&
-      techniqueHtml.includes('Н·м') &&
-      techniqueHtml.includes('% от 1ПМ'),
-  );
-  check(
-    'панель техники честно помечает оценку',
-    techniqueHtml.includes('Не ЭМГ') && techniqueHtml.includes('расчётная оценка'),
-  );
-  check(
-    'панель техники рисует анатомическую модель',
-    techniqueHtml.includes('aria-label="Анатомическая модель с углами и зонами мышц"'),
-  );
-}
+const forbiddenTerms = ['Анатомическая модель', 'Плечо момента', 'Н·м', 'data-stance', 'Карта работы'];
+const hasForbidden = (html) => forbiddenTerms.some((token) => html.includes(token));
 
 const Form = require_(path.join(outDir, 'components', 'BodyMeasurementForm.js')).BodyMeasurementForm;
 let formHtml = '';
@@ -1010,7 +616,188 @@ if (!formError) {
   check('в форме есть дата и вес', formHtml.includes('body-measurement-date') && formHtml.includes('body-measurement-weight'));
   check('в форме есть обхваты', formHtml.includes('body-measurement-waistCm') && formHtml.includes('body-measurement-bicepLCm'));
   check('в форме есть сохранение', formHtml.includes('body-measurement-save'));
+  check('в форме есть запись замеров текстом', formHtml.includes('body-measurement-ai'));
 }
+
+const MeasurementsSection = require_(path.join(outDir, 'components', 'BodyMeasurementsSection.js')).BodyMeasurementsSection;
+let sectionHtml = '';
+let sectionError = null;
+try {
+  sectionHtml = renderToString(
+    React.createElement(MeasurementsSection, { user, onUpdateUser: () => undefined }),
+  );
+} catch (err) {
+  sectionError = err;
+}
+const sectionPlain = sectionHtml.replace(/<!-- -->/g, '');
+check(
+  'блок замеров рендерится в профиле',
+  !sectionError &&
+    sectionPlain.includes('profile-body-measurements') &&
+    sectionPlain.includes('Замеры тела') &&
+    sectionPlain.includes('Новый замер'),
+  sectionError ? sectionError.message : sectionPlain.slice(0, 200),
+);
+if (!sectionError) {
+  check(
+    'блок замеров показывает последний замер и историю',
+    sectionPlain.includes('01.02.2026') && sectionPlain.includes('Все замеры') && sectionPlain.includes('Динамика') && sectionPlain.includes('История замеров') && sectionPlain.includes('80'),
+  );
+  check('блок замеров без манекена и момента', !hasForbidden(sectionHtml));
+}
+
+const MeasurementsAnalysis = require_(path.join(outDir, 'components', 'BodyMeasurementsAnalysis.js')).BodyMeasurementsAnalysis;
+let analysisHtml = '';
+let analysisError = null;
+try {
+  analysisHtml = renderToString(
+    React.createElement(MeasurementsAnalysis, {
+      profile: user.bodyProfile,
+      pastWorkouts: growthWorkouts,
+      bodyWeight: 80,
+    }),
+  );
+} catch (err) {
+  analysisError = err;
+}
+const analysisPlain = analysisHtml.replace(/<!-- -->/g, '');
+check(
+  'анализ замеров рендерится',
+  !analysisError &&
+    ['Объём по группам', 'Рост замеров и нагрузка', 'Сильные стороны и пропорции', 'Симметрия сторон', 'Что сделать дальше'].every(
+      (label) => analysisPlain.includes(label),
+    ),
+  analysisError ? analysisError.message : analysisPlain.slice(0, 220),
+);
+if (!analysisError) {
+  check('анализ замеров без манекена и момента', !hasForbidden(analysisHtml));
+}
+
+const LibraryPanel = require_(path.join(outDir, 'components', 'ExerciseLibraryPanel.js')).ExerciseLibraryPanel;
+let panelHtml = '';
+let panelError = null;
+try {
+  panelHtml = renderToString(React.createElement(LibraryPanel, { onSelect: () => undefined }));
+} catch (err) {
+  panelError = err;
+}
+check(
+  'панель библиотеки рендерит поиск и карточки',
+  !panelError &&
+    panelHtml.includes('body-exercise-search') &&
+    panelHtml.includes('tour-body-exercises') &&
+    (panelHtml.match(/id="body-library-/g) || []).length >= 24,
+  panelError ? panelError.message : '',
+);
+if (!panelError) {
+  check('панель библиотеки без старых подписей', !hasForbidden(panelHtml) && !panelHtml.includes('манекен'));
+}
+
+const LibrarySheet = require_(path.join(outDir, 'components', 'ExerciseLibrarySheet.js')).ExerciseLibrarySheet;
+let libraryHtml = '';
+let libraryError = null;
+try {
+  libraryHtml = renderToString(
+    React.createElement(LibrarySheet, {
+      isOpen: true,
+      onClose: () => undefined,
+      user,
+      onAddOneRepMaxToProgress: () => undefined,
+    }),
+  );
+} catch (err) {
+  libraryError = err;
+}
+const libraryPlain = libraryHtml.replace(/<!-- -->/g, '');
+check(
+  'шит библиотеки упражнений рендерится',
+  !libraryError &&
+    libraryPlain.includes('Библиотека упражнений') &&
+    libraryPlain.includes('body-exercise-search') &&
+    libraryPlain.includes('body-library-rdl'),
+  libraryError ? libraryError.message : libraryPlain.slice(0, 200),
+);
+let closedLibraryHtml = null;
+try {
+  closedLibraryHtml = renderToString(
+    React.createElement(LibrarySheet, { isOpen: false, onClose: () => undefined }),
+  );
+} catch {
+  closedLibraryHtml = null;
+}
+check('закрытый шит библиотеки пустой', closedLibraryHtml === '');
+
+const TechniqueSheet = require_(path.join(outDir, 'components', 'ExerciseTechniqueSheet.js')).ExerciseTechniqueSheet;
+const rdl = technique.TECHNIQUE_BY_ID.rdl;
+let sheetHtml = '';
+let sheetError = null;
+try {
+  sheetHtml = renderToString(
+    React.createElement(TechniqueSheet, {
+      exercise: rdl,
+      user,
+      onClose: () => undefined,
+      onBack: () => undefined,
+      onAddOneRepMaxToProgress: () => undefined,
+    }),
+  );
+} catch (err) {
+  sheetError = err;
+}
+const sheetPlain = sheetHtml.replace(/<!-- -->/g, '');
+check(
+  'разбор техники рендерится',
+  !sheetError && sheetPlain.includes('Румынская тяга') && sheetPlain.includes('tour-body-technique'),
+  sheetError ? sheetError.message : sheetPlain.slice(0, 200),
+);
+if (!sheetError) {
+  check(
+    'в технике есть честные теги мышц без процентов',
+    sheetPlain.includes('Основные') &&
+      sheetPlain.includes('Вспомогательные') &&
+      sheetPlain.includes('Стабилизаторы') &&
+      sheetPlain.includes(technique.MUSCLES[rdl.primary[0]].label) &&
+      sheetPlain.includes('не проценты активации'),
+  );
+  check(
+    'в технике есть риски, FAQ и источники',
+    sheetPlain.includes('Риски и что с ними делать') &&
+      sheetPlain.includes('Что снижает риск') &&
+      sheetPlain.includes('Вопросы по упражнению') &&
+      sheetPlain.includes('Источники') &&
+      sheetPlain.includes('Как выполнять'),
+  );
+  check(
+    'в технике есть калькулятор 1ПМ с кнопкой в прогресс',
+    sheetPlain.includes('one-rm-calculator') &&
+      sheetPlain.includes('one-rm-weight') &&
+      sheetPlain.includes('one-rm-reps') &&
+      sheetPlain.includes('one-rm-result') &&
+      sheetPlain.includes('Добавить 1ПМ в прогресс'),
+  );
+  check('в технике нет манекена, стоек, момента и углов', !hasForbidden(sheetHtml) && !sheetHtml.includes('svg role="img"'));
+}
+
+const OneRepMax = require_(path.join(outDir, 'components', 'OneRepMaxCalculator.js')).OneRepMaxCalculator;
+let oneRmHtml = '';
+let oneRmError = null;
+try {
+  oneRmHtml = renderToString(
+    React.createElement(OneRepMax, { user, onAddToProgress: () => undefined }),
+  );
+} catch (err) {
+  oneRmError = err;
+}
+check(
+  'калькулятор 1ПМ рендерится отдельно',
+  !oneRmError &&
+    oneRmHtml.includes('Калькулятор 1ПМ') &&
+    oneRmHtml.includes('one-rm-result') &&
+    oneRmHtml.includes('Среднее по Epley, Brzycki и Lander') &&
+    !oneRmHtml.includes('Плечо момента'),
+  oneRmError ? oneRmError.message : '',
+);
+check('калькулятор 1ПМ считает итог для 105×9', oneRmHtml.includes('135') || oneRmHtml.includes('136'), oneRmHtml.match(/one-rm-result[^>]*>([^<]+)/)?.[1] || '');
 
 fs.rmSync(outDir, { recursive: true, force: true });
 console.log(`\n${failures === 0 ? 'ТЕЛО: ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ' : `ПРОВАЛОВ: ${failures}`}`);

@@ -33,6 +33,7 @@ import {
   saveDisciplineContract,
   saveSharedTemplate,
   saveUserState,
+  setBackupEnabled,
   storageMode,
   upsertCollectionItem,
   type BattleRecord,
@@ -40,6 +41,16 @@ import {
   type SharedTemplateRecord,
 } from './server/storage.ts';
 import { escapeHtml, runNotificationCycle } from './server/notifications.ts';
+import {
+  backupCheckIntervalMinutes,
+  backupUnavailableReason,
+  getBackupStatus,
+  isBackupAvailable,
+  runAutoBackupCycle,
+  runAutoBackupForUser,
+  sendManualBackup,
+  type BackupSender,
+} from './server/backup.ts';
 import {
   KNOWLEDGE_CATEGORY_LABELS,
   buildKnowledgeDraft,
@@ -1596,6 +1607,159 @@ app.post('/api/export/csv', async (req, res) => {
     res.status(500).json({ sent: false, error: err?.message });
   }
 });
+
+/* ------------------------------------------------------------------ */
+/* Автобэкап JSON в личный Telegram-чат                                 */
+/* ------------------------------------------------------------------ */
+
+/** Отправляет JSON-копию файлом в личный чат с ботом (sendDocument). */
+const sendBackupTelegram: BackupSender = async (userId, file) => {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) return { ok: false, error: 'TELEGRAM_BOT_TOKEN не настроен' };
+  if (!userId.startsWith('tg:')) {
+    return { ok: false, error: 'Отправка файла доступна только внутри Telegram' };
+  }
+  try {
+    const form = new FormData();
+    form.append('chat_id', userId.slice(3));
+    form.append('document', new Blob([file.json], { type: 'application/json;charset=utf-8' }), file.fileName);
+    form.append(
+      'caption',
+      '💾 Резервная копия GetFit.\nВосстановить данные: Профиль → Резервная копия → «Загрузить файл» или «Вставить текст».',
+    );
+    const response = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
+      method: 'POST',
+      body: form,
+    });
+    const data = (await response.json().catch(() => null)) as any;
+    if (!response.ok || !data?.ok) {
+      return {
+        ok: false,
+        error: data?.description || `Telegram не принял файл (HTTP ${response.status})`,
+      };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Сетевая ошибка при отправке в Telegram' };
+  }
+};
+
+app.get('/api/backup/status', async (req, res) => {
+  try {
+    const status = await getBackupStatus(getAuthedUserId(req));
+    res.json({ status });
+  } catch (err: any) {
+    console.error('[backup] статус не получен:', err?.message);
+    res.status(500).json({ error: 'storage_error', message: err?.message });
+  }
+});
+
+app.post('/api/backup/telegram', async (req, res) => {
+  const userId = getAuthedUserId(req);
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const wantsEnabled = typeof body.enabled === 'boolean';
+  const wantsSend = body.sendNow === true;
+  if (!wantsEnabled && !wantsSend) {
+    return res.status(400).json({ ok: false, error: 'Передай enabled (true/false) или sendNow: true' });
+  }
+
+  try {
+    if (wantsEnabled) {
+      if (body.enabled === true && !isBackupAvailable(userId)) {
+        return res.status(400).json({
+          ok: false,
+          error: backupUnavailableReason(userId) || 'Отправка в Telegram недоступна',
+          status: await getBackupStatus(userId),
+        });
+      }
+      await setBackupEnabled(userId, body.enabled === true);
+      // При включении сразу пробуем отправить первую копию (если она назрела).
+      if (body.enabled === true && !wantsSend) {
+        await runAutoBackupForUser(userId, { sender: sendBackupTelegram });
+      }
+    }
+
+    if (wantsSend) {
+      const result = await sendManualBackup(userId, { sender: sendBackupTelegram });
+      const status = await getBackupStatus(userId);
+      if (result.ok && result.sent) {
+        return res.json({ ok: true, sent: true, status });
+      }
+      let code = 502;
+      if (result.skipped === 'cooldown') code = 429;
+      else if (result.skipped === 'no_data') code = 404;
+      else if (result.skipped === 'unavailable') code = 400;
+      else if (result.skipped === 'busy') code = 409;
+      if (typeof result.retryAfterSeconds === 'number') {
+        res.setHeader('Retry-After', String(result.retryAfterSeconds));
+      }
+      return res.status(code).json({
+        ok: false,
+        sent: false,
+        skipped: result.skipped,
+        error: result.error || 'Не удалось отправить копию',
+        retryAfterSeconds: result.retryAfterSeconds,
+        status,
+      });
+    }
+
+    const status = await getBackupStatus(userId);
+    res.json({ ok: true, status });
+  } catch (err: any) {
+    console.error('[backup] ошибка настройки/отправки:', err?.message);
+    res.status(500).json({ ok: false, error: err?.message || 'Ошибка сервера' });
+  }
+});
+
+// Проверка «пора ли отправить копию»: дёргается клиентом после гидратации
+// и при возврате во вкладку, потому что на бесплатном Render таймер засыпает.
+app.post('/api/backup/auto', async (req, res) => {
+  try {
+    const userId = getAuthedUserId(req);
+    const result = await runAutoBackupForUser(userId, { sender: sendBackupTelegram });
+    const status = await getBackupStatus(userId);
+    res.json({
+      ok: true,
+      sent: Boolean(result.sent),
+      skipped: result.skipped,
+      error: result.error,
+      status,
+    });
+  } catch (err: any) {
+    console.error('[backup] авто-проверка не удалась:', err?.message);
+    res.status(500).json({ ok: false, error: 'storage_error', message: err?.message });
+  }
+});
+
+/**
+ * Фоновые автобэкапы, пока сервис бодрствует. На бесплатном Render таймер
+ * засыпает вместе с сервисом, поэтому клиент дополнительно вызывает
+ * /api/backup/auto после загрузки и при возврате в приложение.
+ */
+function scheduleBackups(): void {
+  let running = false;
+  const tick = async () => {
+    if (running || !storageReady) return;
+    running = true;
+    try {
+      const result = await runAutoBackupCycle({ sender: sendBackupTelegram });
+      if (result.sent > 0 || result.failed > 0) {
+        console.log(
+          `[backup] плановый проход: проверено ${result.checked}, отправлено ${result.sent}, ` +
+            `пропущено ${result.skipped}, ошибок ${result.failed}`,
+        );
+      }
+    } catch (err: any) {
+      console.warn('[backup] ошибка планового прохода:', err?.message);
+    } finally {
+      running = false;
+    }
+  };
+  const timer = setInterval(tick, backupCheckIntervalMinutes() * 60 * 1000);
+  timer.unref?.();
+  const first = setTimeout(tick, 60 * 1000);
+  first.unref?.();
+}
 
 // Telegram webhook endpoint
 app.post('/api/telegram/webhook', async (req, res) => {
@@ -4071,6 +4235,7 @@ async function startServer() {
     console.log(`GetFit server running on port ${PORT} (${IS_DEV ? 'dev' : 'production'})`);
     initTelegramBot().catch((err) => console.error('Telegram bot init error:', err));
     scheduleReminders();
+    scheduleBackups();
 
     (async () => {
       for (let attempt = 1; attempt <= 3; attempt += 1) {

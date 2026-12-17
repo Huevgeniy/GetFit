@@ -782,7 +782,7 @@ export function buildManualWorkoutRecord(input: ManualResultInput): WorkoutRecor
 }
 
 /**
- * Ручной 1ПМ из «Тела»: для своего веса сохраняем добавку так,
+ * Ручной 1ПМ из библиотеки упражнений: для своего веса сохраняем добавку так,
  * чтобы итог снова дал введённый максимум.
  */
 export function buildOneRepMaxWorkoutRecord(input: OneRepMaxRecordInput): WorkoutRecord {

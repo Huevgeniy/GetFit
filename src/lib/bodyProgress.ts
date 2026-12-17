@@ -2,7 +2,7 @@
  * Серии «Своего тела» для раздела «Прогресс».
  *
  * Данные не копируются: состав берётся из InBody, обхваты — из замеров
- * раздела «Тело», а свои показатели живут в bodyProfile.customMetrics.
+ * профиля, а свои показатели живут в bodyProfile.customMetrics.
  */
 import type {
   BodyCustomMetric,

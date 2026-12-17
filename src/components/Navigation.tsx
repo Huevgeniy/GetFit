@@ -9,7 +9,6 @@ import {
   User,
   Layers,
   Swords,
-  PersonStanding,
   BookOpen,
   MoreHorizontal,
   X,
@@ -26,7 +25,6 @@ export type NavTab =
   | 'periodization'
   | 'ranks'
   | 'discipline'
-  | 'body'
   | 'knowledge'
   | 'profile'
   | 'battles';
@@ -97,16 +95,6 @@ export const Navigation: React.FC<NavigationProps> = ({
       : []),
     ...(features?.ranks
       ? [{ id: 'ranks' as NavTab, label: 'Разряды', icon: Award, description: featureDescription('ranks') }]
-      : []),
-    ...(features?.body
-      ? [
-          {
-            id: 'body' as NavTab,
-            label: 'Тело',
-            icon: PersonStanding,
-            description: featureDescription('body'),
-          },
-        ]
       : []),
     ...(features?.knowledge
       ? [

@@ -347,7 +347,7 @@ export const InBodyTracker: React.FC<InBodyTrackerProps> = ({
             <div>
               <h2 className="text-sm font-bold text-slate-100">Биоимпеданс InBody</h2>
               <p className="text-[11px] text-slate-300">
-                Мышцы, жир %, вода, белок и минералы. Обхваты и техника — в разделе «Тело».
+                Мышцы, жир, вода, белок и минералы. Обхваты — ниже на этой вкладке, техника упражнений — в «Тренировках».
               </p>
             </div>
           </div>

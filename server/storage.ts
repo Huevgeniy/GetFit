@@ -49,6 +49,19 @@ export interface DisciplineContractRecord {
   updatedAt: string;
 }
 
+/** Состояние автобэкапа JSON в личный Telegram-чат пользователя. */
+export interface BackupLogRecord {
+  userId: string;
+  enabled: boolean;
+  lastSentAt: string | null;
+  lastAttemptAt: string | null;
+  lastHash: string | null;
+  lastStatus: 'sent' | 'error' | null;
+  lastError: string | null;
+  lastSize: number | null;
+  updatedAt: string;
+}
+
 type CollectionName = 'experiments' | 'cycles' | 'custom_metrics';
 const COLLECTION_TABLES: Record<CollectionName, string> = {
   experiments: 'experiments',
@@ -192,6 +205,18 @@ async function migratePostgres(): Promise<void> {
     create index if not exists discipline_contracts_owner_idx  on discipline_contracts (owner_id);
     create index if not exists discipline_contracts_friend_idx on discipline_contracts (friend_id);
     create index if not exists discipline_contracts_invite_idx on discipline_contracts (invite_code);
+    create table if not exists user_backup_log (
+      user_id         text primary key,
+      enabled         boolean not null default false,
+      last_sent_at    timestamptz,
+      last_attempt_at timestamptz,
+      last_hash       text,
+      last_status     text,
+      last_error      text,
+      last_size       integer,
+      updated_at      timestamptz not null default now()
+    );
+    create index if not exists user_backup_log_enabled_idx on user_backup_log (enabled);
   `);
 }
 
@@ -215,6 +240,7 @@ interface FileDb {
   notifications?: { userId: string; type: string; sentAt: string }[];
   sharedTemplates?: SharedTemplateRecord[];
   disciplineContracts?: DisciplineContractRecord[];
+  backupLogs?: BackupLogRecord[];
 }
 
 const EMPTY_DB: FileDb = {
@@ -226,6 +252,7 @@ const EMPTY_DB: FileDb = {
   notifications: [],
   sharedTemplates: [],
   disciplineContracts: [],
+  backupLogs: [],
 };
 
 function ensureFileDb(): void {
@@ -251,6 +278,7 @@ function readFileDb(): FileDb {
       notifications: parsed.notifications || [],
       sharedTemplates: parsed.sharedTemplates || [],
       disciplineContracts: parsed.disciplineContracts || [],
+      backupLogs: parsed.backupLogs || [],
     };
   } catch {
     return { ...EMPTY_DB };
@@ -703,4 +731,198 @@ export async function recordNotification(userId: string, type: string): Promise<
     if (idx >= 0) db.notifications[idx] = { userId, type, sentAt };
     else db.notifications.push({ userId, type, sentAt });
   });
+}
+
+/* ------------------------------------------------------------------ */
+/* Автобэкап в Telegram: настройка и журнал отправок                    */
+/* ------------------------------------------------------------------ */
+
+function rowToBackupLog(row: any): BackupLogRecord {
+  const iso = (value: any): string | null => {
+    if (!value) return null;
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  };
+  return {
+    userId: row.user_id,
+    enabled: Boolean(row.enabled),
+    lastSentAt: iso(row.last_sent_at),
+    lastAttemptAt: iso(row.last_attempt_at),
+    lastHash: row.last_hash ?? null,
+    lastStatus: row.last_status === 'sent' || row.last_status === 'error' ? row.last_status : null,
+    lastError: row.last_error ?? null,
+    lastSize: row.last_size === null || row.last_size === undefined ? null : Number(row.last_size),
+    updatedAt: iso(row.updated_at) || new Date(0).toISOString(),
+  };
+}
+
+export async function getBackupLog(userId: string): Promise<BackupLogRecord | null> {
+  if (mode === 'postgres' && pool) {
+    const { rows } = await pool.query('select * from user_backup_log where user_id = $1', [userId]);
+    return rows.length ? rowToBackupLog(rows[0]) : null;
+  }
+  const db = readFileDb();
+  return (db.backupLogs || []).find((record) => record.userId === userId) || null;
+}
+
+export async function setBackupEnabled(
+  userId: string,
+  enabled: boolean,
+  at: Date = new Date(),
+): Promise<BackupLogRecord> {
+  const updatedAt = at.toISOString();
+  if (mode === 'postgres' && pool) {
+    const { rows } = await pool.query(
+      `insert into user_backup_log (user_id, enabled, updated_at) values ($1, $2, $3)
+       on conflict (user_id) do update set enabled = excluded.enabled, updated_at = excluded.updated_at
+       returning *`,
+      [userId, enabled, updatedAt],
+    );
+    return rowToBackupLog(rows[0]);
+  }
+  let saved: BackupLogRecord | null = null;
+  await writeFileDb((db) => {
+    if (!db.backupLogs) db.backupLogs = [];
+    const idx = db.backupLogs.findIndex((record) => record.userId === userId);
+    if (idx >= 0) {
+      db.backupLogs[idx] = { ...db.backupLogs[idx], enabled, updatedAt };
+      saved = db.backupLogs[idx];
+    } else {
+      const record: BackupLogRecord = {
+        userId,
+        enabled,
+        lastSentAt: null,
+        lastAttemptAt: null,
+        lastHash: null,
+        lastStatus: null,
+        lastError: null,
+        lastSize: null,
+        updatedAt,
+      };
+      db.backupLogs.push(record);
+      saved = record;
+    }
+  });
+  return saved as unknown as BackupLogRecord;
+}
+
+export async function recordBackupSent(
+  userId: string,
+  info: { hash: string; size: number; at?: Date },
+): Promise<BackupLogRecord> {
+  const at = (info.at || new Date()).toISOString();
+  if (mode === 'postgres' && pool) {
+    const { rows } = await pool.query(
+      `insert into user_backup_log
+         (user_id, enabled, last_sent_at, last_attempt_at, last_hash, last_status, last_error, last_size, updated_at)
+       values ($1, false, $2, $2, $3, 'sent', null, $4, $2)
+       on conflict (user_id) do update
+         set last_sent_at = excluded.last_sent_at,
+             last_attempt_at = excluded.last_attempt_at,
+             last_hash = excluded.last_hash,
+             last_status = 'sent',
+             last_error = null,
+             last_size = excluded.last_size,
+             updated_at = excluded.updated_at
+       returning *`,
+      [userId, at, info.hash, info.size],
+    );
+    return rowToBackupLog(rows[0]);
+  }
+  let saved: BackupLogRecord | null = null;
+  await writeFileDb((db) => {
+    if (!db.backupLogs) db.backupLogs = [];
+    const idx = db.backupLogs.findIndex((record) => record.userId === userId);
+    const base: BackupLogRecord =
+      idx >= 0
+        ? db.backupLogs[idx]
+        : {
+            userId,
+            enabled: false,
+            lastSentAt: null,
+            lastAttemptAt: null,
+            lastHash: null,
+            lastStatus: null,
+            lastError: null,
+            lastSize: null,
+            updatedAt: at,
+          };
+    const next: BackupLogRecord = {
+      ...base,
+      lastSentAt: at,
+      lastAttemptAt: at,
+      lastHash: info.hash,
+      lastStatus: 'sent',
+      lastError: null,
+      lastSize: info.size,
+      updatedAt: at,
+    };
+    if (idx >= 0) db.backupLogs[idx] = next;
+    else db.backupLogs.push(next);
+    saved = next;
+  });
+  return saved as unknown as BackupLogRecord;
+}
+
+export async function recordBackupFailure(
+  userId: string,
+  error: string,
+  at: Date = new Date(),
+): Promise<BackupLogRecord> {
+  const updatedAt = at.toISOString();
+  if (mode === 'postgres' && pool) {
+    const { rows } = await pool.query(
+      `insert into user_backup_log (user_id, enabled, last_attempt_at, last_status, last_error, updated_at)
+       values ($1, false, $2, 'error', $3, $2)
+       on conflict (user_id) do update
+         set last_attempt_at = excluded.last_attempt_at,
+             last_status = 'error',
+             last_error = excluded.last_error,
+             updated_at = excluded.updated_at
+       returning *`,
+      [userId, updatedAt, error],
+    );
+    return rowToBackupLog(rows[0]);
+  }
+  let saved: BackupLogRecord | null = null;
+  await writeFileDb((db) => {
+    if (!db.backupLogs) db.backupLogs = [];
+    const idx = db.backupLogs.findIndex((record) => record.userId === userId);
+    const base: BackupLogRecord =
+      idx >= 0
+        ? db.backupLogs[idx]
+        : {
+            userId,
+            enabled: false,
+            lastSentAt: null,
+            lastAttemptAt: null,
+            lastHash: null,
+            lastStatus: null,
+            lastError: null,
+            lastSize: null,
+            updatedAt,
+          };
+    const next: BackupLogRecord = {
+      ...base,
+      lastAttemptAt: updatedAt,
+      lastStatus: 'error',
+      lastError: error,
+      updatedAt,
+    };
+    if (idx >= 0) db.backupLogs[idx] = next;
+    else db.backupLogs.push(next);
+    saved = next;
+  });
+  return saved as unknown as BackupLogRecord;
+}
+
+export async function listEnabledBackupUsers(): Promise<string[]> {
+  if (mode === 'postgres' && pool) {
+    const { rows } = await pool.query(
+      'select user_id from user_backup_log where enabled = true order by updated_at asc limit 5000',
+    );
+    return rows.map((row) => row.user_id);
+  }
+  const db = readFileDb();
+  return (db.backupLogs || []).filter((record) => record.enabled).map((record) => record.userId);
 }

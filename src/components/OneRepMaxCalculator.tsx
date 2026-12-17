@@ -11,11 +11,13 @@ interface OneRepMaxCalculatorProps {
   exerciseNames?: string[];
   initialExerciseName?: string;
   manualOneRepMax?: number;
+  /** Сохранить расчёт в историю прогресса. */
+  onAddToProgress?: (oneRepMaxKg: number) => void;
 }
 
 type CalculatorMode = 'weighted' | 'bodyweight';
 
-export const OneRepMaxCalculator: React.FC<OneRepMaxCalculatorProps> = ({ user }) => {
+export const OneRepMaxCalculator: React.FC<OneRepMaxCalculatorProps> = ({ user, onAddToProgress }) => {
   const [mode, setMode] = useState<CalculatorMode>('weighted');
   const [weight, setWeight] = useState(105);
   const [reps, setReps] = useState(9);
@@ -169,6 +171,15 @@ export const OneRepMaxCalculator: React.FC<OneRepMaxCalculatorProps> = ({ user }
             <div className="text-[11px] text-slate-300">
               {formatProgressNumber(weight)} кг × {reps} повт.
             </div>
+          )}
+          {onAddToProgress && (
+            <button
+              type="button"
+              onClick={() => onAddToProgress(calc.honestConsensus)}
+              className="mt-2 w-full rounded-lg border border-emerald-400/40 bg-emerald-500/15 py-1.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+            >
+              Добавить 1ПМ в прогресс
+            </button>
           )}
         </div>
 

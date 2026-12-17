@@ -246,7 +246,6 @@ const screens = [
   'StatsView',
   'ResearchLabView',
   'PeriodizationView',
-  'BodyBiomechanicsView',
   'SportsRanks',
   'DisciplineTracker',
   'ProfileView',
@@ -476,7 +475,6 @@ const advancedUser = {
     ranks: true,
     lab: true,
     periodization: true,
-    body: true,
     knowledge: true,
   },
 };
@@ -490,7 +488,6 @@ check(
     'Зарубы с друзьями',
     'Дисциплина и штрафы',
     'Спортивные разряды',
-    'Тело и биомеханика',
     'Лаборатория привычек',
     'Циклы тренировок',
     'База знаний',
@@ -509,27 +506,116 @@ check(
     advancedProfileHtml.includes('Награды'),
 );
 
-// --- Экран «Тело и биомеханика» ---
-const BodyViewMod = require_(path.join(outDir, 'components', 'BodyBiomechanicsView.js'));
-const bodyHtml = renderToString(
-  React.createElement(BodyViewMod.BodyBiomechanicsView, propsFor()),
+// --- Замеры тела: профиль, анализ в «Прогрессе» и библиотека в «Тренировках» ---
+const MeasurementsSectionMod = require_(path.join(outDir, 'components', 'BodyMeasurementsSection.js'));
+const measurementsHtml = renderToString(
+  React.createElement(MeasurementsSectionMod.BodyMeasurementsSection, {
+    user: userStub,
+    onUpdateUser: noop,
+  }),
+);
+const measurementsPlain = measurementsHtml.replace(/<!-- -->/g, '');
+check(
+  'блок замеров показывает последний замер, динамику и историю',
+  measurementsPlain.includes('profile-body-measurements') &&
+    measurementsPlain.includes('Замеры тела') &&
+    measurementsPlain.includes('10.02.2026') &&
+    measurementsPlain.includes('Все замеры') &&
+    measurementsPlain.includes('Динамика') &&
+    measurementsPlain.includes('История замеров'),
+  measurementsPlain.slice(0, 220),
 );
 check(
-  'экран «Тело» показывает замеры и модель',
-  ['Тело и биомеханика', 'Замеры', 'Упражнения', 'Техника', 'Анализ'].every((label) =>
-    bodyHtml.includes(label),
-  ),
-  bodyHtml.slice(0, 200),
+  'блок замеров даёт кнопку нового замера',
+  measurementsPlain.includes('body-add-measurement') && measurementsPlain.includes('Новый замер'),
+);
+
+const MeasurementsAnalysisMod = require_(path.join(outDir, 'components', 'BodyMeasurementsAnalysis.js'));
+const analysisHtml = renderToString(
+  React.createElement(MeasurementsAnalysisMod.BodyMeasurementsAnalysis, {
+    profile: userStub.bodyProfile,
+    pastWorkouts: progressWorkouts,
+    bodyWeight: 80,
+  }),
+);
+const analysisPlain = analysisHtml.replace(/<!-- -->/g, '');
+check(
+  'анализ замеров показывает объём, рост, пропорции, симметрию и советы',
+  [
+    'Объём по группам',
+    'Рост замеров и нагрузка',
+    'Сильные стороны и пропорции',
+    'Симметрия сторон',
+    'Что сделать дальше',
+  ].every((label) => analysisPlain.includes(label)),
+  analysisPlain.slice(0, 240),
 );
 check(
-  'экран «Тело» подставляет последний замер',
-  bodyHtml.includes('10.02.2026') && bodyHtml.includes('Все замеры'),
-  bodyHtml.slice(0, 240),
+  'анализ замеров не содержит манекена, стойки и Н·м',
+  !analysisHtml.includes('Анатомическая модель') &&
+    !analysisPlain.includes('Плечо момента') &&
+    !analysisPlain.includes('Н·м') &&
+    !analysisHtml.includes('data-stance'),
+);
+
+const techniqueLib = require_(path.join(outDir, 'lib', 'exerciseTechnique.js'));
+const TechniqueSheetMod = require_(path.join(outDir, 'components', 'ExerciseTechniqueSheet.js'));
+const techniqueHtml = renderToString(
+  React.createElement(TechniqueSheetMod.ExerciseTechniqueSheet, {
+    exercise: techniqueLib.TECHNIQUE_BY_ID.rdl,
+    user: userStub,
+    onClose: noop,
+    onBack: noop,
+    onAddOneRepMaxToProgress: noop,
+  }),
+);
+const techniquePlain = techniqueHtml.replace(/<!-- -->/g, '');
+check(
+  'техника показывает честные теги мышц, риски, FAQ и источники',
+  techniquePlain.includes('Румынская тяга') &&
+    techniquePlain.includes('Основные') &&
+    techniquePlain.includes('Вспомогательные') &&
+    techniquePlain.includes('Стабилизаторы') &&
+    techniquePlain.includes('не проценты активации') &&
+    techniquePlain.includes('Риски и что с ними делать') &&
+    techniquePlain.includes('Вопросы по упражнению') &&
+    techniquePlain.includes('Источники'),
+  techniquePlain.slice(0, 220),
 );
 check(
-  'экран «Тело» показывает динамику и историю',
-  bodyHtml.includes('Динамика') && bodyHtml.includes('История замеров'),
+  'техника содержит калькулятор 1ПМ без манекена и момента',
+  techniquePlain.includes('one-rm-calculator') &&
+    techniquePlain.includes('one-rm-result') &&
+    techniquePlain.includes('Добавить 1ПМ в прогресс') &&
+    !techniquePlain.includes('Анатомическая модель') &&
+    !techniquePlain.includes('Плечо момента') &&
+    !techniquePlain.includes('Н·м') &&
+    !techniquePlain.includes('Карта работы') &&
+    !techniqueHtml.includes('data-stance'),
 );
+
+const LibrarySheetMod = require_(path.join(outDir, 'components', 'ExerciseLibrarySheet.js'));
+const libraryHtml = renderToString(
+  React.createElement(LibrarySheetMod.ExerciseLibrarySheet, {
+    isOpen: true,
+    onClose: noop,
+    user: userStub,
+    onAddOneRepMaxToProgress: noop,
+  }),
+);
+const libraryPlain = libraryHtml.replace(/<!-- -->/g, '');
+check(
+  'библиотека упражнений рендерит поиск и карточки',
+  libraryPlain.includes('Библиотека упражнений') &&
+    libraryPlain.includes('body-exercise-search') &&
+    libraryPlain.includes('tour-body-exercises') &&
+    libraryPlain.includes('body-library-rdl'),
+  libraryPlain.slice(0, 220),
+);
+const libraryClosedHtml = renderToString(
+  React.createElement(LibrarySheetMod.ExerciseLibrarySheet, { isOpen: false, onClose: noop }),
+);
+check('закрытая библиотека упражнений ничего не рендерит', libraryClosedHtml === '');
 
 // --- База знаний: заметки, напоминания и проверка ИИ ---
 const KnowledgeViewMod = require_(path.join(outDir, 'components', 'KnowledgeBaseView.js'));
@@ -730,7 +816,6 @@ const advancedWorkoutsHtml = renderToString(
       ranks: false,
       lab: false,
       periodization: false,
-      body: false,
     },
   })),
 );
@@ -738,6 +823,10 @@ check('при включении марафонов появляется вкл�
 check(
   'в «Тренировках» есть под-вкладка «Прогресс»',
   basicWorkoutsHtml.includes('Прогресс') && basicWorkoutsHtml.includes('tour-workout-progress-tab'),
+);
+check(
+  'в «Тренировках» есть карточка библиотеки упражнений',
+  basicWorkoutsHtml.includes('workouts-exercise-library') && basicWorkoutsHtml.includes('Библиотека упражнений'),
 );
 
 const StatsMod = require_(path.join(outDir, 'components', 'StatsView.js'));

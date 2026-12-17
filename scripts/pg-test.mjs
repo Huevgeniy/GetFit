@@ -216,6 +216,76 @@ try {
 }
 check('дубликат кода приглашения отклонён базой', duplicateRejected);
 
+// 9. Журнал автобэкапа в Telegram (user_backup_log)
+const t1 = new Date('2026-03-10T12:00:00.000Z');
+const t2 = new Date('2026-03-11T13:00:00.000Z');
+check('журнала бэкапа у нового пользователя нет', (await storage.getBackupLog(A)) === null);
+
+const enabledA = await storage.setBackupEnabled(A, true, t1);
+check(
+  'включение автобэкапа создаёт запись',
+  enabledA.enabled === true && enabledA.lastSentAt === null && enabledA.updatedAt === t1.toISOString(),
+  JSON.stringify(enabledA),
+);
+check(
+  'в списке включённых только A',
+  (await storage.listEnabledBackupUsers()).includes(A) && !(await storage.listEnabledBackupUsers()).includes(B),
+);
+
+const sentA = await storage.recordBackupSent(A, { hash: 'hash-1', size: 1234, at: t2 });
+check(
+  'успешная отправка сохранена и не сбросила enabled',
+  sentA.enabled === true &&
+    sentA.lastSentAt === t2.toISOString() &&
+    sentA.lastAttemptAt === t2.toISOString() &&
+    sentA.lastHash === 'hash-1' &&
+    sentA.lastSize === 1234 &&
+    sentA.lastStatus === 'sent' &&
+    sentA.lastError === null,
+  JSON.stringify(sentA),
+);
+
+const failedA = await storage.recordBackupFailure(A, 'timeout', new Date('2026-03-12T08:00:00.000Z'));
+check(
+  'ошибка сохранена, прошлая копия и enabled на месте',
+  failedA.enabled === true &&
+    failedA.lastStatus === 'error' &&
+    failedA.lastError === 'timeout' &&
+    failedA.lastHash === 'hash-1' &&
+    failedA.lastSize === 1234 &&
+    failedA.lastSentAt === t2.toISOString() &&
+    failedA.lastAttemptAt === '2026-03-12T08:00:00.000Z',
+  JSON.stringify(failedA),
+);
+
+const resentA = await storage.recordBackupSent(A, { hash: 'hash-2', size: 2048, at: new Date('2026-03-12T09:00:00.000Z') });
+check(
+  'повторная успешная отправка очищает ошибку',
+  resentA.enabled === true &&
+    resentA.lastStatus === 'sent' &&
+    resentA.lastError === null &&
+    resentA.lastHash === 'hash-2' &&
+    resentA.lastSize === 2048,
+  JSON.stringify(resentA),
+);
+
+const disabledA = await storage.setBackupEnabled(A, false, new Date('2026-03-12T10:00:00.000Z'));
+check(
+  'выключение сохраняет историю отправок',
+  disabledA.enabled === false && disabledA.lastHash === 'hash-2' && disabledA.lastSize === 2048,
+  JSON.stringify(disabledA),
+);
+await storage.setBackupEnabled(B, true, t1);
+const enabledList = await storage.listEnabledBackupUsers();
+check('в списке включённых остался только B', enabledList.includes(B) && !enabledList.includes(A), JSON.stringify(enabledList));
+
+// Вставка без предварительного setBackupEnabled не должна включать автобэкап
+const C = 'tg:333';
+const sentC = await storage.recordBackupSent(C, { hash: 'hash-c', size: 10, at: t1 });
+check('запись отправки без строки создаёт выключенную', sentC.enabled === false && sentC.lastHash === 'hash-c');
+const failedD = await storage.recordBackupFailure('tg:444', 'network', t1);
+check('запись ошибки без строки создаёт выключенную', failedD.enabled === false && failedD.lastStatus === 'error');
+
 await storage.closeStorage();
 console.log(`\n${failures === 0 ? 'ВСЕ ПРОВЕРКИ POSTGRES ПРОЙДЕНЫ' : `ПРОВАЛОВ: ${failures}`}`);
 process.exit(failures === 0 ? 0 : 1);

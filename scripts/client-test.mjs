@@ -50,6 +50,7 @@ const check = (name, cond, extra = '') => {
 const requests = [];
 let authResponder = () => ({ status: 200, body: { valid: true, userId: 'dev:test', token: 'token-1', devMode: true, user: { first_name: 'Dev' } } });
 let forceUnauthorizedOnce = false;
+const custom = new Map();
 
 globalThis.fetch = async (url, init = {}) => {
   requests.push({ url: String(url), method: init.method || 'GET', headers: init.headers, body: init.body });
@@ -63,6 +64,10 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (String(url) === '/api/me') {
     return new Response(JSON.stringify({ userId: 'dev:test', storage: 'postgres' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+  if (custom.has(String(url))) {
+    const r = custom.get(String(url));
+    return new Response(JSON.stringify(r.body), { status: r.status || 200, headers: { 'Content-Type': 'application/json' } });
   }
   return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
 };
@@ -102,6 +107,79 @@ check('loadCloudState делает GET /api/db/sync', requests[1]?.url === '/api
 requests.length = 0;
 const me = await api.fetchMe();
 check('fetchMe читает /api/me и режим хранилища', requests[0]?.url === '/api/me' && ['postgres', 'file'].includes(me?.storage), JSON.stringify(me));
+
+// 5b. Автобэкап в Telegram: статус, тумблер, ручная отправка, авто-проверка
+const backupStatus = {
+  enabled: false,
+  available: true,
+  unavailableReason: null,
+  intervalHours: 24,
+  retryMinutes: 15,
+  manualCooldownSeconds: 30,
+  lastSentAt: null,
+  lastAttemptAt: null,
+  lastStatus: null,
+  lastError: null,
+  lastSize: null,
+  lastHash: null,
+  hasData: true,
+  changed: true,
+  nextAutoAt: null,
+  autoState: 'disabled',
+  manualAvailableAt: null,
+};
+custom.set('/api/backup/status', { body: { status: backupStatus } });
+custom.set('/api/backup/telegram', {
+  body: { ok: true, sent: true, status: { ...backupStatus, enabled: true, lastStatus: 'sent', lastSentAt: '2026-03-10T12:00:00.000Z' } },
+});
+custom.set('/api/backup/auto', { body: { ok: true, sent: false, skipped: 'unchanged', status: { ...backupStatus, enabled: true } } });
+
+requests.length = 0;
+const backupStatusRes = await api.fetchBackupStatus();
+check(
+  'fetchBackupStatus читает GET /api/backup/status',
+  requests[0]?.url === '/api/backup/status' && requests[0]?.method === 'GET' && backupStatusRes?.enabled === false && backupStatusRes?.hasData === true,
+  JSON.stringify(backupStatusRes),
+);
+
+requests.length = 0;
+const tgToggled = await api.setTelegramBackupEnabled(true);
+check(
+  'setTelegramBackupEnabled шлёт POST /api/backup/telegram с enabled',
+  requests[0]?.url === '/api/backup/telegram' && requests[0]?.method === 'POST' && /"enabled":true/.test(String(requests[0]?.body)),
+  String(requests[0]?.body),
+);
+check(
+  'ответ тумблера содержит ok и обновлённый статус',
+  tgToggled.ok === true && tgToggled.status?.enabled === true && tgToggled.status?.lastSentAt === '2026-03-10T12:00:00.000Z',
+  JSON.stringify(tgToggled),
+);
+
+requests.length = 0;
+custom.set('/api/backup/telegram', {
+  body: { ok: false, error: 'Слишком часто: следующую копию можно отправить через 25 с', retryAfterSeconds: 25, status: backupStatus },
+});
+const tgBlocked = await api.sendTelegramBackupNow();
+check(
+  'sendTelegramBackupNow шлёт sendNow и разбирает ошибку с retryAfterSeconds',
+  requests[0]?.url === '/api/backup/telegram' &&
+    /"sendNow":true/.test(String(requests[0]?.body)) &&
+    tgBlocked.ok === false &&
+    tgBlocked.retryAfterSeconds === 25 &&
+    /25 с/.test(tgBlocked.error || ''),
+  JSON.stringify(tgBlocked),
+);
+
+requests.length = 0;
+const tgAuto = await api.runTelegramBackupAuto();
+check(
+  'runTelegramBackupAuto шлёт POST /api/backup/auto',
+  requests[0]?.url === '/api/backup/auto' &&
+    requests[0]?.method === 'POST' &&
+    tgAuto.ok === true &&
+    tgAuto.skipped === 'unchanged',
+  JSON.stringify(tgAuto),
+);
 
 // 6. При наличии initData Telegram используется он, а не devId
 store.clear();

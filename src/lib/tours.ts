@@ -18,7 +18,6 @@ export type SectionTourId =
   | 'ranks'
   | 'lab'
   | 'periodization'
-  | 'body'
   | 'knowledge';
 export type TourId = 'main' | SectionTourId;
 
@@ -46,7 +45,6 @@ export const SECTION_TOUR_IDS: SectionTourId[] = [
   'ranks',
   'lab',
   'periodization',
-  'body',
   'knowledge',
 ];
 
@@ -134,7 +132,6 @@ const FEATURE_PLACEMENT: Record<SectionTourId, string> = {
   ranks: '«Ещё» → «Разряды»',
   lab: '«Ещё» → «Лаборатория»',
   periodization: '«Ещё» → «Циклы»',
-  body: '«Ещё» → «Тело»',
   knowledge: '«Ещё» → «База знаний»',
 };
 
@@ -144,16 +141,14 @@ const FEATURE_LABEL: Record<SectionTourId, string> = {
   ranks: 'Спортивные разряды',
   lab: 'Лаборатория',
   periodization: 'Циклы тренировок',
-  body: 'Тело и биомеханика',
   knowledge: 'База знаний',
 };
 
 const enabledSections = (features?: FeatureFlags): SectionTourId[] =>
   SECTION_TOUR_IDS.filter((key) => Boolean(features?.[key]));
 
-/** «Ещё» появляется, если включено больше одного нижнего раздела или включено «Тело». */
+/** «Ещё» появляется, если включено больше одного нижнего раздела. */
 const hasMoreMenu = (features?: FeatureFlags): boolean => {
-  if (features?.body) return true;
   const bottomTabs = (['discipline', 'ranks', 'lab', 'periodization'] as const).filter(
     (key) => Boolean(features?.[key]),
   );
@@ -164,15 +159,14 @@ const hasMoreMenu = (features?: FeatureFlags): boolean => {
 export function buildMainTourSteps(features?: FeatureFlags): TourStep[] {
   const sections = enabledSections(features);
   const battlesEnabled = Boolean(features?.battles);
-  const bodyEnabled = Boolean(features?.body);
   // Нижняя панель стабильна: «Ещё» есть всегда, поэтому все доп. разделы живут там.
   const moreMenu = true;
   const optionalNavCount = sections.length + (battlesEnabled ? 1 : 0);
 
-  // Марафоны — под-вкладка «Тренировок», «Тело» — всегда внутри «Ещё».
-  const bottomSections = sections.filter((key) => key !== 'marathons' && key !== 'body');
+  // Марафоны — под-вкладка «Тренировок».
+  const bottomSections = sections.filter((key) => key !== 'marathons');
   const bottomNavCount = bottomSections.length + (battlesEnabled ? 1 : 0);
-  const onlyMarathons = bottomNavCount === 0 && !bodyEnabled && sections.includes('marathons');
+  const onlyMarathons = bottomNavCount === 0 && sections.includes('marathons');
   const singleNavItem: NavTab | null =
     !moreMenu && bottomNavCount === 1
       ? (bottomSections[0] as NavTab | undefined) || (battlesEnabled ? 'battles' : null)
@@ -284,7 +278,7 @@ export function buildMainTourSteps(features?: FeatureFlags): TourStep[] {
         'В профиле — вес, цель, рекорды, спортивные дисциплины и состав тела InBody. Рядом «Настройки»: ИИ, напоминания, режим и резервная копия.',
       bullets: [
         'Заполните вес, рост и возраст — от них считаются нормы',
-        'Состав тела InBody и графики — на вкладке «Состав тела»',
+        'Состав тела InBody, замеры и графики — на вкладке «Состав тела»',
         'Резервная копия всегда под рукой',
       ],
     },
@@ -545,78 +539,6 @@ const SECTION_TOURS: Record<SectionTourId, TourStep[]> = {
       ],
     },
   ],
-  body: [
-    {
-      id: 'body-intro',
-      tab: 'body',
-      prepare: () => clickWhenReady('#body-tab-measurements'),
-      target: '#tour-body-header',
-      title: 'Тело и биомеханика',
-      description:
-        'Замеры, пропорции и разбор техники упражнений. Анатомическая модель показывает геометрию и ориентировочное распределение нагрузки, а не ставит диагноз.',
-      bullets: [
-        '«Тело» включается в профиле и всегда живёт под «Ещё»',
-        'Замеры и длины сегментов строят вашу анатомическую модель',
-        'Углы, рычаги, плечи моментов и «Карта работы» — ориентир, не измерение',
-      ],
-    },
-    {
-      id: 'body-measurements',
-      tab: 'body',
-      prepare: () => clickWhenReady('#body-tab-measurements'),
-      target: '#tour-body-measurements',
-      title: 'Замеры и динамика',
-      description:
-        'Первый замер задаёт вес, обхваты и длины. По ним строятся пропорции схемы, плечи моментов и персональные подсказки.',
-      bullets: [
-        'Добавляйте замер кнопкой «Новый»',
-        'Длины корпуса, рук и ног меняют схему и углы',
-        'Все данные хранятся в вашем профиле',
-      ],
-    },
-    {
-      id: 'body-exercises',
-      tab: 'body',
-      prepare: () => clickWhenReady('#body-tab-exercises'),
-      target: '#tour-body-exercises',
-      title: 'Библиотека упражнений',
-      description:
-        'Введите название или выберите фильтр: присед, тяга, жим, изоляция. В библиотеке есть румынская тяга, фронтальный присед, болгарский сплит-присед и другие варианты.',
-      bullets: [
-        'Поиск по названию, мышцам и инвентарю',
-        'Полные разборы для базовых движений',
-        'Нажмите на карточку — откроется схема техники',
-      ],
-    },
-    {
-      id: 'body-technique',
-      tab: 'body',
-      prepare: () => clickWhenReady('#body-tab-technique'),
-      target: '#tour-body-technique',
-      title: 'Техника, углы и нагрузка',
-      description:
-        'Анатомическая модель строится по вашим длинам. Стойки и ползунки меняют позицию, углы и «Карту работы». Ниже — риски, разбор пропорций, 1ПМ и вопросы.',
-      bullets: [
-        'Углы и плечи моментов показаны по 2D-геометрии',
-        '«Карта работы» — ориентир, а не электромиография',
-        'Зоны нагрузки считаются от вашего 1ПМ',
-      ],
-    },
-    {
-      id: 'body-analysis',
-      tab: 'body',
-      prepare: () => clickWhenReady('#body-tab-analysis'),
-      target: '#tour-body-analysis',
-      title: 'Анализ пропорций',
-      description:
-        'Вкладка сравнивает обхваты и показывает, где есть рост или отставание. Объём тренировок по группам мышц берётся из ваших завершённых тренировок.',
-      bullets: [
-        'Пропорции описаны простыми словами',
-        'Видно объём по группам мышц',
-        'Рекомендации подсказывают, что добавить в план',
-      ],
-    },
-  ],
   knowledge: [
     {
       id: 'knowledge-intro',
@@ -675,8 +597,6 @@ export function sectionForTab(tab: NavTab): SectionTourId | null {
       return 'lab';
     case 'periodization':
       return 'periodization';
-    case 'body':
-      return 'body';
     case 'knowledge':
       return 'knowledge';
     default:

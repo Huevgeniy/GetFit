@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { UserProfile, Achievement, InBodyRecord, PersonalRecord, PersonalRecordMetric, ProgressVariant, ProgressVariantKind, RecordHistoryItem, AiProvidersInfo, DailyNutritionRecord, SleepRecord, WorkoutRecord } from '../types';
 import { InBodyTracker } from './InBodyTracker';
+import { BodyMeasurementsSection } from './BodyMeasurementsSection';
 import { AiEntryModal } from './AiEntryModal';
 import type { ParsedEntryDraft } from '../lib/entryParser';
 import { ACTIVITY_LEVELS } from '../lib/nutritionTargets';
@@ -51,7 +52,14 @@ import {
   resolveProgressVariantForKinds,
   todayKey as todayDateKey,
 } from '../lib/progress';
-import { exportDiaryCsv, testNotification } from '../lib/api';
+import {
+  exportDiaryCsv,
+  fetchBackupStatus,
+  sendTelegramBackupNow,
+  setTelegramBackupEnabled,
+  testNotification,
+  type BackupStatusInfo,
+} from '../lib/api';
 import { FEATURES, FeatureKey, getFeatureFlags, isAdvancedMode } from '../lib/features';
 import { TourId } from '../lib/tours';
 import { localDayKey } from '../lib/steps';
@@ -116,6 +124,30 @@ const RECORD_METRICS: Array<{ id: PersonalRecordMetric; label: string }> = [
   { id: 'complex_time', label: 'Время комплекса' },
   { id: 'best_value', label: 'Лучшее значение' },
 ];
+
+/** Дата и время копии в коротком формате для карточки профиля. */
+function formatBackupMoment(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  try {
+    return date.toLocaleString('ru-RU', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return date.toISOString().slice(0, 16).replace('T', ' ');
+  }
+}
+
+function formatBackupSize(bytes: number | null | undefined): string {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 102.4) / 10} КБ`;
+  return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} МБ`;
+}
 
 const AVAILABLE_DISCIPLINES = [
   { id: 'powerlifting', label: 'Пауэрлифтинг (WRPF)', icon: '🏋️', desc: 'Жим, присед, становая тяга' },
@@ -350,6 +382,126 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     reader.readAsText(file);
     event.target.value = '';
   };
+
+  // Автобэкап JSON в личный Telegram-чат
+  const [tgBackup, setTgBackup] = useState<BackupStatusInfo | null>(null);
+  const [tgBackupBusy, setTgBackupBusy] = useState<'toggle' | 'send' | null>(null);
+  const [tgBackupNotice, setTgBackupNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+
+  // Статус подтягиваем при открытии профиля, после событий App и возврата во вкладку
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = () => {
+      fetchBackupStatus()
+        .then((status) => {
+          if (!cancelled && status) setTgBackup(status);
+        })
+        .catch(() => undefined);
+    };
+    refresh();
+    const onUpdated = () => refresh();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    window.addEventListener('getfit-backup-updated', onUpdated);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('getfit-backup-updated', onUpdated);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  const handleToggleTgBackup = async () => {
+    if (!tgBackup || tgBackupBusy) return;
+    hapticImpact('light');
+    setTgBackupBusy('toggle');
+    setTgBackupNotice(null);
+    const result = await setTelegramBackupEnabled(!tgBackup.enabled);
+    if (result.status) setTgBackup(result.status);
+    setTgBackupBusy(null);
+    if (!result.ok) {
+      hapticNotify('error');
+      setTgBackupNotice({ tone: 'error', text: result.error || 'Не удалось изменить настройку' });
+      return;
+    }
+    hapticNotify('success');
+    const status = result.status;
+    if (!status?.enabled) {
+      setTgBackupNotice({ tone: 'ok', text: 'Автобэкап выключен — копии больше не отправляются.' });
+    } else if (status.lastStatus === 'error' && status.lastError) {
+      setTgBackupNotice({
+        tone: 'error',
+        text: `Автобэкап включён, но первая копия не ушла: ${status.lastError}`,
+      });
+    } else if (status.lastSentAt) {
+      setTgBackupNotice({ tone: 'ok', text: 'Автобэкап включён — первая копия уже отправлена в чат с ботом.' });
+    } else if (!status.hasData) {
+      setTgBackupNotice({ tone: 'ok', text: 'Автобэкап включён. Копия уйдёт, как только появятся данные.' });
+    } else {
+      setTgBackupNotice({ tone: 'ok', text: 'Автобэкап включён.' });
+    }
+  };
+
+  const handleSendTgBackupNow = async () => {
+    if (tgBackupBusy) return;
+    hapticImpact('light');
+    setTgBackupBusy('send');
+    setTgBackupNotice(null);
+    const result = await sendTelegramBackupNow();
+    if (result.status) setTgBackup(result.status);
+    setTgBackupBusy(null);
+    if (result.ok && result.sent) {
+      hapticNotify('success');
+      setTgBackupNotice({ tone: 'ok', text: 'Копия отправлена в чат с ботом.' });
+    } else {
+      hapticNotify('error');
+      setTgBackupNotice({ tone: 'error', text: result.error || 'Не удалось отправить копию' });
+    }
+  };
+
+  // Текст статуса автобэкапа для карточки «Резервная копия»
+  let tgBackupSummary = 'Загружаю статус…';
+  let tgBackupDetail: string | null = null;
+  if (tgBackup) {
+    if (!tgBackup.available && !tgBackup.enabled) {
+      tgBackupSummary = 'Недоступно';
+      tgBackupDetail =
+        tgBackup.unavailableReason || 'Открой приложение через Telegram, чтобы включить автобэкап.';
+    } else if (!tgBackup.enabled) {
+      tgBackupSummary = 'Выключен';
+      tgBackupDetail = `Включи — бот пришлёт JSON со всеми данными в этот чат и будет обновлять копию при изменениях (не чаще раза в ${Math.round(tgBackup.intervalHours * 10) / 10} ч).`;
+    } else if (tgBackup.lastStatus === 'error' && tgBackup.lastError) {
+      tgBackupSummary = 'Включён · ошибка отправки';
+      tgBackupDetail = tgBackup.lastError;
+    } else if (tgBackup.lastSentAt) {
+      const sent = formatBackupMoment(tgBackup.lastSentAt);
+      const size = formatBackupSize(tgBackup.lastSize);
+      tgBackupSummary = `Включён · последняя копия ${sent}${size ? ` (${size})` : ''}`;
+    } else if (!tgBackup.hasData) {
+      tgBackupSummary = 'Включён · копия ещё не отправлялась';
+      tgBackupDetail = 'В облаке пока нет данных — первая копия уйдёт после сохранения.';
+    } else {
+      tgBackupSummary = 'Включён · копия ещё не отправлялась';
+    }
+
+    if (tgBackup.enabled && !tgBackupDetail) {
+      if (tgBackup.autoState === 'no_data') {
+        tgBackupDetail = 'Пока нет данных для копии.';
+      } else if (tgBackup.autoState === 'unchanged') {
+        tgBackupDetail = `Данные совпадают с последней копией. Новая уйдёт после изменений, но не чаще раза в ${Math.round(tgBackup.intervalHours * 10) / 10} ч.`;
+      } else if (tgBackup.autoState === 'interval') {
+        tgBackupDetail = `Следующая копия — после изменений, не раньше ${formatBackupMoment(tgBackup.nextAutoAt)}.`;
+      } else if (tgBackup.autoState === 'retry_pause') {
+        tgBackupDetail = `Повторная попытка — около ${formatBackupMoment(tgBackup.nextAutoAt)}.`;
+      } else if (tgBackup.autoState === 'due') {
+        tgBackupDetail = 'Есть изменения — копия уйдёт при следующей проверке.';
+      }
+    }
+  }
+  const tgBackupBusyAny = tgBackupBusy !== null;
+  const tgBackupToggleDisabled = !tgBackup || tgBackupBusyAny || (!tgBackup.available && !tgBackup.enabled);
+  const tgBackupSendDisabled = !tgBackup || !tgBackup.available || tgBackupBusyAny;
 
   // Edit Profile Modal
   const [showEditProfileModal, setShowEditProfileModal] = useState(false);
@@ -686,7 +838,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     { id: 'ranks', label: 'Спортивные разряды', enabled: Boolean(features.ranks) },
     { id: 'lab', label: 'Лаборатория', enabled: Boolean(features.lab) },
     { id: 'periodization', label: 'Циклы тренировок', enabled: Boolean(features.periodization) },
-    { id: 'body', label: 'Тело и биомеханика', enabled: Boolean(features.body) },
     { id: 'knowledge', label: 'База знаний', enabled: Boolean(features.knowledge) },
   ];
   const visibleTourItems = tourItems.filter(item => item.enabled);
@@ -1211,7 +1362,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <span className="text-slate-200 font-semibold">Что остаётся в базовом режиме:</span>{' '}
                   тренировки и шаблоны, прогресс с кнопкой{' '}
                   <span className="text-cyan-300 font-semibold">«Отчёт за период»</span>, питание и сон,
-                  профиль, InBody, рекорды и мои дисциплины. Марафоны, зарубы, дисциплина, разряды, тело,
+                  профиль, InBody, рекорды и мои дисциплины. Марафоны, зарубы, дисциплина, разряды,
                   лаборатория и циклы выключены.
                 </>
               ) : (
@@ -1379,6 +1530,92 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   Файл или текст со всеми данными. Сохраните перед сменой устройства
                 </div>
               </div>
+            </div>
+
+            {/* Автобэкап JSON в личный Telegram-чат */}
+            <div className="rounded-xl border border-[#22303f] bg-[#0b1016] p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Send className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-slate-200">Автобэкап в Telegram</div>
+                    <div className="text-[10px] text-slate-400 leading-snug">
+                      JSON-файл со всеми данными приходит в чат с ботом
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  id="tg-backup-toggle"
+                  role="switch"
+                  aria-checked={Boolean(tgBackup?.enabled)}
+                  aria-label="Автобэкап в Telegram"
+                  disabled={tgBackupToggleDisabled}
+                  onClick={handleToggleTgBackup}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50 ${
+                    tgBackup?.enabled ? 'bg-emerald-500 border-emerald-400' : 'bg-[#18232f] border-[#2a3b4d]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                      tgBackup?.enabled ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div id="tg-backup-status" className="space-y-1">
+                <div
+                  className={`text-[11px] font-semibold ${tgBackup?.enabled ? 'text-emerald-400' : 'text-slate-300'}`}
+                >
+                  {tgBackupSummary}
+                  {tgBackupBusy === 'toggle' && (
+                    <span className="text-slate-400 font-normal"> · сохраняю…</span>
+                  )}
+                </div>
+                {tgBackupDetail && (
+                  <div
+                    className={`text-[10px] leading-snug ${
+                      tgBackup?.lastStatus === 'error' && tgBackup?.lastError
+                        ? 'text-amber-400'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    {tgBackupDetail}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                id="tg-backup-send"
+                onClick={handleSendTgBackupNow}
+                disabled={tgBackupSendDisabled}
+                className="w-full py-2 bg-[#141c24] hover:border-emerald-500/50 disabled:opacity-50 border border-[#22303f] text-slate-200 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+              >
+                {tgBackupBusy === 'send' ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                <span>{tgBackupBusy === 'send' ? 'Отправляю…' : 'Отправить сейчас'}</span>
+              </button>
+
+              {tgBackupNotice && (
+                <p
+                  id="tg-backup-notice"
+                  className={`text-[10px] leading-snug ${
+                    tgBackupNotice.tone === 'ok' ? 'text-emerald-400' : 'text-amber-400'
+                  }`}
+                >
+                  {tgBackupNotice.tone === 'ok' ? '✅ ' : '⚠️ '}
+                  {tgBackupNotice.text}
+                </p>
+              )}
+
+              <p className="text-[10px] text-slate-500 leading-snug">
+                Копию из чата можно восстановить кнопками ниже: «Загрузить файл» или «Вставить текст».
+              </p>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
@@ -1799,18 +2036,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
       )}
 
-      {/* TAB 4: InBody Biometrics Tracker */}
+      {/* TAB 4: InBody Biometrics Tracker + замеры тела */}
       {profileTab === 'inbody' && (
-        <InBodyTracker
-          records={user?.inBodyRecords || []}
-          user={user}
-          onAddRecord={handleAddInBodyRecord}
-          onUpdateRecord={handleUpdateInBodyRecord}
-          dailyRecords={dailyRecords}
-          sleepRecords={sleepRecords}
-          pastWorkouts={pastWorkouts}
-          onOpenProgress={onOpenBodyProgress}
-        />
+        <div className="space-y-4">
+          <InBodyTracker
+            records={user?.inBodyRecords || []}
+            user={user}
+            onAddRecord={handleAddInBodyRecord}
+            onUpdateRecord={handleUpdateInBodyRecord}
+            dailyRecords={dailyRecords}
+            sleepRecords={sleepRecords}
+            pastWorkouts={pastWorkouts}
+            onOpenProgress={onOpenBodyProgress}
+          />
+          <BodyMeasurementsSection user={user} onUpdateUser={onUpdateUser} />
+        </div>
       )}
 
       {/* TAB 5: Achievements (Clean Slate) */}

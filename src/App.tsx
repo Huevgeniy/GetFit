@@ -39,9 +39,6 @@ const ResearchLabView = lazy(() =>
 const PeriodizationView = lazy(() =>
   import('./components/PeriodizationView').then(m => ({ default: m.PeriodizationView })),
 );
-const BodyBiomechanicsView = lazy(() =>
-  import('./components/BodyBiomechanicsView').then(m => ({ default: m.BodyBiomechanicsView })),
-);
 const KnowledgeBaseView = lazy(() =>
   import('./components/KnowledgeBaseView').then(m => ({ default: m.KnowledgeBaseView })),
 );
@@ -73,6 +70,7 @@ import {
   importSharedTemplate,
   joinBattle,
   loadCloudState,
+  runTelegramBackupAuto,
   saveCloudState,
   updateBattleProgress,
 } from './lib/api';
@@ -483,7 +481,6 @@ export default function App() {
     if (features.ranks) base.push('ranks');
     if (features.lab) base.push('lab');
     if (features.periodization) base.push('periodization');
-    if (features.body) base.push('body');
     if (features.knowledge) base.push('knowledge');
     if (!base.includes(currentTab)) {
       setCurrentTab('today');
@@ -778,6 +775,30 @@ export default function App() {
       cancelled = true;
     };
   }, []);
+
+  // Автобэкап JSON в Telegram: проверяем после гидратации и при возврате в приложение.
+  // На бесплатном Render сервер засыпает, поэтому клиент напоминает ему о проверке;
+  // решение (включён ли, изменились ли данные, интервал) принимает сервер.
+  const backupAutoCheckedRef = useRef(false);
+  useEffect(() => {
+    if (!isHydrated || syncStatus === 'local') return;
+    const runAuto = () => {
+      runTelegramBackupAuto()
+        .then(() => {
+          window.dispatchEvent(new Event('getfit-backup-updated'));
+        })
+        .catch(() => undefined);
+    };
+    if (!backupAutoCheckedRef.current) {
+      backupAutoCheckedRef.current = true;
+      runAuto();
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') runAuto();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [isHydrated, syncStatus]);
 
   // Автосохранение с задержкой, чтобы не дёргать сервер на каждое нажатие
   useEffect(() => {
@@ -2164,14 +2185,14 @@ export default function App() {
     );
   };
 
-  /** Подтверждённый ручной 1ПМ из «Тела» становится записью с одним повторением. */
+  /** Подтверждённый ручной 1ПМ из библиотеки упражнений становится записью с одним повторением. */
   const handleAddOneRepMaxToProgress = (exerciseName: string, oneRepMaxKg: number) => {
     if (!exerciseName.trim() || !Number.isFinite(oneRepMaxKg) || oneRepMaxKg <= 0) return;
     const record = buildOneRepMaxWorkoutRecord({
       exerciseName,
       oneRepMaxKg,
       bodyWeightKg: bodyWeightAt(user, Date.now()),
-      note: 'Внесено из раздела «Тело»',
+      note: 'Внесено из библиотеки упражнений',
     });
     setPastWorkouts(prev => insertWorkoutByDate(prev, record));
   };
@@ -2681,9 +2702,10 @@ export default function App() {
                   onUpdatePersonalRecord={handleUpdatePersonalRecord}
                   onOpenFullWorkout={handleOpenFullWorkout}
                   progressTarget={progressTarget}
-                  onOpenBody={() => setCurrentTab('body')}
+                  onOpenBody={() => openProfileAt('inbody')}
                   onOpenInBody={() => openProfileAt('inbody')}
                   onOpenProfileRecords={() => setCurrentTab('profile')}
+                  onAddOneRepMaxToProgress={handleAddOneRepMaxToProgress}
                   onOpenStats={() => {
                     hapticImpact('light');
                     setIsStatsOpen(true);
@@ -2769,19 +2791,6 @@ export default function App() {
                   pastWorkouts={trainingSessions}
                   onUpdateUser={updated => setUser(prev => ({ ...prev, ...updated }))}
                   onLogWorkout={handleLogCycleWorkout}
-                />
-              )}
-
-              {currentTab === 'body' && features.body && (
-                <BodyBiomechanicsView
-                  user={user}
-                  pastWorkouts={trainingSessions}
-                  onUpdateUser={updated => setUser(prev => ({ ...prev, ...updated }))}
-                  onAddOneRepMaxToProgress={handleAddOneRepMaxToProgress}
-                  onAskAi={(prompt) => {
-                    setGlobalAiPrompt(prompt);
-                    setIsGlobalAiChatOpen(true);
-                  }}
                 />
               )}
 

@@ -413,3 +413,80 @@ export async function exportDiaryCsv(): Promise<{ sent: boolean; fileName?: stri
     return { sent: false, error: err?.message || 'network error' };
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Автобэкап JSON в личный Telegram-чат                                 */
+/* ------------------------------------------------------------------ */
+
+export interface BackupStatusInfo {
+  enabled: boolean;
+  available: boolean;
+  unavailableReason: string | null;
+  intervalHours: number;
+  retryMinutes: number;
+  manualCooldownSeconds: number;
+  lastSentAt: string | null;
+  lastAttemptAt: string | null;
+  lastStatus: 'sent' | 'error' | null;
+  lastError: string | null;
+  lastSize: number | null;
+  lastHash: string | null;
+  hasData: boolean;
+  changed: boolean;
+  nextAutoAt: string | null;
+  autoState: 'disabled' | 'no_data' | 'unchanged' | 'interval' | 'retry_pause' | 'due';
+  manualAvailableAt: string | null;
+}
+
+export interface BackupActionResult {
+  ok: boolean;
+  sent?: boolean;
+  skipped?: string;
+  error?: string;
+  retryAfterSeconds?: number;
+  status?: BackupStatusInfo;
+}
+
+async function postBackup(path: string, body: unknown): Promise<BackupActionResult> {
+  try {
+    const res = await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
+    const data = await res.json().catch(() => null);
+    return {
+      ok: Boolean(data?.ok),
+      sent: Boolean(data?.sent),
+      skipped: data?.skipped,
+      error: data?.error || (res.ok ? undefined : `HTTP ${res.status}`),
+      retryAfterSeconds: typeof data?.retryAfterSeconds === 'number' ? data.retryAfterSeconds : undefined,
+      status: data?.status,
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'network error' };
+  }
+}
+
+/** Статус автобэкапа: включён ли, когда была последняя копия, что дальше. */
+export async function fetchBackupStatus(): Promise<BackupStatusInfo | null> {
+  try {
+    const res = await apiFetch('/api/backup/status');
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    return (data?.status as BackupStatusInfo) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Включить или выключить автобэкап JSON в личный Telegram-чат. */
+export async function setTelegramBackupEnabled(enabled: boolean): Promise<BackupActionResult> {
+  return postBackup('/api/backup/telegram', { enabled });
+}
+
+/** Отправить резервную копию в чат прямо сейчас. */
+export async function sendTelegramBackupNow(): Promise<BackupActionResult> {
+  return postBackup('/api/backup/telegram', { sendNow: true });
+}
+
+/** Плановая проверка: отправить копию, если автобэкап включён и назрел. */
+export async function runTelegramBackupAuto(): Promise<BackupActionResult> {
+  return postBackup('/api/backup/auto', {});
+}

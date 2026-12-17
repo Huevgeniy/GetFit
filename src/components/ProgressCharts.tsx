@@ -54,7 +54,7 @@ import {
   type ProgressMetric,
   type RepsMode,
 } from '../lib/progress';
-import { normalizeBodyProfile } from '../lib/bodyModel';
+import { normalizeBodyProfile, latestMeasurement } from '../lib/bodyModel';
 import {
   addBodyCustomMetric,
   BODY_CUSTOM_PREFIX,
@@ -68,6 +68,7 @@ import {
 } from '../lib/bodyProgress';
 import type { ParsedEntryDraft } from '../lib/entryParser';
 import { OneRepMaxCalculator } from './OneRepMaxCalculator';
+import { BodyMeasurementsAnalysis } from './BodyMeasurementsAnalysis';
 import { AiEntryModal } from './AiEntryModal';
 import { PerformanceEntryModal } from './PerformanceEntryModal';
 import { ProgressVariantPicker } from './ProgressVariantPicker';
@@ -95,7 +96,7 @@ interface ProgressChartsProps {
   onOpenWorkout?: (workoutId: string) => void;
   /** Правка тела: свои метрики и значения. */
   onUpdateUser?: (updated: Partial<UserProfile>) => void;
-  /** Переход в раздел «Тело» для замеров и веса. */
+  /** Переход в профиль на вкладку «Состав тела» для замеров и веса. */
   onOpenBody?: () => void;
   /** Переход в профиль на вкладку «Состав тела» для нового InBody. */
   onOpenInBody?: () => void;
@@ -402,7 +403,7 @@ const RecordValueCard: React.FC<{
 
 const BODY_GROUPS: Array<{ id: BodyProgressGroup; label: string; hint: string }> = [
   { id: 'composition', label: 'Масса и состав', hint: 'InBody и вес тела' },
-  { id: 'measurements', label: 'Замеры', hint: 'Обхваты из раздела «Тело»' },
+  { id: 'measurements', label: 'Замеры', hint: 'Обхваты из «Профиля» → «Состав тела»' },
   { id: 'custom', label: 'Другое', hint: 'Свои показатели' },
 ];
 
@@ -426,7 +427,7 @@ const bodySourceLabel = (source: 'inbody' | 'measurement' | 'custom'): string =>
 };
 
 const bodyGroupLabel = (group: BodyProgressGroup): string =>
-  BODY_GROUPS.find((item) => item.id === group)?.label || 'Тело';
+  BODY_GROUPS.find((item) => item.id === group)?.label || 'Показатели';
 
 export const ProgressCharts: React.FC<ProgressChartsProps> = ({
   pastWorkouts,
@@ -556,6 +557,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
     performanceMetrics.find((metric) => metric.id === performanceMetric) ||
     performanceMetrics[0];
   const bodyMetricInfo = bodyProgressMetricInfo(bodyProfile, bodyMetricKey);
+  const bodyWeight = latestMeasurement(bodyProfile)?.weightKg || user?.currentWeight || 0;
   const isCustomMetric = Boolean(bodyMetricInfo?.customMetricId);
 
   // Поле выбора графика показывает выбранный вариант, но не мешает стереть
@@ -955,7 +957,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
     }
     setAiNotice({
       kind: 'body',
-      text: 'Замеры и вес вносятся в разделе «Тело», состав тела InBody — в «Профиль» → «Состав тела». Оба варианта проверяют данные перед сохранением.',
+      text: 'Замеры, вес и состав тела InBody вносятся в «Профиль» → «Состав тела». Данные проверяются перед сохранением.',
     });
   };
 
@@ -1092,7 +1094,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                     onClick={onOpenBody}
                     className="rounded-lg bg-amber-400 px-2.5 py-1.5 text-[10px] font-bold text-slate-950"
                   >
-                    Открыть «Тело»
+                    Открыть профиль
                   </button>
                 )}
                 <button
@@ -1929,6 +1931,14 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
                   </div>
                 )}
               </div>
+
+              {bodyGroup === 'measurements' && (
+                <BodyMeasurementsAnalysis
+                  profile={bodyProfile}
+                  pastWorkouts={pastWorkouts}
+                  bodyWeight={bodyWeight}
+                />
+              )}
             </>
           )}
 

@@ -146,7 +146,7 @@ export interface BodyCustomMetric {
 }
 
 /**
- * Тело и биомеханика хранятся внутри профиля: так замеры и аватар
+ * Замеры и InBody хранятся внутри профиля: так они
  * синхронизируются вместе с остальными данными пользователя.
  */
 export interface BodyProfile {
@@ -266,7 +266,7 @@ export interface UserProfile {
   targetRankMovement?: string;
   targetRankGoalValue?: number;
   avatarUrl?: string;
-  /** Замеры, пропорции и фото для 2D-модели тела. */
+  /** Замеры, пропорции и фото профиля. */
   bodyProfile?: BodyProfile;
   heightCm?: number;
   age?: number;

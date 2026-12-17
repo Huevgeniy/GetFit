@@ -62,6 +62,9 @@ const SavedTemplatesModal = lazy(() =>
 const ProgressCharts = lazy(() =>
   import('./ProgressCharts').then(m => ({ default: m.ProgressCharts })),
 );
+const ExerciseLibrarySheet = lazy(() =>
+  import('./ExerciseLibrarySheet').then(m => ({ default: m.ExerciseLibrarySheet })),
+);
 
 const BlockLoader = () => (
   <div className="py-10 flex items-center justify-center text-slate-500 text-xs font-mono gap-2">
@@ -117,6 +120,8 @@ interface WorkoutsHubProps {
   /** Открыть профиль на вкладке «Состав тела». */
   onOpenInBody?: () => void;
   onOpenProfileRecords?: () => void;
+  /** Подтверждённый ручной 1ПМ можно добавить в историю прогресса. */
+  onAddOneRepMaxToProgress?: (exerciseName: string, oneRepMaxKg: number) => void;
 }
 
 export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
@@ -155,8 +160,10 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
   onOpenBody,
   onOpenInBody,
   onOpenProfileRecords,
+  onAddOneRepMaxToProgress,
 }) => {
   const [subTab, setSubTab] = useState<'workouts' | 'progress' | 'marathons'>('workouts');
+  const [showExerciseLibrary, setShowExerciseLibrary] = useState(false);
   const [checkedKnowledge, setCheckedKnowledge] = useState<Set<string>>(() => new Set());
   const knowledgeChecklist = workoutChecklist(knowledgeNotes, knowledgeReminders);
   const [showNewPlanModal, setShowNewPlanModal] = useState(false);
@@ -496,6 +503,34 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
             <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-emerald-400 group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
           </button>
           )}
+
+          {/* Библиотека упражнений: техника без схем и процентов */}
+          <button
+            type="button"
+            id="workouts-exercise-library"
+            onClick={() => setShowExerciseLibrary(true)}
+            className="w-full rounded-2xl border border-cyan-500/25 bg-gradient-to-r from-[#101c27] via-[#0d1620] to-[#121c27] p-3.5 text-left transition-all hover:border-cyan-500/50 group"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-cyan-500/30 bg-cyan-500/10 text-cyan-400">
+                  <Dumbbell className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-xs font-bold text-slate-100">Библиотека упражнений</h4>
+                    <span className="rounded border border-cyan-500/30 bg-cyan-950/80 px-2 py-0.5 text-[10px] font-bold uppercase text-cyan-400">
+                      Техника
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    Основные мышцы, ошибки и риски — без схем и процентов
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-slate-500 transition-all group-hover:translate-x-0.5 group-hover:text-cyan-400" />
+            </div>
+          </button>
 
           {/* Личная шпаргалка: быстрый вход в базу знаний и чек-лист перед тренировкой */}
           {onOpenKnowledge && (
@@ -1286,6 +1321,18 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
             }}
             initialTemplate={editingTemplate}
             onSaveTemplate={handleSaveTemplateFromBuilder}
+          />
+        </Suspense>
+      )}
+
+      {/* Exercise Library Sheet */}
+      {showExerciseLibrary && (
+        <Suspense fallback={null}>
+          <ExerciseLibrarySheet
+            isOpen={showExerciseLibrary}
+            onClose={() => setShowExerciseLibrary(false)}
+            user={user}
+            onAddOneRepMaxToProgress={onAddOneRepMaxToProgress}
           />
         </Suspense>
       )}

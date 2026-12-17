@@ -7,7 +7,7 @@ import { UserProfile } from '../types';
  * включает сам пользователь в настройках — так приложение не выглядит
  * перегруженным для тех, кому нужен простой дневник.
  */
-export type FeatureKey = 'marathons' | 'battles' | 'discipline' | 'ranks' | 'lab' | 'periodization' | 'body' | 'knowledge';
+export type FeatureKey = 'marathons' | 'battles' | 'discipline' | 'ranks' | 'lab' | 'periodization' | 'knowledge';
 
 export type FeatureFlags = Record<FeatureKey, boolean>;
 
@@ -59,15 +59,6 @@ export const FEATURES: FeatureInfo[] = [
     where: 'Ещё → Разряды',
   },
   {
-    key: 'body',
-    label: 'Тело и биомеханика',
-    tabLabel: 'Тело',
-    description: 'Замеры, пропорции и проверка техники по углам суставов.',
-    details:
-      'Под кнопкой «Ещё» появится раздел «Тело»: история замеров, 2D-модель с вашими пропорциями и подвижными суставами, безопасные углы для приседа, тяги, брусьев и жима, а также анализ роста объёмов по группам мышц.',
-    where: 'Ещё → Тело',
-  },
-  {
     key: 'lab',
     label: 'Лаборатория привычек',
     tabLabel: 'Лаборатория',
@@ -103,7 +94,6 @@ export const DEFAULT_FEATURES: FeatureFlags = {
   ranks: false,
   lab: false,
   periodization: false,
-  body: false,
   knowledge: false,
 };
 
@@ -114,7 +104,6 @@ export const ALL_FEATURES_ON: FeatureFlags = {
   ranks: true,
   lab: true,
   periodization: true,
-  body: true,
   knowledge: true,
 };
 

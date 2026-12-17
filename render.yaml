@@ -40,6 +40,13 @@ services:
       # Часовой пояс для напоминаний (Москва = 3)
       - key: NOTIFY_TZ_OFFSET_HOURS
         value: 3
+      # Автобэкап JSON в личный Telegram-чат: интервал и паузы (можно не задавать)
+      - key: BACKUP_INTERVAL_HOURS
+        value: 24
+      - key: BACKUP_AUTO_RETRY_MINUTES
+        value: 15
+      - key: BACKUP_CHECK_INTERVAL_MINUTES
+        value: 15
       # Публичный адрес сервиса, например https://getfitbot.onrender.com
       - key: APP_URL
         sync: false
