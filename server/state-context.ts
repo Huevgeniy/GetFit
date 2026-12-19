@@ -32,6 +32,7 @@ import {
   previousMeasurement,
 } from '../src/lib/bodyModel.ts';
 import type { BodyMetricKey } from '../src/lib/bodyModel.ts';
+import { normalizeSelectedDisciplines } from '../src/lib/disciplines.ts';
 
 const TZ_OFFSET_HOURS = Number(process.env.NOTIFY_TZ_OFFSET_HOURS || 3);
 const HOUR_MS = 60 * 60 * 1000;
@@ -372,6 +373,7 @@ export function buildStateContext(state: StoredState): Record<string, any> {
       gender: user.gender || null,
       activityLevel: user.activityLevel || null,
       dailyStepGoal: Math.round(num(user.dailyStepGoal) || 10000),
+      disciplines: normalizeSelectedDisciplines(user.selectedDisciplines),
     },
     nutritionToday: todayNutrition
       ? {

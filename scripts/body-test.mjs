@@ -542,12 +542,16 @@ for (const removed of [
   check(`удалён старый файл ${removed}`, !fs.existsSync(path.join(projectRoot, removed)));
 }
 check(
-  'фича «body» убрана из списка дополнительных разделов',
-  features.FEATURES.length === 7 && !features.FEATURES.some((feature) => feature.key === 'body'),
+  'фича «body» и «knowledge» убраны из списка дополнительных разделов',
+  features.FEATURES.length === 6 &&
+    !features.FEATURES.some((feature) => feature.key === 'body' || feature.key === 'knowledge'),
 );
 check(
-  'в базовых флагах нет ключа body',
-  features.DEFAULT_FEATURES.body === undefined && features.ALL_FEATURES_ON.body === undefined,
+  'в базовых флагах нет ключей body и knowledge',
+  features.DEFAULT_FEATURES.body === undefined &&
+    features.DEFAULT_FEATURES.knowledge === undefined &&
+    features.ALL_FEATURES_ON.body === undefined &&
+    features.ALL_FEATURES_ON.knowledge === undefined,
 );
 
 /* ------------------------------------------------------------------ */

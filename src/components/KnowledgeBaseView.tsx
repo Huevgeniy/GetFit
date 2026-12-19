@@ -38,18 +38,22 @@ import {
   KnowledgeReminder,
   KnowledgeReminderKind,
   KnowledgeRevision,
-  KnowledgeSource,
 } from '../types';
 import { apiFetch } from '../lib/api';
 import {
   EVIDENCE_LABELS,
   KNOWLEDGE_CATEGORIES,
   KNOWLEDGE_STARTERS,
+  KNOWLEDGE_VERIFY_BATCH_LIMIT,
   REMINDER_KIND_LABELS,
   STATUS_LABELS,
   VERDICT_LABELS,
   WEEKDAY_LABELS,
+  applyKnowledgeVerification,
+  buildBatchVerificationPayload,
   buildVerificationPayload,
+  changedKnowledgeNotes,
+  chunkKnowledgeBatch,
   emptyKnowledgeNote,
   filterKnowledgeNotes,
   getDueKnowledgeReminders,
@@ -58,7 +62,9 @@ import {
   knowledgeTags,
   localDayKey,
   makeRevision,
+  needsKnowledgeVerification,
   normalizeAiReviewResponse,
+  normalizeBatchVerificationResponse,
   normalizeKnowledgeReminder,
   normalizeTime,
   noteMatchesQuery,
@@ -90,7 +96,7 @@ interface KnowledgeBaseViewProps {
   aiAvailable?: boolean;
 }
 
-type EditorTab = 'content' | 'links' | 'sources' | 'check';
+type EditorTab = 'content' | 'links' | 'check';
 
 const CATEGORY_BY_ID = new Map(KNOWLEDGE_CATEGORIES.map((category) => [category.id, category]));
 
@@ -242,110 +248,6 @@ const ModalShell: React.FC<{
 );
 
 /* ------------------------------------------------------------------ */
-/* Редактор источников                                                 */
-/* ------------------------------------------------------------------ */
-
-const SourceEditor: React.FC<{
-  sources: KnowledgeSource[];
-  onChange: (sources: KnowledgeSource[]) => void;
-}> = ({ sources, onChange }) => (
-  <div className="space-y-2">
-    {sources.map((source, index) => (
-      <div key={source.id || `${source.title}-${index}`} className="rounded-xl border border-[#22303f] bg-[#0b1016] p-2">
-        <div className="mb-1.5 flex items-center gap-2">
-          <input
-            value={source.title}
-            onChange={(event) => {
-              const next = [...sources];
-              next[index] = { ...source, title: event.target.value };
-              onChange(next);
-            }}
-            placeholder="Название статьи или источника"
-            className="min-w-0 flex-1 rounded-lg border border-[#22303f] bg-[#101820] px-2 py-1.5 text-[11px] text-slate-200 outline-none focus:border-emerald-500/60"
-          />
-          <button
-            type="button"
-            onClick={() => onChange(sources.filter((_, sourceIndex) => sourceIndex !== index))}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-500/10 hover:text-rose-300"
-            aria-label="Удалить источник"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-        <div className="grid grid-cols-2 gap-1.5">
-          <input
-            value={source.url || ''}
-            onChange={(event) => {
-              const next = [...sources];
-              next[index] = { ...source, url: event.target.value };
-              onChange(next);
-            }}
-            placeholder="Ссылка (https://…)"
-            className="min-w-0 rounded-lg border border-[#22303f] bg-[#101820] px-2 py-1.5 text-[10px] text-slate-300 outline-none focus:border-emerald-500/60"
-          />
-          <input
-            value={source.pmid || ''}
-            onChange={(event) => {
-              const next = [...sources];
-              next[index] = { ...source, pmid: event.target.value };
-              onChange(next);
-            }}
-            placeholder="PMID / DOI"
-            className="min-w-0 rounded-lg border border-[#22303f] bg-[#101820] px-2 py-1.5 text-[10px] text-slate-300 outline-none focus:border-emerald-500/60"
-          />
-        </div>
-        <div className="mt-1.5 flex items-center gap-2">
-          <select
-            value={source.evidenceLevel || 'unverified'}
-            onChange={(event) => {
-              const next = [...sources];
-              next[index] = { ...source, evidenceLevel: event.target.value as KnowledgeSource['evidenceLevel'] };
-              onChange(next);
-            }}
-            className="rounded-lg border border-[#22303f] bg-[#101820] px-2 py-1 text-[10px] text-slate-300 outline-none focus:border-emerald-500/60"
-          >
-            {Object.entries(EVIDENCE_LABELS).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-          <input
-            value={source.note || ''}
-            onChange={(event) => {
-              const next = [...sources];
-              next[index] = { ...source, note: event.target.value };
-              onChange(next);
-            }}
-            placeholder="Что подтверждает источник"
-            className="min-w-0 flex-1 rounded-lg border border-[#22303f] bg-[#101820] px-2 py-1 text-[10px] text-slate-300 outline-none focus:border-emerald-500/60"
-          />
-        </div>
-      </div>
-    ))}
-    <button
-      type="button"
-      onClick={() =>
-        onChange([
-          ...sources,
-          {
-            id: knowledgeId('src'),
-            title: '',
-            evidenceLevel: 'unverified',
-          },
-        ])
-      }
-      className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#2b3d51] px-2 py-2 text-[10px] font-semibold text-slate-400 hover:border-emerald-500/40 hover:text-emerald-300"
-    >
-      <Plus className="h-3.5 w-3.5" /> Добавить источник
-    </button>
-    <p className="text-[10px] leading-relaxed text-slate-500">
-      Ссылки и PMID не выдумываются: если не уверены — оставьте поле пустым и уровень «Не проверено».
-    </p>
-  </div>
-);
-
-/* ------------------------------------------------------------------ */
 /* Панель проверки ИИ                                                  */
 /* ------------------------------------------------------------------ */
 
@@ -446,22 +348,59 @@ const AiReviewPanel: React.FC<{
                   ) : null}
                   {claim.sources.length ? (
                     <div className="mt-2 space-y-1">
-                      {claim.sources.map((source, index) => (
-                        <div key={`${source.id || source.title}-${index}`} className="flex items-start gap-1.5 text-[10px] text-slate-500">
-                          <Link2 className="mt-0.5 h-3 w-3 shrink-0" />
-                          <span className="min-w-0">
-                            {source.url ? (
-                              <a href={source.url} target="_blank" rel="noreferrer" className="text-cyan-400 underline-offset-2 hover:underline">
-                                {source.title || source.url}
-                              </a>
-                            ) : (
-                              source.title
-                            )}
-                            {source.pmid ? ` · PMID ${source.pmid}` : ''}
-                            {source.note ? ` — ${source.note}` : ''}
-                          </span>
-                        </div>
-                      ))}
+                      {claim.sources.map((source, index) => {
+                        const verified = source.verified === true;
+                        const rejected = source.verified === false;
+                        return (
+                          <div
+                            key={`${source.id || source.title}-${index}`}
+                            className="flex items-start gap-1.5 text-[10px] leading-snug text-slate-500"
+                          >
+                            <Link2 className="mt-0.5 h-3 w-3 shrink-0" />
+                            <span className="min-w-0">
+                              {verified && source.url ? (
+                                <a
+                                  href={source.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 text-cyan-400 underline-offset-2 hover:underline"
+                                >
+                                  {source.title || source.url}
+                                  <ExternalLink className="h-2.5 w-2.5" />
+                                </a>
+                              ) : (
+                                <span className="text-slate-400">{source.title}</span>
+                              )}
+                              {source.pmid ? ` · PMID ${source.pmid}` : ''}
+                              {source.doi ? ` · DOI ${source.doi}` : ''}
+                              {verified ? (
+                                <span
+                                  title={source.verificationNote || 'Ссылка подтверждена через PubMed / CrossRef'}
+                                  className="ml-1 inline-flex items-center gap-0.5 rounded border border-emerald-500/30 bg-emerald-500/10 px-1 py-0.5 align-middle text-[9px] font-bold text-emerald-300"
+                                >
+                                  <ShieldCheck className="h-2.5 w-2.5" />
+                                  {source.verifiedBy === 'crossref' ? 'CrossRef' : 'PubMed'}
+                                </span>
+                              ) : rejected ? (
+                                <span
+                                  title={source.verificationNote || 'Источник не найден в PubMed и CrossRef'}
+                                  className="ml-1 inline-flex items-center gap-0.5 rounded border border-amber-500/30 bg-amber-500/10 px-1 py-0.5 align-middle text-[9px] font-bold text-amber-300"
+                                >
+                                  <AlertTriangle className="h-2.5 w-2.5" /> не подтверждён
+                                </span>
+                              ) : (
+                                <span
+                                  title={source.verificationNote || 'Ссылка не проверялась через PubMed / CrossRef'}
+                                  className="ml-1 inline-flex items-center gap-0.5 rounded border border-slate-500/30 bg-slate-500/10 px-1 py-0.5 align-middle text-[9px] font-bold text-slate-400"
+                                >
+                                  не проверен
+                                </span>
+                              )}
+                              {source.note ? ` — ${source.note}` : ''}
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : null}
                 </div>
@@ -604,13 +543,17 @@ const NoteEditor: React.FC<{
     }
     const tags = sanitizeTags(tagText.split(','));
     const sourceList = draft.sources.filter((source) => source.title.trim());
+    const now = new Date().toISOString();
     const clean: KnowledgeNote = {
       ...draft,
       title,
       content,
       tags,
       sources: sourceList,
-      updatedAt: new Date().toISOString(),
+      updatedAt: now,
+      // Проверка остаётся актуальной, если после неё текст не меняли:
+      // иначе само сохранение делало бы заметку «изменённой после проверки».
+      lastVerifiedAt: draft.aiReview && draft.lastVerifiedAt ? now : draft.lastVerifiedAt,
     };
     if (!original) {
       onSave({ ...clean, revisions: [makeRevision(clean, 'created')] });
@@ -672,7 +615,6 @@ const NoteEditor: React.FC<{
           [
             ['content', 'Текст'],
             ['links', 'Привязка'],
-            ['sources', 'Источники'],
             ['check', 'Проверка ИИ'],
           ] as Array<[EditorTab, string]>
         ).map(([id, label]) => (
@@ -828,10 +770,6 @@ const NoteEditor: React.FC<{
             Привязка помогает найти заметку из тренировки и показать её в чек-листе перед подходом.
           </p>
         </div>
-      ) : null}
-
-      {tab === 'sources' ? (
-        <SourceEditor sources={draft.sources} onChange={(sources) => updateDraft({ sources })} />
       ) : null}
 
       {tab === 'check' ? (
@@ -1136,8 +1074,16 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
   } | null>(null);
   const [now, setNow] = useState(() => new Date());
   const [notice, setNotice] = useState<string | null>(null);
+  const [selectedNoteIds, setSelectedNoteIds] = useState<Set<string>>(new Set());
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
+  const [batchMessage, setBatchMessage] = useState<{
+    tone: 'ok' | 'error' | 'muted';
+    text: string;
+  } | null>(null);
   const undoTimer = useRef<number | null>(null);
   const noticeTimer = useRef<number | null>(null);
+  const batchAbortRef = useRef<AbortController | null>(null);
+  const batchRunningRef = useRef(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 60_000);
@@ -1148,6 +1094,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
     () => () => {
       if (undoTimer.current) window.clearTimeout(undoTimer.current);
       if (noticeTimer.current) window.clearTimeout(noticeTimer.current);
+      batchAbortRef.current?.abort();
     },
     [],
   );
@@ -1160,12 +1107,27 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
 
   const counts = useMemo(() => knowledgeCounts(notes), [notes]);
   const tags = useMemo(() => knowledgeTags(notes), [notes]);
+  const activeNotes = useMemo(() => notes.filter((note) => !note.archived), [notes]);
+  const changedNotes = useMemo(() => changedKnowledgeNotes(notes), [notes]);
+  const selectedNotes = useMemo(
+    () => activeNotes.filter((note) => selectedNoteIds.has(note.id)),
+    [activeNotes, selectedNoteIds],
+  );
   const visible = useMemo(
     () => filterKnowledgeNotes(notes, { query, category, tag, archived: archivedView, status }),
     [notes, query, category, tag, archivedView, status],
   );
   const pinned = visible.filter((note) => note.pinned);
   const regular = visible.filter((note) => !note.pinned);
+
+  useEffect(() => {
+    setSelectedNoteIds((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set(activeNotes.map((note) => note.id));
+      const next = new Set(Array.from(prev).filter((id) => valid.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [activeNotes]);
 
   const due = useMemo(() => {
     const dismissedRaw = (() => {
@@ -1288,6 +1250,144 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
     showNotice('Версия восстановлена');
   };
 
+  const toggleNoteSelection = (id: string) => {
+    setSelectedNoteIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const cancelBatchVerify = () => {
+    batchAbortRef.current?.abort();
+  };
+
+  const runBatchVerify = async (mode: 'changed' | 'all' | 'selected') => {
+    if (batchRunningRef.current) return;
+    const pool = mode === 'changed' ? changedNotes : mode === 'selected' ? selectedNotes : activeNotes;
+    const target = pool.filter((note) => note.title.trim() && note.content.trim());
+    if (!target.length) {
+      const text =
+        mode === 'changed'
+          ? 'Изменённых заметок нет — всё проверено.'
+          : mode === 'selected'
+            ? 'Выберите заметки для проверки.'
+            : 'Нет заметок для проверки.';
+      setBatchMessage({ tone: 'muted', text });
+      showNotice(text);
+      return;
+    }
+    if (!aiAvailable) {
+      setBatchMessage({
+        tone: 'error',
+        text: 'Проверка ИИ недоступна: на сервере не настроен ключ ИИ.',
+      });
+      return;
+    }
+
+    batchRunningRef.current = true;
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
+    const total = target.length;
+    let done = 0;
+    let verifiedCount = 0;
+    let failedCount = 0;
+    let firstError = '';
+    let cancelled = false;
+    const snapshotUpdatedAt = new Map(target.map((note) => [note.id, note.updatedAt]));
+
+    setBatchMessage(null);
+    setBatchProgress({ done: 0, total });
+
+    try {
+      for (const chunk of chunkKnowledgeBatch(target)) {
+        if (controller.signal.aborted) {
+          cancelled = true;
+          break;
+        }
+        try {
+          const res = await apiFetch('/api/knowledge/verify-batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify(buildBatchVerificationPayload(chunk)),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            failedCount += chunk.length;
+            done += chunk.length;
+            if (!firstError) {
+              firstError =
+                data?.message ||
+                (res.status === 503
+                  ? 'Проверка ИИ недоступна: на сервере не настроен ключ ИИ.'
+                  : `Не удалось проверить заметки (HTTP ${res.status}).`);
+            }
+            setBatchProgress({ done, total });
+            continue;
+          }
+
+          const results = normalizeBatchVerificationResponse(data);
+          const byId = new Map(results.map((item) => [item.id, item]));
+          for (const sent of chunk) {
+            const result = byId.get(sent.id);
+            if (result?.ok && result.review) {
+              const review = result.review;
+              const sentUpdatedAt = snapshotUpdatedAt.get(sent.id);
+              onChangeNotes((prev) =>
+                prev.map((note) => {
+                  if (note.id !== sent.id) return note;
+                  // Пока шла проверка, заметку могли отредактировать — не перетираем.
+                  if (sentUpdatedAt !== undefined && note.updatedAt !== sentUpdatedAt) return note;
+                  return applyKnowledgeVerification(note, review);
+                }),
+              );
+              verifiedCount += 1;
+            } else {
+              failedCount += 1;
+              if (!firstError) {
+                firstError = result?.message || result?.error || 'Не удалось проверить заметку.';
+              }
+            }
+            done += 1;
+          }
+          setBatchProgress({ done, total });
+        } catch (error: any) {
+          if (error?.name === 'AbortError' || controller.signal.aborted) {
+            cancelled = true;
+            break;
+          }
+          failedCount += chunk.length;
+          done += chunk.length;
+          if (!firstError) firstError = error?.message || 'Сеть недоступна. Проверка не выполнена.';
+          setBatchProgress({ done, total });
+        }
+      }
+    } finally {
+      batchRunningRef.current = false;
+      batchAbortRef.current = null;
+      setBatchProgress(null);
+      if (cancelled) {
+        setBatchMessage({
+          tone: 'muted',
+          text: `Проверка отменена: обработано ${done} из ${total}.`,
+        });
+        showNotice('Проверка отменена');
+      } else if (failedCount > 0) {
+        setBatchMessage({
+          tone: verifiedCount > 0 ? 'muted' : 'error',
+          text: `Проверено ${verifiedCount} из ${total}, ошибок: ${failedCount}${firstError ? ` — ${firstError}` : ''}`,
+        });
+        showNotice(verifiedCount > 0 ? 'Часть заметок проверена' : 'Проверка не удалась');
+      } else {
+        setBatchMessage({ tone: 'ok', text: `Проверено ${verifiedCount} из ${total}.` });
+        if (mode === 'selected') setSelectedNoteIds(new Set());
+        showNotice('Проверка завершена');
+      }
+    }
+  };
+
   return (
     <div className="space-y-3">
       {/* Шапка */}
@@ -1298,9 +1398,9 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
               <BookOpen className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-base font-extrabold tracking-tight text-slate-100">База знаний</h2>
+              <h2 className="text-base font-extrabold tracking-tight text-slate-100">Заметки</h2>
               <p className="text-[10px] leading-snug text-slate-500">
-                Заметки с источниками, статусом проверки и напоминаниями
+                Личные шпаргалки с источниками, проверкой ИИ и напоминаниями
               </p>
             </div>
           </div>
@@ -1327,6 +1427,109 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
             <div className="text-sm font-extrabold text-amber-300">{counts.needsReview}</div>
           </div>
         </div>
+      </div>
+
+      {/* Батч-проверка ИИ */}
+      <div id="knowledge-batch-panel" className="space-y-2 rounded-2xl border border-[#1f2c3a] bg-[#0f1720] p-2.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-100">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              Проверка заметок ИИ
+            </div>
+            <div className="mt-0.5 text-[10px] leading-snug text-slate-500">
+              Пакетами до {KNOWLEDGE_VERIFY_BATCH_LIMIT} заметок · изменено после проверки:{' '}
+              <span className="font-bold text-amber-300">{changedNotes.length}</span> · выбрано:{' '}
+              <span className="font-bold text-cyan-300">{selectedNotes.length}</span>
+            </div>
+          </div>
+          {batchProgress ? (
+            <button
+              type="button"
+              id="knowledge-batch-cancel"
+              onClick={cancelBatchVerify}
+              className="shrink-0 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[10px] font-bold text-rose-200 hover:bg-rose-500/20"
+            >
+              Отменить
+            </button>
+          ) : null}
+        </div>
+
+        {!aiAvailable ? (
+          <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-snug text-amber-200">
+            Проверка ИИ недоступна: на сервере не настроен ключ ИИ.
+          </div>
+        ) : null}
+
+        <div className="grid grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            id="knowledge-verify-changed"
+            onClick={() => runBatchVerify('changed')}
+            disabled={!aiAvailable || Boolean(batchProgress) || changedNotes.length === 0}
+            title="Проверить заметки, которые менялись после последней проверки или ещё не проверялись"
+            className="min-w-0 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] font-bold text-amber-200 hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <span className="block truncate">Изменённые ({changedNotes.length})</span>
+          </button>
+          <button
+            type="button"
+            id="knowledge-verify-all"
+            onClick={() => runBatchVerify('all')}
+            disabled={!aiAvailable || Boolean(batchProgress) || activeNotes.length === 0}
+            title="Проверить все активные заметки"
+            className="min-w-0 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <span className="block truncate">Все ({activeNotes.length})</span>
+          </button>
+          <button
+            type="button"
+            id="knowledge-verify-selected"
+            onClick={() => runBatchVerify('selected')}
+            disabled={!aiAvailable || Boolean(batchProgress) || selectedNotes.length === 0}
+            title="Проверить отмеченные галочкой заметки"
+            className="min-w-0 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2 py-1.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <span className="block truncate">Выбранные ({selectedNotes.length})</span>
+          </button>
+        </div>
+
+        {batchProgress ? (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+              <span className="flex items-center gap-1.5">
+                <Loader2 className="h-3 w-3 animate-spin text-emerald-400" />
+                Проверяем заметки…
+              </span>
+              <span className="font-mono font-bold text-emerald-300">
+                {batchProgress.done} из {batchProgress.total}
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#18232f]">
+              <div
+                className="h-full rounded-full bg-emerald-500 transition-all"
+                style={{
+                  width: `${batchProgress.total ? Math.round((batchProgress.done / batchProgress.total) * 100) : 0}%`,
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
+
+        {batchMessage ? (
+          <div
+            role="status"
+            className={`rounded-lg border px-2 py-1.5 text-[10px] leading-snug ${
+              batchMessage.tone === 'ok'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                : batchMessage.tone === 'error'
+                  ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+                  : 'border-[#2a3a4a] bg-[#0b1016] text-slate-400'
+            }`}
+          >
+            {batchMessage.text}
+          </div>
+        ) : null}
       </div>
 
       {/* Пора показать */}
@@ -1494,6 +1697,9 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                   key={note.id}
                   note={note}
                   reminders={reminders.filter((reminder) => reminder.noteId === note.id)}
+                  selectable={!note.archived}
+                  selected={selectedNoteIds.has(note.id)}
+                  onToggleSelect={() => toggleNoteSelection(note.id)}
                   onOpen={() => openNote(note)}
                   onPin={() => togglePinned(note)}
                   onArchive={() => toggleArchived(note)}
@@ -1513,6 +1719,9 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                 key={note.id}
                 note={note}
                 reminders={reminders.filter((reminder) => reminder.noteId === note.id)}
+                selectable={!note.archived}
+                selected={selectedNoteIds.has(note.id)}
+                onToggleSelect={() => toggleNoteSelection(note.id)}
                 onOpen={() => openNote(note)}
                 onPin={() => togglePinned(note)}
                 onArchive={() => toggleArchived(note)}
@@ -1528,7 +1737,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
       <div className="flex items-start gap-1.5 rounded-xl border border-[#22303f] bg-[#0b1016] p-2 text-[10px] leading-relaxed text-slate-500">
         <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
         <span>
-          База знаний — образовательный инструмент. ИИ может ошибаться; проверяйте важные утверждения
+          Заметки — образовательный инструмент. ИИ может ошибаться; проверяйте важные утверждения
           по первоисточникам и не используйте заметки вместо консультации врача.
         </span>
       </div>
@@ -1641,19 +1850,49 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
 const NoteCard: React.FC<{
   note: KnowledgeNote;
   reminders: KnowledgeReminder[];
+  selectable?: boolean;
+  selected?: boolean;
+  onToggleSelect?: () => void;
   onOpen: () => void;
   onPin: () => void;
   onArchive: () => void;
   onDelete: () => void;
   onReminders: () => void;
-}> = ({ note, reminders, onOpen, onPin, onArchive, onDelete, onReminders }) => {
+}> = ({
+  note,
+  reminders,
+  selectable = true,
+  selected = false,
+  onToggleSelect,
+  onOpen,
+  onPin,
+  onArchive,
+  onDelete,
+  onReminders,
+}) => {
   const category = CATEGORY_BY_ID.get(note.category);
   const concerns = reviewHasConcerns(note.aiReview);
   const activeReminders = reminders.filter((reminder) => reminder.enabled);
+  const changedSinceCheck = Boolean(note.lastVerifiedAt) && needsKnowledgeVerification(note);
 
   return (
-    <div className="rounded-xl border border-[#22303f] bg-[#101820] p-2.5 transition-colors hover:border-[#31465c]">
+    <div
+      className={`rounded-xl border bg-[#101820] p-2.5 transition-colors ${
+        selected ? 'border-cyan-500/50 bg-[#0e1b25]' : 'border-[#22303f] hover:border-[#31465c]'
+      }`}
+    >
       <div className="flex items-start gap-2">
+        {selectable ? (
+          <label className="mt-0.5 flex h-5 w-4 shrink-0 cursor-pointer items-center justify-center">
+            <input
+              type="checkbox"
+              checked={selected}
+              onChange={() => onToggleSelect?.()}
+              aria-label={selected ? `Снять выбор: ${note.title}` : `Выбрать заметку: ${note.title}`}
+              className="h-3.5 w-3.5 accent-emerald-500"
+            />
+          </label>
+        ) : null}
         <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="rounded border border-[#2b3d51] bg-[#151f2b] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-400">
@@ -1754,9 +1993,18 @@ const NoteCard: React.FC<{
           </span>
         ) : null}
         {note.lastVerifiedAt ? (
-          <span className="ml-auto flex items-center gap-1 text-emerald-500/80">
-            <ShieldCheck className="h-2.5 w-2.5" /> проверено
-          </span>
+          changedSinceCheck ? (
+            <span
+              title="Заметку меняли после последней проверки — запустите проверку ИИ"
+              className="ml-auto flex items-center gap-1 text-amber-400"
+            >
+              <AlertTriangle className="h-2.5 w-2.5" /> изменено после проверки
+            </span>
+          ) : (
+            <span className="ml-auto flex items-center gap-1 text-emerald-500/80">
+              <ShieldCheck className="h-2.5 w-2.5" /> проверено
+            </span>
+          )
         ) : null}
       </div>
     </div>

@@ -6,7 +6,6 @@ import {
   Trophy, 
   Flame, 
   Target, 
-  Award, 
   ShieldCheck, 
   Edit3, 
   Check, 
@@ -20,6 +19,7 @@ import {
   Share2,
   Trash2,
   RefreshCw,
+  BookOpen,
   History,
   Timer,
   Zap,
@@ -34,9 +34,10 @@ import {
   RotateCcw,
   Layers
 } from 'lucide-react';
-import { UserProfile, Achievement, InBodyRecord, PersonalRecord, PersonalRecordMetric, ProgressVariant, ProgressVariantKind, RecordHistoryItem, AiProvidersInfo, DailyNutritionRecord, SleepRecord, WorkoutRecord } from '../types';
+import { UserProfile, InBodyRecord, PersonalRecord, PersonalRecordMetric, ProgressVariant, ProgressVariantKind, RecordHistoryItem, AiProvidersInfo, DailyNutritionRecord, SleepRecord, WorkoutRecord, KnowledgeNote, KnowledgeReminder } from '../types';
 import { InBodyTracker } from './InBodyTracker';
 import { BodyMeasurementsSection } from './BodyMeasurementsSection';
+import { KnowledgeBaseView } from './KnowledgeBaseView';
 import { AiEntryModal } from './AiEntryModal';
 import type { ParsedEntryDraft } from '../lib/entryParser';
 import { ACTIVITY_LEVELS } from '../lib/nutritionTargets';
@@ -63,12 +64,18 @@ import {
 import { FEATURES, FeatureKey, getFeatureFlags, isAdvancedMode } from '../lib/features';
 import { TourId } from '../lib/tours';
 import { localDayKey } from '../lib/steps';
+import {
+  AVAILABLE_DISCIPLINES,
+  normalizeSelectedDisciplines,
+} from '../lib/disciplines';
 
-export type ProfileTab = 'general' | 'records' | 'disciplines' | 'inbody' | 'achievements' | 'settings';
+export type ProfileTab = 'general' | 'records' | 'inbody' | 'notes' | 'settings';
+
+const ignoreKnowledgeNotesChange: React.Dispatch<React.SetStateAction<KnowledgeNote[]>> = () => {};
+const ignoreKnowledgeRemindersChange: React.Dispatch<React.SetStateAction<KnowledgeReminder[]>> = () => {};
 
 interface ProfileViewProps {
   user: UserProfile;
-  achievements: Achievement[];
   personalRecords: PersonalRecord[];
   progressVariants?: ProgressVariant[];
   onUpdateUser: (
@@ -110,6 +117,16 @@ interface ProfileViewProps {
   scrollTarget?: string | null;
   /** Меняется при каждом прямом переходе, чтобы повторить переход на ту же вкладку. */
   focusNonce?: number;
+  /** Заметки профиля («Профиль → Заметки»). */
+  knowledgeNotes?: KnowledgeNote[];
+  knowledgeReminders?: KnowledgeReminder[];
+  onChangeKnowledgeNotes?: React.Dispatch<React.SetStateAction<KnowledgeNote[]>>;
+  onChangeKnowledgeReminders?: React.Dispatch<React.SetStateAction<KnowledgeReminder[]>>;
+  linkedExercises?: Array<{ id: string; name: string }>;
+  linkedCycles?: Array<{ id: string; title: string }>;
+  onAskAi?: (prompt: string) => void;
+  /** На сервере настроен ключ ИИ. */
+  aiAvailable?: boolean;
 }
 
 const RECORD_METRICS: Array<{ id: PersonalRecordMetric; label: string }> = [
@@ -149,20 +166,8 @@ function formatBackupSize(bytes: number | null | undefined): string {
   return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} МБ`;
 }
 
-const AVAILABLE_DISCIPLINES = [
-  { id: 'powerlifting', label: 'Пауэрлифтинг (WRPF)', icon: '🏋️', desc: 'Жим, присед, становая тяга' },
-  { id: 'streetlifting', label: 'Стритлифтинг (WSF)', icon: '⛓️', desc: 'Подтягивания и брусья с весом' },
-  { id: 'bodybuilding', label: 'Бодибилдинг', icon: '💪', desc: 'Рост мышц и пропорции' },
-  { id: 'fitness', label: 'Общая форма и уличные тренировки', icon: '🤸', desc: 'Турники, брусья, функционал' },
-  { id: 'athletics', label: 'Легкая атлетика', icon: '🏃', desc: 'Бег 100 м, 1000 м, выносливость' },
-  { id: 'swimming', label: 'Плавание', icon: '🏊', desc: 'Вольный стиль, дыхание' },
-  { id: 'crossfit', label: 'Кроссфит и комплексы', icon: '⏱️', desc: 'Интенсивные комплексы и связки' },
-  { id: 'combat', label: 'Единоборства', icon: '🥊', desc: 'Бокс, борьба, общая форма' },
-];
-
 export const ProfileView: React.FC<ProfileViewProps> = ({
   user,
-  achievements,
   personalRecords,
   progressVariants = [],
   onUpdateUser,
@@ -188,6 +193,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   initialTab = 'general',
   scrollTarget = null,
   focusNonce = 0,
+  knowledgeNotes = [],
+  knowledgeReminders = [],
+  onChangeKnowledgeNotes = ignoreKnowledgeNotesChange,
+  onChangeKnowledgeReminders = ignoreKnowledgeRemindersChange,
+  linkedExercises = [],
+  linkedCycles = [],
+  onAskAi,
+  aiAvailable = true,
 }) => {
   const [profileTab, setProfileTab] = useState<ProfileTab>(initialTab);
   const [importStatus, setImportStatus] = useState<string | null>(null);
@@ -209,11 +222,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   // Базовый режим: четыре вкладки. Дополнительные разделы включает пользователь.
   const advancedMode = isAdvancedMode(user);
   const features = getFeatureFlags(user);
-  const canUseAchievements = advancedMode && features.discipline;
-
-  useEffect(() => {
-    if (profileTab === 'achievements' && !canUseAchievements) setProfileTab('general');
-  }, [profileTab, canUseAchievements]);
 
   const handleToggleAdvanced = () => {
     hapticImpact('light');
@@ -581,7 +589,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   // Smart Matching Dialog State
   const [matchingExistingRecord, setMatchingExistingRecord] = useState<PersonalRecord | null>(null);
 
-  const selectedDisciplines = user?.selectedDisciplines || ['powerlifting', 'streetlifting'];
+  const selectedDisciplines = normalizeSelectedDisciplines(user?.selectedDisciplines);
 
   const aiPrimary = !aiProviders
     ? 'проверяем подключение…'
@@ -640,13 +648,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   };
 
   const handleToggleDiscipline = (id: string) => {
+    const current = normalizeSelectedDisciplines(user?.selectedDisciplines);
     let updated: string[];
-    if (selectedDisciplines.includes(id)) {
-      if (selectedDisciplines.length <= 1) return;
-      updated = selectedDisciplines.filter(d => d !== id);
+    if (current.includes(id)) {
+      if (current.length <= 1) return;
+      updated = current.filter(d => d !== id);
     } else {
-      updated = [...selectedDisciplines, id];
+      updated = [...current, id];
     }
+    hapticImpact('light');
     onUpdateUser({ selectedDisciplines: updated });
   };
 
@@ -838,7 +848,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     { id: 'ranks', label: 'Спортивные разряды', enabled: Boolean(features.ranks) },
     { id: 'lab', label: 'Лаборатория', enabled: Boolean(features.lab) },
     { id: 'periodization', label: 'Циклы тренировок', enabled: Boolean(features.periodization) },
-    { id: 'knowledge', label: 'База знаний', enabled: Boolean(features.knowledge) },
   ];
   const visibleTourItems = tourItems.filter(item => item.enabled);
 
@@ -942,83 +951,39 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         )}
       </div>
 
-      {/* Sub-Navigation Tabs inside Profile */}
-      <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#1d2734] bg-[#0f141a] p-1 text-[10px]">
-        <button
-          onClick={() => setProfileTab('general')}
-          className={`min-w-0 flex-1 py-2 px-1 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
-            profileTab === 'general'
-              ? 'bg-emerald-500 text-slate-950 shadow-sm'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <User className="w-3 h-3" />
-          <span>Параметры</span>
-        </button>
-
-        <button
-          onClick={() => setProfileTab('records')}
-          className={`min-w-0 flex-1 py-2 px-1 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
-            profileTab === 'records'
-              ? 'bg-emerald-500 text-slate-950 shadow-sm'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <Trophy className="w-3 h-3" />
-          <span>Рекорды ({personalRecords.length})</span>
-        </button>
-
-        <button
-          onClick={() => setProfileTab('disciplines')}
-          className={`min-w-0 flex-1 py-2 px-1 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
-            profileTab === 'disciplines'
-              ? 'bg-emerald-500 text-slate-950 shadow-sm'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <Dumbbell className="w-3 h-3" />
-          <span>Мои дисциплины</span>
-        </button>
-
-        <button
-          onClick={() => setProfileTab('inbody')}
-          className={`min-w-0 flex-1 py-2 px-1 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
-            profileTab === 'inbody'
-              ? 'bg-emerald-500 text-slate-950 shadow-sm'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <Activity className="w-3 h-3" />
-          <span>Состав тела</span>
-        </button>
-
-        {canUseAchievements && (
-          <button
-            onClick={() => setProfileTab('achievements')}
-            className={`min-w-0 flex-1 py-2 px-1 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
-              profileTab === 'achievements'
-                ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Award className="w-3 h-3" />
-            <span>Награды</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          id="profile-tab-settings"
-          onClick={() => setProfileTab('settings')}
-          className={`min-w-0 flex-1 py-2 px-1 rounded-lg font-semibold transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
-            profileTab === 'settings'
-              ? 'bg-emerald-500 text-slate-950 shadow-sm'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <Settings className="w-3 h-3" />
-          <span>Настройки</span>
-        </button>
+      {/* Под-вкладки профиля: пять компактных разделов */}
+      <div
+        className="grid grid-cols-5 gap-1 rounded-xl border border-[#1d2734] bg-[#0f141a] p-1"
+        role="tablist"
+        aria-label="Разделы профиля"
+      >
+        {(
+          [
+            { id: 'general' as ProfileTab, label: 'Параметры', icon: User },
+            { id: 'records' as ProfileTab, label: `Рекорды (${personalRecords.length})`, icon: Trophy },
+            { id: 'inbody' as ProfileTab, label: 'Тело', icon: Activity },
+            { id: 'notes' as ProfileTab, label: 'Заметки', icon: BookOpen },
+            { id: 'settings' as ProfileTab, label: 'Настройки', icon: Settings },
+          ]
+        ).map(({ id, label, icon: Icon }) => {
+          const active = profileTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              id={`profile-tab-${id}`}
+              role="tab"
+              aria-selected={active}
+              onClick={() => setProfileTab(id)}
+              className={`min-w-0 rounded-lg px-1 py-1.5 font-semibold transition-all flex flex-col items-center justify-center gap-0.5 ${
+                active ? 'bg-emerald-500 text-slate-950 shadow-sm' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span className="block max-w-full truncate text-[9px] leading-tight sm:text-[10px]">{label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {/* TAB 1: General Goals & Steps */}
@@ -1077,6 +1042,59 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   {isGoalReached ? 'Цель достигнута!' : weightDelta > 0 ? `Разница: ${weightDelta} кг` : 'По плану'}
                 </span>
               </div>
+            </div>
+          </div>
+
+          {/* Направления тренировок: выбор влияет на разряды, планы и рекомендации ИИ */}
+          <div id="profile-disciplines-card" className="bg-[#12181f] border border-[#1e293b] rounded-2xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Dumbbell className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-xs font-bold text-slate-200">Направления тренировок</h3>
+              </div>
+              <span className="text-[10px] font-mono text-slate-500">
+                {selectedDisciplines.length} из {AVAILABLE_DISCIPLINES.length}
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-400 leading-snug">
+              Влияют на нормативы в «Разрядах», рекомендации и планы ИИ. Минимум одно направление.
+            </p>
+            <div className="grid grid-cols-2 gap-1.5">
+              {AVAILABLE_DISCIPLINES.map((disc) => {
+                const isSelected = selectedDisciplines.includes(disc.id);
+                const isLastSelected = isSelected && selectedDisciplines.length <= 1;
+                return (
+                  <button
+                    key={disc.id}
+                    type="button"
+                    id={`discipline-toggle-${disc.id}`}
+                    aria-pressed={isSelected}
+                    disabled={isLastSelected}
+                    title={isLastSelected ? 'Должно остаться хотя бы одно направление' : disc.desc}
+                    onClick={() => handleToggleDiscipline(disc.id)}
+                    className={`min-w-0 rounded-xl border px-2 py-1.5 text-left transition-all flex items-center gap-1.5 disabled:cursor-not-allowed ${
+                      isSelected
+                        ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-100'
+                        : 'border-[#22303f] bg-[#0f151c] text-slate-300 hover:border-[#31465c]'
+                    }`}
+                  >
+                    <span className="text-base leading-none shrink-0">{disc.icon}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[10px] font-bold">{disc.label}</span>
+                      <span className="block truncate text-[9px] text-slate-500">{disc.desc}</span>
+                    </span>
+                    <span
+                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                        isSelected
+                          ? 'border-emerald-400 bg-emerald-500 text-slate-950'
+                          : 'border-slate-600 bg-[#16212d]'
+                      }`}
+                    >
+                      {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -1362,8 +1380,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <span className="text-slate-200 font-semibold">Что остаётся в базовом режиме:</span>{' '}
                   тренировки и шаблоны, прогресс с кнопкой{' '}
                   <span className="text-cyan-300 font-semibold">«Отчёт за период»</span>, питание и сон,
-                  профиль, InBody, рекорды и мои дисциплины. Марафоны, зарубы, дисциплина, разряды,
-                  лаборатория и циклы выключены.
+                  профиль с направлениями и заметками, рекорды, InBody и замеры тела. Марафоны, зарубы,
+                  дисциплина, разряды, лаборатория и циклы выключены.
                 </>
               ) : (
                 <>
@@ -1983,57 +2001,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
       )}
 
-      {/* TAB 3: Sports Disciplines Specialization */}
-      {profileTab === 'disciplines' && (
-        <div className="space-y-4">
-          <div className="bg-[#12181f] border border-[#1e293b] rounded-2xl p-4 space-y-3">
-            <div>
-              <h3 className="text-xs font-bold text-slate-100 flex items-center gap-2">
-                <Dumbbell className="w-4 h-4 text-emerald-400" />
-                <span>Направления тренировок</span>
-              </h3>
-              <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
-                Отметьте виды спорта, которыми вы занимаетесь. Приложение адаптирует нормативы (WRPF, WSF, ЕВСК), разряды и планы тренировок под вашу специфику.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-              {AVAILABLE_DISCIPLINES.map(disc => {
-                const isSelected = selectedDisciplines.includes(disc.id);
-                return (
-                  <button
-                    key={disc.id}
-                    type="button"
-                    onClick={() => handleToggleDiscipline(disc.id)}
-                    className={`p-3 rounded-xl border text-left transition-all flex items-center justify-between ${
-                      isSelected
-                        ? 'bg-gradient-to-r from-emerald-950/40 via-[#131d27] to-[#12181f] border-emerald-500/50 shadow-sm shadow-emerald-950/40'
-                        : 'bg-[#0f151c] border-[#1e293b] opacity-60 hover:opacity-100'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="text-2xl">{disc.icon}</span>
-                      <div>
-                        <div className="text-xs font-bold text-slate-100">{disc.label}</div>
-                        <div className="text-[10px] text-slate-400 mt-0.5">{disc.desc}</div>
-                      </div>
-                    </div>
-
-                    <div
-                      className={`w-5 h-5 rounded-md flex items-center justify-center border transition-all ${
-                        isSelected
-                          ? 'bg-emerald-500 border-emerald-400 text-slate-950'
-                          : 'border-slate-600 bg-[#16212d]'
-                      }`}
-                    >
-                      {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
+      {/* TAB 3: Заметки */}
+      {profileTab === 'notes' && (
+        <KnowledgeBaseView
+          notes={knowledgeNotes}
+          reminders={knowledgeReminders}
+          onChangeNotes={onChangeKnowledgeNotes}
+          onChangeReminders={onChangeKnowledgeReminders}
+          linkedExercises={linkedExercises}
+          linkedCycles={linkedCycles}
+          onAskAi={onAskAi}
+          aiAvailable={aiAvailable}
+        />
       )}
 
       {/* TAB 4: InBody Biometrics Tracker + замеры тела */}
@@ -2050,48 +2029,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             onOpenProgress={onOpenBodyProgress}
           />
           <BodyMeasurementsSection user={user} onUpdateUser={onUpdateUser} />
-        </div>
-      )}
-
-      {/* TAB 5: Achievements (Clean Slate) */}
-      {profileTab === 'achievements' && (
-        <div className="space-y-4">
-          <div className="bg-[#12181f] border border-[#1e293b] rounded-2xl p-4 space-y-2">
-            <div className="flex items-center gap-2">
-              <Award className="w-4 h-4 text-emerald-400" />
-              <h3 className="text-xs font-bold text-slate-100">Достижения и трофеи атлета</h3>
-            </div>
-            <p className="text-[11px] text-slate-400 leading-relaxed">
-              Здесь фиксируются персональные вехи, покорение спортивных разрядов и выполнение тренировочных марафонов без искусственных шаблонов.
-            </p>
-          </div>
-
-          {achievements.length === 0 ? (
-            <div className="bg-[#12181f] border border-[#1e293b] rounded-2xl p-6 text-center space-y-2">
-              <Award className="w-8 h-8 text-slate-500 mx-auto" />
-              <p className="text-xs font-semibold text-slate-300">Вкладка готова к вашим реальным достижениям</p>
-              <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
-                Выполняйте тренировки, бейте личные рекорды и выполняйте нормативы разрядов — награды будут начисляться за реальный прогресс!
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {achievements.map(ach => (
-                <div
-                  key={ach.id}
-                  className="p-3 rounded-xl border bg-[#0f151c] border-[#1a2430] text-xs flex items-start gap-3"
-                >
-                  <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
-                    <Award className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <span className="font-bold text-slate-100">{ach.title}</span>
-                    <p className="text-[11px] text-slate-400 mt-0.5">{ach.description}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       )}
 

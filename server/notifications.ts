@@ -117,10 +117,10 @@ function knowledgeText(note: any, reminder: any, appUrl?: string): string {
       ? '🏋️ <b>Перед тренировкой</b>'
       : reminder?.kind === 'post_workout'
         ? '🧘 <b>После тренировки</b>'
-        : '📌 <b>Напоминание из базы знаний</b>';
+        : '📌 <b>Напоминание из заметок</b>';
   const footer = appUrl
-    ? `\n\n<a href="${escapeHtml(appUrl)}">Открыть GetFit → База знаний</a>`
-    : '\n\nОткрой GetFit → «База знаний», чтобы прочитать полностью.';
+    ? `\n\n<a href="${escapeHtml(appUrl)}">Открыть GetFit → Профиль → Заметки</a>`
+    : '\n\nОткрой GetFit → «Профиль» → «Заметки», чтобы прочитать полностью.';
   return `${prefix}\n<b>${title}</b>\n\n${excerpt}${footer}`;
 }
 

@@ -273,6 +273,47 @@ globalThis.fetch = async (url, init = {}) => {
       ],
     });
   }
+  if (target === '/api/knowledge/verify-batch') {
+    const payload = JSON.parse(init.body || '{}');
+    const notes = Array.isArray(payload.notes) ? payload.notes : [];
+    return json({
+      results: notes.map((note) => ({
+        id: note.id,
+        ok: true,
+        review: {
+          mode: 'retrieval',
+          provider: 'test',
+          summary: 'Дом-проверка: формулировки корректны.',
+          claims: [
+            {
+              quote: 'После лёгкой тренировки сауна может быть способом расслабиться',
+              verdict: 'supported',
+              evidenceLevel: 'moderate',
+              explanation: 'Проверено тестовым ответом.',
+              sources: [
+                {
+                  title: 'PubMed: баня и восстановление',
+                  url: 'https://pubmed.ncbi.nlm.nih.gov/12345678/',
+                  pmid: '12345678',
+                  verified: true,
+                  verifiedBy: 'pubmed',
+                },
+                {
+                  title: 'Неподтверждённая ссылка',
+                  url: 'https://example.com/fake',
+                  verified: false,
+                },
+                {
+                  title: 'Без проверки',
+                  url: 'https://example.com/unchecked',
+                },
+              ],
+            },
+          ],
+        },
+      })),
+    });
+  }
   if (target === '/api/notifications/test') return json({ delivered: true });
   if (target === '/api/nutrition/micronutrients/explain') {
     return json({ explanation: 'Тестовое объяснение готовых цифр без пересчёта.', aiProvider: 'test' });
@@ -489,6 +530,19 @@ const openProfileSettings = async () => {
   });
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+  return true;
+};
+
+/** Переключает под-вкладку «Профиля» по id (general, records, inbody, notes, settings). */
+const clickProfileTab = async (id) => {
+  const tab = container.querySelector(`#profile-tab-${id}`);
+  if (!tab) return false;
+  await act(async () => {
+    tab.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 140));
   });
   return true;
 };
@@ -869,9 +923,69 @@ const profileSwitched = await clickNav('Профиль');
 check('профиль открывается из нижней панели без падения', profileSwitched && !renderError);
 check('в профиле видны данные из облака', text().includes(CLOUD_USER));
 
-// 2b. InBody: ручной замер не выдаёт заглушку за заключение ИИ, разбор строится по кнопке.
-const bodyTab = await clickByText('Состав тела');
-check('в профиле открывается состав тела', Boolean(bodyTab), text().slice(-200));
+// 2b. Направления в «Параметрах», вкладки «Профиля» и InBody.
+const disciplineNames = [
+  'powerlifting',
+  'streetlifting',
+  'bodybuilding',
+  'fitness',
+  'athletics',
+  'swimming',
+  'crossfit',
+  'combat',
+];
+check(
+  'в «Параметрах» есть карточка направлений тренировок',
+  Boolean(container.querySelector('#profile-disciplines-card')) &&
+    disciplineNames.every((id) => Boolean(container.querySelector(`#discipline-toggle-${id}`))),
+  String(container.querySelectorAll('[id^="discipline-toggle-"]').length),
+);
+const powerliftingToggle = container.querySelector('#discipline-toggle-powerlifting');
+const streetliftingToggle = container.querySelector('#discipline-toggle-streetlifting');
+check(
+  'по умолчанию выбраны пауэрлифтинг и стритлифтинг',
+  Boolean(powerliftingToggle && streetliftingToggle) &&
+    powerliftingToggle.getAttribute('aria-pressed') === 'true' &&
+    streetliftingToggle.getAttribute('aria-pressed') === 'true',
+);
+if (powerliftingToggle && streetliftingToggle) {
+  await act(async () => {
+    streetliftingToggle.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 90));
+  });
+  check(
+    'снятие второго направления блокирует снятие последнего',
+    streetliftingToggle.getAttribute('aria-pressed') === 'false' &&
+      powerliftingToggle.getAttribute('aria-pressed') === 'true' &&
+      powerliftingToggle.disabled === true,
+    `${streetliftingToggle.getAttribute('aria-pressed')} / ${powerliftingToggle.disabled}`,
+  );
+  await act(async () => {
+    powerliftingToggle.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 90));
+  });
+  check(
+    'последнее направление нельзя снять кликом',
+    powerliftingToggle.getAttribute('aria-pressed') === 'true' &&
+      container.querySelectorAll('[id^="discipline-toggle-"][aria-pressed="true"]').length === 1,
+  );
+  await act(async () => {
+    streetliftingToggle.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 90));
+  });
+  check(
+    'направление можно вернуть обратно',
+    streetliftingToggle.getAttribute('aria-pressed') === 'true' && powerliftingToggle.disabled === false,
+  );
+}
+const bodyTab = await clickProfileTab('inbody');
+check('в профиле открывается вкладка «Тело»', bodyTab, text().slice(-200));
 if (bodyTab) {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 120));
@@ -1212,10 +1326,11 @@ if (advancedToggle) {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
   });
-  const featureToggles = ['marathons', 'battles', 'discipline', 'ranks', 'lab', 'periodization', 'knowledge'];
+  const featureToggles = ['marathons', 'battles', 'discipline', 'ranks', 'lab', 'periodization'];
   check(
     'расширенный режим показывает все тумблеры разделов',
-    featureToggles.every((key) => Boolean(container.querySelector(`#feature-toggle-${key}`))),
+    featureToggles.every((key) => Boolean(container.querySelector(`#feature-toggle-${key}`))) &&
+      !container.querySelector('#feature-toggle-knowledge'),
   );
   check(
     'каждый тумблер объясняет, что включает',
@@ -1223,8 +1338,7 @@ if (advancedToggle) {
       text().includes('Дуэли 1 на 1') &&
       text().includes('Нормативы по пауэрлифтингу') &&
       text().includes('Личные эксперименты') &&
-      text().includes('Блоки роста мышц') &&
-      text().includes('Личные шпаргалки'),
+      text().includes('Блоки роста мышц'),
     text().slice(-400),
   );
   check(
@@ -1280,7 +1394,7 @@ if (enableAll) {
   );
   check(
     'дополнительные разделы убраны в «Ещё»',
-    !['Зарубы', 'Дисциплина', 'Разряды', 'Лаборатория', 'Циклы', 'База знаний'].some((label) =>
+    !['Зарубы', 'Дисциплина', 'Разряды', 'Лаборатория', 'Циклы'].some((label) =>
       navLabels().some((item) => item.includes(label)),
     ),
     JSON.stringify(navLabels()),
@@ -1295,7 +1409,7 @@ if (enableAll) {
     });
     check(
       'меню «Ещё» показывает все включённые разделы',
-      ['Зарубы', 'Дисциплина', 'Разряды', 'Лаборатория', 'Циклы', 'База знаний'].every((label) => text().includes(label)),
+      ['Зарубы', 'Дисциплина', 'Разряды', 'Лаборатория', 'Циклы'].every((label) => text().includes(label)),
       text().slice(-260),
     );
     const closeMore = container.querySelector('[role="dialog"] [aria-label="Закрыть"]');
@@ -1336,75 +1450,189 @@ if (moreForBody) {
   }
 }
 
-// 4a-4. База знаний: открывается из «Ещё», поиск, редактор и примеры
-const moreForKnowledge = navButton('Ещё');
-if (moreForKnowledge) {
+// 4a-4. Заметки переехали в «Профиль → Заметки»: поиск, редактор и батч-проверка ИИ
+await clickNav('Профиль');
+const notesTabOpened = await clickProfileTab('notes');
+check(
+  'в профиле открывается вкладка «Заметки»',
+  notesTabOpened &&
+    !renderError &&
+    text().includes('Личные шпаргалки с источниками, проверкой ИИ и напоминаниями') &&
+    Boolean(container.querySelector('input[placeholder*="Поиск по заметкам"]')),
+  text().slice(0, 200),
+);
+check(
+  'в заметках есть батч-проверка ИИ: изменённые, все, выбранные',
+  Boolean(container.querySelector('#knowledge-batch-panel')) &&
+    Boolean(container.querySelector('#knowledge-verify-changed')) &&
+    Boolean(container.querySelector('#knowledge-verify-all')) &&
+    Boolean(container.querySelector('#knowledge-verify-selected')) &&
+    text().includes('Проверка заметок ИИ'),
+  text().slice(0, 280),
+);
+check(
+  'пустые заметки предлагают стартовые примеры',
+  text().includes('Пока нет заметок') && text().includes('Начать с примера'),
+  text().slice(-260),
+);
+const newNoteButton = buttons().find((el) => (el.textContent || '').trim() === 'Заметка');
+check('в заметках можно создать заметку', Boolean(newNoteButton));
+if (newNoteButton) {
   await act(async () => {
-    moreForKnowledge.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    newNoteButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   });
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await new Promise((resolve) => setTimeout(resolve, 140));
   });
-  const knowledgeEntry = [...container.querySelectorAll('[role="dialog"] button')].find((el) =>
-    (el.textContent || '').trim().startsWith('База знаний'),
+  const dialogTabs = [...container.querySelectorAll('[role="dialog"] button')].map((el) =>
+    (el.textContent || '').trim(),
   );
-  check('в меню «Ещё» есть раздел «База знаний»', Boolean(knowledgeEntry), text().slice(-220));
-  if (knowledgeEntry) {
+  check(
+    'редактор заметки открывается с текстом, привязкой и проверкой ИИ',
+    text().includes('Новая заметка') &&
+      text().includes('Текст заметки') &&
+      dialogTabs.includes('Текст') &&
+      dialogTabs.includes('Привязка') &&
+      dialogTabs.includes('Проверка ИИ'),
+    JSON.stringify(dialogTabs.slice(0, 12)),
+  );
+  check(
+    'в редакторе заметки нет вкладки источников',
+    dialogTabs.every((label) => label !== 'Источники'),
+  );
+  const cancelNote = buttons().find((el) => (el.textContent || '').trim() === 'Отмена');
+  if (cancelNote) {
     await act(async () => {
-      knowledgeEntry.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      cancelNote.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     });
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 240));
+      await new Promise((resolve) => setTimeout(resolve, 100));
     });
-    check(
-      'раздел «База знаний» открывается',
-      !renderError && text().includes('Заметки с источниками, статусом проверки'),
-      text().slice(0, 180),
+  }
+}
+const starterButton = buttons().find((el) =>
+  (el.textContent || '').includes('Сауна после лёгкой тренировки'),
+);
+check('пример заметки можно открыть', Boolean(starterButton));
+if (starterButton) {
+  await act(async () => {
+    starterButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 160));
+  });
+  const starterTextarea = container.querySelector('[role="dialog"] textarea');
+  check(
+    'пример открывается в редакторе с заполненным текстом',
+    text().includes('Новая заметка') &&
+      Boolean(starterTextarea) &&
+      String(starterTextarea?.value || '').includes('сауну'),
+    text().slice(-240),
+  );
+  const saveNoteButton = [...container.querySelectorAll('[role="dialog"] button')].find(
+    (el) => (el.textContent || '').trim() === 'Сохранить',
+  );
+  check('заметку-пример можно сохранить', Boolean(saveNoteButton));
+  if (saveNoteButton) {
+    await act(async () => {
+      saveNoteButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 220));
+    });
+  }
+}
+check(
+  'сохранённая заметка появилась в списке с чекбоксом выбора',
+  text().includes('Сауна после лёгкой тренировки') &&
+    Boolean(container.querySelector('input[type="checkbox"][aria-label*="Выбрать заметку"]')),
+  text().slice(-260),
+);
+const verifyAllButton = container.querySelector('#knowledge-verify-all');
+check(
+  'кнопка «Все» доступна, когда есть заметки',
+  Boolean(verifyAllButton) && verifyAllButton.disabled === false,
+  verifyAllButton ? String(verifyAllButton.disabled) : 'нет кнопки',
+);
+if (verifyAllButton && verifyAllButton.disabled === false) {
+  await act(async () => {
+    verifyAllButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+  const batchRequest = requests.find(
+    (r) => r.url === '/api/knowledge/verify-batch' && r.method === 'POST',
+  );
+  check(
+    'батч-проверка отправляет заметки на /api/knowledge/verify-batch',
+    Boolean(batchRequest) &&
+      String(batchRequest.body || '').includes('Сауна после лёгкой тренировки'),
+    batchRequest ? String(batchRequest.body).slice(0, 220) : 'нет запроса',
+  );
+  check(
+    'батч-проверка показывает итог и отметку «проверено»',
+    text().includes('Проверено 1 из 1.') && text().includes('проверено'),
+    text().slice(-300),
+  );
+
+  const noteCardButton = buttons().find((el) =>
+    (el.textContent || '').includes('Сауна после лёгкой тренировки'),
+  );
+  if (noteCardButton) {
+    await act(async () => {
+      noteCardButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 160));
+    });
+    const reviewTab = [...container.querySelectorAll('[role="dialog"] button')].find(
+      (el) => (el.textContent || '').trim() === 'Проверка ИИ',
     );
-    check(
-      'пустая база предлагает стартовые примеры',
-      text().includes('Пока нет заметок') && text().includes('Начать с примера'),
-      text().slice(-260),
-    );
-    check(
-      'в базе есть поиск по заметкам',
-      Boolean(container.querySelector('input[placeholder*="Поиск по заметкам"]')),
-    );
-    const newNoteButton = buttons().find((el) => (el.textContent || '').trim() === 'Заметка');
-    check('в базе можно создать заметку', Boolean(newNoteButton));
-    if (newNoteButton) {
+    check('у проверенной заметки открывается вкладка «Проверка ИИ»', Boolean(reviewTab));
+    if (reviewTab) {
       await act(async () => {
-        newNoteButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        reviewTab.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
       });
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 120));
       });
+      const dialog = container.querySelector('[role="dialog"]');
+      const dialogHtml = dialog ? dialog.innerHTML : '';
+      const dialogText = dialog ? dialog.textContent || '' : '';
       check(
-        'редактор заметки открывается',
-        text().includes('Новая заметка') && text().includes('Текст заметки'),
-        text().slice(-240),
+        'в разборе ИИ подтверждённый источник кликабелен с бейджем PubMed',
+        dialogText.includes('Дом-проверка: формулировки корректны.') &&
+          dialogText.includes('PubMed: баня и восстановление') &&
+          dialogText.includes('PubMed') &&
+          dialogHtml.includes('href="https://pubmed.ncbi.nlm.nih.gov/12345678/"'),
+        dialogText.slice(0, 260),
       );
       check(
-        'в редакторе есть вкладка проверки ИИ и источники',
-        text().includes('Проверка ИИ') && text().includes('Источники'),
+        'неподтверждённый источник помечен и не является ссылкой',
+        dialogText.includes('не подтверждён') && !dialogHtml.includes('https://example.com/fake'),
+        dialogText.slice(0, 380),
       );
-      const cancelNote = buttons().find((el) => (el.textContent || '').trim() === 'Отмена');
-      if (cancelNote) {
-        await act(async () => {
-          cancelNote.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-        });
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 100));
-        });
-      }
+      check(
+        'непроверенный источник помечен «не проверен»',
+        dialogText.includes('не проверен') && !dialogHtml.includes('https://example.com/unchecked'),
+      );
+    }
+    const closeReview = container.querySelector('[role="dialog"] [aria-label="Закрыть"]');
+    if (closeReview) {
+      await act(async () => {
+        closeReview.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      });
     }
   }
 }
 
-// 4a-5. Замеры тела переехали в «Профиль» → «Состав тела»
-await clickNav('Профиль');
-const bodyTabClicked = await clickByText('Состав тела');
-check('в профиле открывается вкладка «Состав тела»', bodyTabClicked);
+// 4a-5. Замеры тела переехали в «Профиль» → «Тело»
+const bodyTabClicked = await clickProfileTab('inbody');
+check('в профиле открывается вкладка «Тело»', bodyTabClicked);
 if (bodyTabClicked) {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 160));

@@ -449,9 +449,50 @@ check(
   'в базовом профиле нет вкладки «Друзья»',
   !basicProfileHtml.includes('Друзья'),
 );
+const profileTabsHtml = renderToString(
+  React.createElement(ProfileViewMod.ProfileView, propsFor({ initialTab: 'records' })),
+);
 check(
-  'в базовом профиле есть вкладка «Мои дисциплины»',
-  basicProfileHtml.includes('Мои дисциплины'),
+  'в профиле пять вкладок: параметры, рекорды, тело, заметки, настройки',
+  ['general', 'records', 'inbody', 'notes', 'settings'].every((id) =>
+    basicProfileHtml.includes(`id="profile-tab-${id}"`),
+  ) &&
+    basicProfileHtml.includes('Параметры') &&
+    basicProfileHtml.includes('Заметки') &&
+    basicProfileHtml.includes('Настройки') &&
+    basicProfileHtml.includes('grid-cols-5') &&
+    profileTabsHtml.includes('aria-selected="true"') &&
+    basicProfileHtml.includes('id="profile-disciplines-card"'),
+);
+check(
+  'у профиля нет старых разделов «Мои дисциплины» и «Награды»',
+  !basicProfileHtml.includes('Мои дисциплины') && !basicProfileHtml.includes('Награды'),
+);
+check(
+  'карточка направлений в «Параметрах» показывает 8 направлений',
+  basicProfileHtml.includes('Направления тренировок') &&
+    [
+      'powerlifting',
+      'streetlifting',
+      'bodybuilding',
+      'fitness',
+      'athletics',
+      'swimming',
+      'crossfit',
+      'combat',
+    ].every((id) => basicProfileHtml.includes(`id="discipline-toggle-${id}"`)),
+);
+const powerliftingToggleHtml =
+  basicProfileHtml.match(/<button[^>]*id="discipline-toggle-powerlifting"[^>]*>/)?.[0] || '';
+const streetliftingToggleHtml =
+  basicProfileHtml.match(/<button[^>]*id="discipline-toggle-streetlifting"[^>]*>/)?.[0] || '';
+check(
+  'последнее выбранное направление защищено от снятия',
+  /aria-pressed="true"/.test(powerliftingToggleHtml) &&
+    /\sdisabled=""/.test(powerliftingToggleHtml) &&
+    /aria-pressed="false"/.test(streetliftingToggleHtml) &&
+    !/\sdisabled=""/.test(streetliftingToggleHtml),
+  powerliftingToggleHtml,
 );
 const stepsProfileHtml = renderToString(
   React.createElement(
@@ -475,7 +516,6 @@ const advancedUser = {
     ranks: true,
     lab: true,
     periodization: true,
-    knowledge: true,
   },
 };
 const advancedProfileHtml = renderToString(
@@ -490,8 +530,8 @@ check(
     'Спортивные разряды',
     'Лаборатория привычек',
     'Циклы тренировок',
-    'База знаний',
-  ].every((label) => advancedProfileHtml.includes(label)),
+  ].every((label) => advancedProfileHtml.includes(label)) &&
+    !advancedProfileHtml.includes('База знаний'),
 );
 check(
   'расширенный профиль объясняет тумблеры',
@@ -500,10 +540,10 @@ check(
     advancedProfileHtml.includes('Блоки роста мышц'),
 );
 check(
-  'в расширенном профиле нет вкладки «Друзья», но есть «Мои дисциплины» и «Награды»',
+  'в расширенном профиле нет вкладок «Друзья», «Мои дисциплины» и «Награды»',
   !advancedProfileHtml.includes('Друзья') &&
-    advancedProfileHtml.includes('Мои дисциплины') &&
-    advancedProfileHtml.includes('Награды'),
+    !advancedProfileHtml.includes('Мои дисциплины') &&
+    !advancedProfileHtml.includes('Награды'),
 );
 
 // --- Замеры тела: профиль, анализ в «Прогрессе» и библиотека в «Тренировках» ---
@@ -676,16 +716,17 @@ const knowledgeHtml = renderToString(
     }),
   ),
 );
-check(
-  'экран «База знаний» показывает заголовок, поиск и разделы',
-  ['База знаний', 'Поиск по заметкам', 'Восстановление', 'Питание', 'Тренировки'].every((label) =>
-    knowledgeHtml.includes(label),
-  ),
-  knowledgeHtml.slice(0, 220),
-);
 // React SSR вставляет <!-- --> между текстовыми узлами, поэтому для проверок
 // склеиваем соседние куски текста.
 const knowledgePlain = knowledgeHtml.replace(/<!-- -->/g, '');
+check(
+  'экран «Заметки» показывает заголовок, поиск и разделы',
+  ['Заметки', 'Поиск по заметкам', 'Восстановление', 'Питание', 'Тренировки'].every((label) =>
+    knowledgeHtml.includes(label),
+  ) &&
+    !knowledgePlain.includes('База знаний'),
+  knowledgeHtml.slice(0, 220),
+);
 check(
   'заметка отображается с тегами, источником и проверкой',
   knowledgePlain.includes('Сауна после лёгкой тренировки') &&
@@ -700,8 +741,90 @@ check(
   knowledgeHtml.slice(-260),
 );
 check(
-  'внизу базы знаний есть дисклеймер',
+  'внизу заметок есть дисклеймер',
   knowledgeHtml.includes('образовательный инструмент') && knowledgeHtml.includes('проверяйте важные утверждения'),
+);
+check(
+  'в заметках есть батч-проверка ИИ: изменённые, все, выбранные',
+  knowledgeHtml.includes('id="knowledge-batch-panel"') &&
+    knowledgeHtml.includes('id="knowledge-verify-changed"') &&
+    knowledgeHtml.includes('id="knowledge-verify-all"') &&
+    knowledgeHtml.includes('id="knowledge-verify-selected"') &&
+    knowledgePlain.includes('Изменённые (0)') &&
+    knowledgePlain.includes('Все (1)') &&
+    knowledgePlain.includes('Выбранные (0)') &&
+    !knowledgeHtml.includes('id="knowledge-batch-cancel"'),
+  knowledgePlain.slice(1200, 1600),
+);
+check(
+  'у заметки есть чекбокс выбора для пакетной проверки',
+  /type="checkbox"[^>]*aria-label="Выбрать заметку: Сауна после лёгкой тренировки"/.test(knowledgeHtml),
+);
+const profileNotesHtml = renderToString(
+  React.createElement(
+    ProfileViewMod.ProfileView,
+    propsFor({
+      initialTab: 'notes',
+      knowledgeNotes: [knowledgeNote],
+      knowledgeReminders: [knowledgeReminder],
+      aiAvailable: true,
+    }),
+  ),
+);
+check(
+  'вкладка «Заметки» профиля встраивает заметки с батч-проверкой',
+  profileNotesHtml.includes('id="profile-tab-notes"') &&
+    profileNotesHtml.includes('id="knowledge-batch-panel"') &&
+    profileNotesHtml.includes('id="knowledge-verify-changed"') &&
+    profileNotesHtml.includes('Сауна после лёгкой тренировки'),
+  profileNotesHtml.slice(0, 200),
+);
+const profileNotesNoAiHtml = renderToString(
+  React.createElement(
+    ProfileViewMod.ProfileView,
+    propsFor({
+      initialTab: 'notes',
+      knowledgeNotes: [knowledgeNote],
+      aiAvailable: false,
+    }),
+  ),
+);
+check(
+  'при недоступном ИИ батч-проверка объясняет причину',
+  profileNotesNoAiHtml.includes('Проверка ИИ недоступна'),
+);
+
+// --- Разряды: релевантные направления и показ всех движений ---
+const SportsRanksMod = require_(path.join(outDir, 'components', 'SportsRanks.js'));
+const ranksSingleHtml = renderToString(
+  React.createElement(SportsRanksMod.SportsRanks, {
+    user: userStub,
+    onSetTargetRank: noop,
+  }),
+);
+check(
+  'разряды по умолчанию показывают движения выбранного направления',
+  ranksSingleHtml.includes('id="ranks-show-all"') &&
+    ranksSingleHtml.includes('Показать все') &&
+    ranksSingleHtml.includes('WRPF') &&
+    ranksSingleHtml.includes('Жим штанги лежа') &&
+    !ranksSingleHtml.includes('Плавание 50м') &&
+    !ranksSingleHtml.includes('Подтягивания с доп. весом'),
+  ranksSingleHtml.slice(0, 260),
+);
+const ranksStreetHtml = renderToString(
+  React.createElement(SportsRanksMod.SportsRanks, {
+    user: { ...userStub, selectedDisciplines: ['streetlifting'] },
+    onSetTargetRank: noop,
+  }),
+);
+check(
+  'смена направления меняет доступные федерации и движения',
+  ranksStreetHtml.includes('WSF') &&
+    ranksStreetHtml.includes('Подтягивания с доп. весом') &&
+    !ranksStreetHtml.includes('WRPF') &&
+    !ranksStreetHtml.includes('Жим штанги лежа'),
+  ranksStreetHtml.slice(0, 260),
 );
 
 // --- Микронутриенты: покрытие, группы, клетчатка и добавки ---

@@ -234,7 +234,7 @@ export function normalizeBodyProfile(raw: unknown): BodyProfile {
 
 /**
  * Профиль тела с подстановкой роста и пола из общего профиля пользователя.
- * Во вкладке «Состав тела» поля роста/пола не редактируются отдельно: если в
+ * Во вкладке «Тело» поля роста/пола не редактируются отдельно: если в
  * bodyProfile они не заданы, берём их из UserProfile.
  */
 export function effectiveBodyProfile(

@@ -177,7 +177,7 @@ export const GlobalAiChatModal: React.FC<GlobalAiChatModalProps> = ({
     setMessages(prev => [...prev, userMsg]);
     if (!textToSend) setInput('');
 
-    // База знаний: поиск и создание заметок без обращения к внешнему ИИ.
+    // Заметки: поиск и создание заметок без обращения к внешнему ИИ.
     const mentionsKnowledge = /(заметк|шпаргалк|баз[аеуы]\s+знаний|базы\s+знаний)/i.test(text);
     const createKnowledge = mentionsKnowledge && /(запиши|сохрани|добавь|зафиксируй|создай)/i.test(text);
 
@@ -217,7 +217,7 @@ export const GlobalAiChatModal: React.FC<GlobalAiChatModalProps> = ({
         {
           id: `ai_${Date.now()}`,
           sender: 'ai',
-          text: `Добавил черновик в базу знаний: «${note.title}».\n\nОткройте раздел «База знаний», чтобы уточнить текст, добавить источники и проверить утверждения ИИ.`,
+          text: `Добавил черновик в заметки: «${note.title}».\n\nОткройте «Профиль → Заметки», чтобы уточнить текст, добавить источники и проверить утверждения ИИ.`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ]);
@@ -241,8 +241,8 @@ export const GlobalAiChatModal: React.FC<GlobalAiChatModalProps> = ({
             id: `ai_${Date.now()}`,
             sender: 'ai',
             text: query
-              ? `В базе знаний пока нет заметок по запросу «${query}». Можете добавить: «запиши в базу знаний: …».`
-              : 'В базе знаний пока нет заметок. Начните с «запиши в базу знаний: …» или откройте раздел в «Ещё».',
+              ? `В заметках пока нет записей по запросу «${query}». Можете добавить: «запиши в заметки: …».`
+              : 'В заметках пока нет заметок. Начните с «запиши в заметки: …» или откройте «Профиль → Заметки».',
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           },
         ]);
@@ -260,7 +260,7 @@ export const GlobalAiChatModal: React.FC<GlobalAiChatModalProps> = ({
         {
           id: `ai_${Date.now()}`,
           sender: 'ai',
-          text: `Нашёл в базе знаний${query ? ` по запросу «${query}»` : ''}:\n\n${body}\n\nПолный текст и напоминания — в разделе «База знаний».`,
+          text: `Нашёл в заметках${query ? ` по запросу «${query}»` : ''}:\n\n${body}\n\nПолный текст и напоминания — в «Профиль → Заметки».`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ]);

@@ -36,6 +36,7 @@
     "test:progress": "node scripts/progress-test.mjs",
     "test:features": "node scripts/feature-test.mjs",
     "test:knowledge": "tsx scripts/knowledge-test.mjs",
+    "test:sources": "tsx scripts/source-verification-test.mjs",
     "test:micros": "node scripts/micronutrients-test.mjs",
     "test:deploy": "node scripts/live-check.mjs",
     "test:live": "node scripts/live-e2e.mjs",

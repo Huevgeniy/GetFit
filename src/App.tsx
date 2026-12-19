@@ -39,9 +39,6 @@ const ResearchLabView = lazy(() =>
 const PeriodizationView = lazy(() =>
   import('./components/PeriodizationView').then(m => ({ default: m.PeriodizationView })),
 );
-const KnowledgeBaseView = lazy(() =>
-  import('./components/KnowledgeBaseView').then(m => ({ default: m.KnowledgeBaseView })),
-);
 const AiSettingsModal = lazy(() =>
   import('./components/AiSettingsModal').then(m => ({ default: m.AiSettingsModal })),
 );
@@ -371,7 +368,7 @@ export default function App() {
     }
   });
 
-  // База знаний и напоминания. Заметки живут отдельно от профиля, чтобы
+  // Заметки и напоминания. Заметки хранятся отдельно от профиля, чтобы
   // облачный слепок не разрастался внутри user и их можно было выгружать.
   const [knowledgeNotes, setKnowledgeNotes] = useState<KnowledgeNote[]>(() => {
     try {
@@ -458,7 +455,9 @@ export default function App() {
   /** Прямой переход в «Режим» на нужную под-вкладку (еда, нутриенты, сон). */
   const [nutritionRequest, setNutritionRequest] = useState<NutritionOpenRequest | null>(null);
   /** Прямой переход в профиль: например, к форме InBody из «Прогресса». */
-  const [profileInitialTab, setProfileInitialTab] = useState<'general' | 'inbody' | 'settings'>('general');
+  const [profileInitialTab, setProfileInitialTab] = useState<
+    'general' | 'records' | 'inbody' | 'notes' | 'settings'
+  >('general');
   const [profileScrollTarget, setProfileScrollTarget] = useState<string | null>(null);
   const [profileFocusNonce, setProfileFocusNonce] = useState(0);
 
@@ -481,7 +480,6 @@ export default function App() {
     if (features.ranks) base.push('ranks');
     if (features.lab) base.push('lab');
     if (features.periodization) base.push('periodization');
-    if (features.knowledge) base.push('knowledge');
     if (!base.includes(currentTab)) {
       setCurrentTab('today');
     }
@@ -567,14 +565,13 @@ export default function App() {
     localStorage.setItem(KNOWLEDGE_REMINDERS_STORAGE_KEY, JSON.stringify(knowledgeReminders));
   }, [knowledgeReminders]);
 
-  /** Тик для напоминаний базы знаний: проверяем раз в минуту, без фоновых таймеров. */
+  /** Тик для напоминаний заметок: проверяем раз в минуту, без фоновых таймеров. */
   const [knowledgeClock, setKnowledgeClock] = useState(() => new Date());
 
   useEffect(() => {
-    if (!features.knowledge) return;
     const timer = window.setInterval(() => setKnowledgeClock(new Date()), 60_000);
     return () => window.clearInterval(timer);
-  }, [features.knowledge]);
+  }, []);
 
   /* ---------------- Синхронизация с облаком ---------------- */
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'offline' | 'local'>('idle');
@@ -1206,16 +1203,6 @@ export default function App() {
           disciplineEvents: [event, ...(prev.disciplineEvents || [])].slice(0, 300),
         };
       });
-    }
-
-    // Unlock achievement if 100+ kg reached
-    const benchEx = record.exercises?.find(e => e?.name && e.name.toLowerCase().includes('жим'));
-    if (benchEx && (benchEx.best1RM ?? 0) >= 100) {
-      setAchievements(prev =>
-        prev.map(a =>
-          a.id === 'ach_1' ? { ...a, unlocked: true, unlockedDate: 'Сегодня' } : a
-        )
-      );
     }
 
     // Показываем свежую точку в графиках внутри «Тренировок»
@@ -2133,8 +2120,11 @@ export default function App() {
     setCurrentTab('nutrition');
   };
 
-  /** Переход в профиль на конкретную вкладку (например, «Состав тела» или «Настройки»). */
-  const openProfileAt = (tab: 'general' | 'inbody' | 'settings', options?: { scrollTo?: string }) => {
+  /** Переход в профиль на конкретную вкладку (например, «Заметки» или «Настройки»). */
+  const openProfileAt = (
+    tab: 'general' | 'records' | 'inbody' | 'notes' | 'settings',
+    options?: { scrollTo?: string },
+  ) => {
     setProfileInitialTab(tab);
     setProfileScrollTarget(options?.scrollTo ?? null);
     setProfileFocusNonce((nonce) => nonce + 1);
@@ -2237,10 +2227,6 @@ export default function App() {
       disciplineScore: Math.min(100, prev.disciplineScore + 2),
       longestStreak: Math.max(prev.longestStreak, prev.streakDays + 1),
     }));
-
-    if (exercise.toLowerCase().includes('жим') && weight >= 100) {
-      setAchievements(prev => prev.map(a => a.id === 'ach_1' ? { ...a, unlocked: true, unlockedDate: 'Сегодня' } : a));
-    }
   };
 
   /** Добавляет завершённую тренировку цикла в историю и двигает дисциплину. */
@@ -2469,7 +2455,6 @@ export default function App() {
   }, []);
 
   const globalKnowledgeDue = useMemo(() => {
-    if (!features.knowledge) return [];
     let ack: Record<string, string> = {};
     try {
       ack = JSON.parse(localStorage.getItem('getfit_knowledge_reminder_ack') || '{}') || {};
@@ -2480,7 +2465,7 @@ export default function App() {
     return getDueKnowledgeReminders(knowledgeNotes, knowledgeReminders, knowledgeClock).filter(
       item => ack[item.key] !== today,
     );
-  }, [features.knowledge, knowledgeNotes, knowledgeReminders, knowledgeClock]);
+  }, [knowledgeNotes, knowledgeReminders, knowledgeClock]);
 
   const dismissGlobalKnowledgeDue = (key: string) => {
     try {
@@ -2562,7 +2547,7 @@ export default function App() {
 
         {/* Main Tab Content */}
         <main className="flex-1 px-3 pt-3 pb-12 overflow-y-auto">
-          {currentTab !== 'knowledge' && globalKnowledgeDue.length > 0 ? (
+          {currentTab !== 'profile' && globalKnowledgeDue.length > 0 ? (
             <div className="mb-3 space-y-1.5">
               {globalKnowledgeDue.slice(0, 2).map(item => (
                 <div
@@ -2574,11 +2559,11 @@ export default function App() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setCurrentTab('knowledge')}
+                    onClick={() => openProfileAt('notes')}
                     className="min-w-0 flex-1 text-left"
                   >
                     <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                      Напоминание из базы знаний
+                      Напоминание из заметок
                     </div>
                     <div className="truncate text-[11px] font-semibold text-slate-100">{item.note.title}</div>
                     <div className="line-clamp-1 text-[10px] text-slate-400">{item.note.content}</div>
@@ -2615,7 +2600,7 @@ export default function App() {
                     key={note.id}
                     type="button"
                     onClick={() => {
-                      setCurrentTab('knowledge');
+                      openProfileAt('notes');
                       setPostWorkoutNotes([]);
                     }}
                     className="block w-full rounded-lg px-1 py-0.5 text-left hover:bg-cyan-500/10"
@@ -2628,12 +2613,12 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setCurrentTab('knowledge');
+                  openProfileAt('notes');
                   setPostWorkoutNotes([]);
                 }}
                 className="mt-1.5 text-[10px] font-bold text-cyan-300 hover:text-cyan-200"
               >
-                Открыть базу знаний →
+                Открыть заметки →
               </button>
             </div>
           ) : null}
@@ -2689,7 +2674,7 @@ export default function App() {
                   onUpdateMarathons={setMarathons}
                   knowledgeNotes={knowledgeNotes}
                   knowledgeReminders={knowledgeReminders}
-                  onOpenKnowledge={features.knowledge ? () => setCurrentTab('knowledge') : undefined}
+                  onOpenKnowledge={() => openProfileAt('notes')}
                   openProgressSignal={progressOpenSignal}
                   personalRecords={personalRecords}
                   onAddManualWorkout={handleAddManualWorkout}
@@ -2794,25 +2779,9 @@ export default function App() {
                 />
               )}
 
-              {currentTab === 'knowledge' && features.knowledge && (
-                <KnowledgeBaseView
-                  notes={knowledgeNotes}
-                  reminders={knowledgeReminders}
-                  onChangeNotes={setKnowledgeNotes}
-                  onChangeReminders={setKnowledgeReminders}
-                  linkedExercises={knowledgeLinkedExercises}
-                  linkedCycles={knowledgeLinkedCycles}
-                  onAskAi={(prompt) => {
-                    setGlobalAiPrompt(prompt);
-                    setIsGlobalAiChatOpen(true);
-                  }}
-                />
-              )}
-
               {currentTab === 'profile' && (
                 <ProfileView
                   user={user}
-                  achievements={achievements}
                   personalRecords={personalRecords}
                   progressVariants={progressVariants}
                   onUpdateUser={updated =>
@@ -2845,6 +2814,20 @@ export default function App() {
                   initialTab={profileInitialTab}
                   scrollTarget={profileScrollTarget}
                   focusNonce={profileFocusNonce}
+                  knowledgeNotes={knowledgeNotes}
+                  knowledgeReminders={knowledgeReminders}
+                  onChangeKnowledgeNotes={setKnowledgeNotes}
+                  onChangeKnowledgeReminders={setKnowledgeReminders}
+                  linkedExercises={knowledgeLinkedExercises}
+                  linkedCycles={knowledgeLinkedCycles}
+                  onAskAi={(prompt) => {
+                    setGlobalAiPrompt(prompt);
+                    setIsGlobalAiChatOpen(true);
+                  }}
+                  aiAvailable={
+                    !aiProviders ||
+                    Boolean(aiProviders.groq || aiProviders.gemini || aiProviders.deepseek)
+                  }
                 />
               )}
             </>

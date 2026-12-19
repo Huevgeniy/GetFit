@@ -96,9 +96,9 @@ interface ProgressChartsProps {
   onOpenWorkout?: (workoutId: string) => void;
   /** Правка тела: свои метрики и значения. */
   onUpdateUser?: (updated: Partial<UserProfile>) => void;
-  /** Переход в профиль на вкладку «Состав тела» для замеров и веса. */
+  /** Переход в профиль на вкладку «Тело» для замеров и веса. */
   onOpenBody?: () => void;
-  /** Переход в профиль на вкладку «Состав тела» для нового InBody. */
+  /** Переход в профиль на вкладку «Тело» для нового InBody. */
   onOpenInBody?: () => void;
   /** Переход в профиль к форме рекорда. */
   onOpenProfileRecords?: () => void;
@@ -403,7 +403,7 @@ const RecordValueCard: React.FC<{
 
 const BODY_GROUPS: Array<{ id: BodyProgressGroup; label: string; hint: string }> = [
   { id: 'composition', label: 'Масса и состав', hint: 'InBody и вес тела' },
-  { id: 'measurements', label: 'Замеры', hint: 'Обхваты из «Профиля» → «Состав тела»' },
+  { id: 'measurements', label: 'Замеры', hint: 'Обхваты из «Профиля» → «Тело»' },
   { id: 'custom', label: 'Другое', hint: 'Свои показатели' },
 ];
 
@@ -957,7 +957,7 @@ export const ProgressCharts: React.FC<ProgressChartsProps> = ({
     }
     setAiNotice({
       kind: 'body',
-      text: 'Замеры, вес и состав тела InBody вносятся в «Профиль» → «Состав тела». Данные проверяются перед сохранением.',
+      text: 'Замеры, вес и состав тела InBody вносятся в «Профиль» → «Тело». Данные проверяются перед сохранением.',
     });
   };
 

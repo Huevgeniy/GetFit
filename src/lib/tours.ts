@@ -17,8 +17,7 @@ export type SectionTourId =
   | 'discipline'
   | 'ranks'
   | 'lab'
-  | 'periodization'
-  | 'knowledge';
+  | 'periodization';
 export type TourId = 'main' | SectionTourId;
 
 export interface TourStep {
@@ -45,7 +44,6 @@ export const SECTION_TOUR_IDS: SectionTourId[] = [
   'ranks',
   'lab',
   'periodization',
-  'knowledge',
 ];
 
 const storage = (): Storage | null => {
@@ -132,7 +130,6 @@ const FEATURE_PLACEMENT: Record<SectionTourId, string> = {
   ranks: '«Ещё» → «Разряды»',
   lab: '«Ещё» → «Лаборатория»',
   periodization: '«Ещё» → «Циклы»',
-  knowledge: '«Ещё» → «База знаний»',
 };
 
 const FEATURE_LABEL: Record<SectionTourId, string> = {
@@ -141,7 +138,6 @@ const FEATURE_LABEL: Record<SectionTourId, string> = {
   ranks: 'Спортивные разряды',
   lab: 'Лаборатория',
   periodization: 'Циклы тренировок',
-  knowledge: 'База знаний',
 };
 
 const enabledSections = (features?: FeatureFlags): SectionTourId[] =>
@@ -275,11 +271,11 @@ export function buildMainTourSteps(features?: FeatureFlags): TourStep[] {
       target: '#tour-profile-card',
       title: 'Профиль и настройки',
       description:
-        'В профиле — вес, цель, рекорды, спортивные дисциплины и состав тела InBody. Рядом «Настройки»: ИИ, напоминания, режим и резервная копия.',
+        'В профиле — параметры и выбранные направления тренировок, рекорды, состав тела InBody и заметки. Рядом «Настройки»: ИИ, напоминания, режим и резервная копия.',
       bullets: [
-        'Заполните вес, рост и возраст — от них считаются нормы',
-        'Состав тела InBody, замеры и графики — на вкладке «Состав тела»',
-        'Резервная копия всегда под рукой',
+        'Параметры: вес, цель, шаги и направления тренировок — от них зависят разряды и советы ИИ',
+        '«Тело» — InBody, замеры и графики',
+        '«Заметки» — личные шпаргалки с проверкой ИИ и напоминаниями',
       ],
     },
     ...placementStep,
@@ -539,47 +535,6 @@ const SECTION_TOURS: Record<SectionTourId, TourStep[]> = {
       ],
     },
   ],
-  knowledge: [
-    {
-      id: 'knowledge-intro',
-      tab: 'knowledge',
-      target: '#tour-knowledge-header',
-      title: 'База знаний',
-      description:
-        'Личные заметки по тренировкам, питанию и восстановлению. Это не чат: вы решаете, что сохранить, а ИИ помогает проверить формулировки и найти источники.',
-      bullets: [
-        'Заметка хранит текст, теги и ссылки на упражнения или циклы',
-        'Статус показывает, проверена ли заметка и чем',
-        'Напоминания возвращают к теме в нужный день',
-      ],
-    },
-    {
-      id: 'knowledge-filters',
-      tab: 'knowledge',
-      target: '#tour-knowledge-filters',
-      title: 'Поиск и статусы',
-      description:
-        'Ищите по тексту, тегам и источникам. Категории и статус помогают отделить проверенное от черновиков и вопросов.',
-      bullets: [
-        'Архив убирает заметку из основного списка, не удаляя её',
-        'Статус «вопрос» — то, что стоит уточнить позже',
-        'Теги связывают заметки между разделами',
-      ],
-    },
-    {
-      id: 'knowledge-notes',
-      tab: 'knowledge',
-      target: '#tour-knowledge-list',
-      title: 'Заметки и напоминания',
-      description:
-        'В карточке заметки — источник, статус проверки и напоминания. ИИ разбирает утверждения по одному и не перезаписывает оригинал без подтверждения.',
-      bullets: [
-        'Проверка ИИ показывает вердикт по каждому утверждению',
-        'История ревизий позволяет откатить правку',
-        'Напоминание можно привязать к тренировке до или после',
-      ],
-    },
-  ],
 };
 
 export function buildSectionTour(tourId: SectionTourId): TourStep[] {
@@ -597,8 +552,6 @@ export function sectionForTab(tab: NavTab): SectionTourId | null {
       return 'lab';
     case 'periodization':
       return 'periodization';
-    case 'knowledge':
-      return 'knowledge';
     default:
       return null;
   }

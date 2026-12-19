@@ -234,6 +234,194 @@ check(
 );
 
 /* ------------------------------------------------------------------ */
+/* 5b. Батч-проверка заметок и честные ссылки                          */
+/* ------------------------------------------------------------------ */
+
+check('лимит пакетной проверки — 5 заметок', kb.KNOWLEDGE_VERIFY_BATCH_LIMIT === 5);
+
+const tOld = '2026-03-10T09:00:00.000Z';
+const tNew = '2026-03-10T11:00:00.000Z';
+const noteNever = { ...searchNote, id: 'n_never', lastVerifiedAt: undefined, updatedAt: tOld, archived: false };
+const noteChanged = { ...searchNote, id: 'n_changed', lastVerifiedAt: tOld, updatedAt: tNew, archived: false };
+const noteFresh = { ...searchNote, id: 'n_fresh', lastVerifiedAt: tNew, updatedAt: tOld, archived: false };
+const archivedChanged = { ...searchNote, id: 'n_arch_changed', lastVerifiedAt: tOld, updatedAt: tNew, archived: true };
+check(
+  'изменённой считается непроверенная или правленая после проверки заметка',
+  kb.needsKnowledgeVerification(noteNever) === true &&
+    kb.needsKnowledgeVerification(noteChanged) === true &&
+    kb.needsKnowledgeVerification(noteFresh) === false,
+);
+const changedList = kb.changedKnowledgeNotes([noteNever, noteChanged, noteFresh, archivedChanged]);
+check(
+  'changedKnowledgeNotes исключает свежие и архивные',
+  changedList.length === 2 &&
+    changedList.some((item) => item.id === 'n_never') &&
+    changedList.some((item) => item.id === 'n_changed'),
+  changedList.map((item) => item.id).join(','),
+);
+
+const chunks = kb.chunkKnowledgeBatch(Array.from({ length: 12 }, (_, index) => index));
+check(
+  'батч режется на последовательные чанки до 5',
+  chunks.length === 3 &&
+    chunks[0].length === 5 &&
+    chunks[1].length === 5 &&
+    chunks[2].length === 2 &&
+    chunks[2][0] === 10,
+  JSON.stringify(chunks.map((chunk) => chunk.length)),
+);
+check('chunkKnowledgeBatch не превышает лимит даже при большом размере', kb.chunkKnowledgeBatch([1, 2, 3, 4, 5, 6], 99).length === 2);
+
+const batchPayload = kb.buildBatchVerificationPayload([noteChanged, noteFresh]);
+check(
+  'payload батча содержит id и поля заметки',
+  batchPayload.notes.length === 2 &&
+    batchPayload.notes[0].id === 'n_changed' &&
+    batchPayload.notes[0].title === 'Сауна после тренировки' &&
+    batchPayload.notes[0].content === 'Нужно ещё воды' &&
+    batchPayload.notes[0].category === 'recovery' &&
+    batchPayload.notes[0].tags.includes('вода'),
+  JSON.stringify(batchPayload.notes[0]),
+);
+check(
+  'payload ограничен пятью заметками',
+  kb.buildBatchVerificationPayload(
+    Array.from({ length: 7 }, (_, index) => ({ ...noteChanged, id: `n_${index}` })),
+  ).notes.length === 5,
+);
+
+const normalizedBatch = kb.normalizeBatchVerificationResponse({
+  results: [
+    {
+      id: 'n1',
+      ok: true,
+      review: {
+        mode: 'retrieval',
+        aiProvider: 'deepseek',
+        summary: 'Формулировки корректны.',
+        claims: [
+          {
+            quote: 'Цитата',
+            verdict: 'supported',
+            evidenceLevel: 'high',
+            sources: [
+              {
+                title: 'PubMed',
+                url: 'https://pubmed.ncbi.nlm.nih.gov/12345678/',
+                pmid: '12345678',
+                verified: true,
+                verifiedBy: 'pubmed',
+                verifiedAt: tNew,
+              },
+              {
+                title: 'Неподтверждённая ссылка',
+                url: 'https://fake.example/article',
+                verified: false,
+                verificationNote: 'Не найдено',
+              },
+            ],
+          },
+        ],
+      },
+    },
+    { id: 'n2', ok: false, error: 'ai_unavailable', message: 'Нет ключа' },
+    { id: 'n3', ok: true, review: null, message: 'Пусто' },
+    { id: '', ok: true, summary: 'Без id' },
+  ],
+});
+check(
+  'батч-ответ разбирает успешный разбор и источники',
+  normalizedBatch.length === 3 &&
+    normalizedBatch[0].id === 'n1' &&
+    normalizedBatch[0].ok === true &&
+    normalizedBatch[0].review?.mode === 'retrieval' &&
+    normalizedBatch[0].review?.provider === 'deepseek' &&
+    normalizedBatch[0].review?.claims[0]?.sources[0]?.verified === true &&
+    normalizedBatch[0].review?.claims[0]?.sources[0]?.verifiedBy === 'pubmed' &&
+    normalizedBatch[0].review?.claims[0]?.sources[1]?.verified === false,
+  JSON.stringify(normalizedBatch[0]).slice(0, 240),
+);
+check(
+  'ошибка батча сохраняет код и сообщение',
+  normalizedBatch[1].ok === false &&
+    normalizedBatch[1].error === 'ai_unavailable' &&
+    normalizedBatch[1].message === 'Нет ключа',
+);
+check(
+  'ok без review превращается в ошибку',
+  normalizedBatch[2].ok === false && normalizedBatch[2].error === 'bad_ai_response',
+);
+check('пустой ответ батча не падает', kb.normalizeBatchVerificationResponse(null).length === 0);
+
+const reviewedAt = '2026-03-10T12:00:00.000Z';
+const batchCleanReview = {
+  id: 'rev_clean',
+  createdAt: reviewedAt,
+  mode: 'retrieval',
+  provider: 'test',
+  summary: 'Хорошо',
+  claims: [
+    {
+      id: 'claim_clean',
+      quote: 'Цитата',
+      verdict: 'supported',
+      evidenceLevel: 'high',
+      explanation: '',
+      sources: [],
+    },
+  ],
+};
+const appliedNote = kb.applyKnowledgeVerification(noteChanged, batchCleanReview);
+check(
+  'применение проверки обновляет разбор, дату и статус',
+  appliedNote.aiReview === batchCleanReview &&
+    appliedNote.lastVerifiedAt === reviewedAt &&
+    appliedNote.status === 'ai_checked',
+  `${appliedNote.status} / ${appliedNote.lastVerifiedAt}`,
+);
+const concernApplied = kb.applyKnowledgeVerification(noteChanged, {
+  ...batchCleanReview,
+  claims: [{ ...batchCleanReview.claims[0], verdict: 'mixed' }],
+});
+check('проверка с замечанием ставит статус needs_review', concernApplied.status === 'needs_review', concernApplied.status);
+
+const sanitizedSources = kb.sanitizeSources([
+  {
+    title: 'PubMed',
+    url: 'https://pubmed.ncbi.nlm.nih.gov/12345678/',
+    pmid: '12345678',
+    doi: '10.1000/abc.123',
+    verified: true,
+    verifiedBy: 'pubmed',
+    verifiedAt: tNew,
+    verificationNote: 'Подтверждено в PubMed',
+  },
+  {
+    title: 'Фейк',
+    url: 'javascript:alert(1)',
+    pmid: 'abc',
+    doi: 'bad',
+    verified: false,
+    verifiedBy: 'pubmed',
+  },
+]);
+check(
+  'sanitizeSources сохраняет бейдж подтверждённого источника и чистит неподтверждённый',
+  sanitizedSources[0]?.verified === true &&
+    sanitizedSources[0]?.verifiedBy === 'pubmed' &&
+    sanitizedSources[0]?.url === 'https://pubmed.ncbi.nlm.nih.gov/12345678/' &&
+    sanitizedSources[0]?.pmid === '12345678' &&
+    sanitizedSources[0]?.doi === '10.1000/abc.123' &&
+    sanitizedSources[0]?.verificationNote === 'Подтверждено в PubMed' &&
+    sanitizedSources[1]?.verified === false &&
+    sanitizedSources[1]?.verifiedBy === undefined &&
+    sanitizedSources[1]?.url === undefined &&
+    sanitizedSources[1]?.pmid === undefined &&
+    sanitizedSources[1]?.doi === undefined,
+  JSON.stringify(sanitizedSources),
+);
+
+/* ------------------------------------------------------------------ */
 /* 6. Telegram: поиск и черновики                                      */
 /* ------------------------------------------------------------------ */
 

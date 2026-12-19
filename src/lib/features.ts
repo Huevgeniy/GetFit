@@ -7,7 +7,7 @@ import { UserProfile } from '../types';
  * включает сам пользователь в настройках — так приложение не выглядит
  * перегруженным для тех, кому нужен простой дневник.
  */
-export type FeatureKey = 'marathons' | 'battles' | 'discipline' | 'ranks' | 'lab' | 'periodization' | 'knowledge';
+export type FeatureKey = 'marathons' | 'battles' | 'discipline' | 'ranks' | 'lab' | 'periodization';
 
 export type FeatureFlags = Record<FeatureKey, boolean>;
 
@@ -46,8 +46,8 @@ export const FEATURES: FeatureInfo[] = [
     tabLabel: 'Дисциплина',
     description: 'Очки за выполненные тренировки и штрафные задания за пропуски.',
     details:
-      'Появится вкладка «Дисциплина»: календарь обязательств, штрафы за пропуск, переносы и задания, которые возвращают очки. В профиле откроется раздел «Награды».',
-    where: 'Ещё → Дисциплина и Профиль → Награды',
+      'Появится вкладка «Дисциплина»: календарь обязательств, штрафы за пропуск, переносы и задания, которые возвращают очки.',
+    where: 'Ещё → Дисциплина',
   },
   {
     key: 'ranks',
@@ -76,15 +76,6 @@ export const FEATURES: FeatureInfo[] = [
       'Появится вкладка «Циклы»: тренировки группируются в блоки, видно общий вес, среднюю тяжесть подходов и рекомендацию, когда переходить к следующему циклу.',
     where: 'Ещё → Циклы',
   },
-  {
-    key: 'knowledge',
-    label: 'База знаний',
-    tabLabel: 'База знаний',
-    description: 'Личные шпаргалки по тренировкам, питанию и восстановлению с проверкой ИИ.',
-    details:
-      'Под кнопкой «Ещё» появится «База знаний»: заметки с категориями, тегами, источниками и историей изменений. ИИ разбирает утверждения по уровню доказательности, а по заметкам можно настроить напоминания.',
-    where: 'Ещё → База знаний',
-  },
 ];
 
 export const DEFAULT_FEATURES: FeatureFlags = {
@@ -94,7 +85,6 @@ export const DEFAULT_FEATURES: FeatureFlags = {
   ranks: false,
   lab: false,
   periodization: false,
-  knowledge: false,
 };
 
 export const ALL_FEATURES_ON: FeatureFlags = {
@@ -104,7 +94,6 @@ export const ALL_FEATURES_ON: FeatureFlags = {
   ranks: true,
   lab: true,
   periodization: true,
-  knowledge: true,
 };
 
 export function isAdvancedMode(user?: UserProfile | null): boolean {

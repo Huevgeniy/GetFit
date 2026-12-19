@@ -9,7 +9,6 @@ import {
   User,
   Layers,
   Swords,
-  BookOpen,
   MoreHorizontal,
   X,
 } from 'lucide-react';
@@ -25,7 +24,6 @@ export type NavTab =
   | 'periodization'
   | 'ranks'
   | 'discipline'
-  | 'knowledge'
   | 'profile'
   | 'battles';
 
@@ -95,16 +93,6 @@ export const Navigation: React.FC<NavigationProps> = ({
       : []),
     ...(features?.ranks
       ? [{ id: 'ranks' as NavTab, label: 'Разряды', icon: Award, description: featureDescription('ranks') }]
-      : []),
-    ...(features?.knowledge
-      ? [
-          {
-            id: 'knowledge' as NavTab,
-            label: 'База знаний',
-            icon: BookOpen,
-            description: featureDescription('knowledge'),
-          },
-        ]
       : []),
     ...(features?.lab
       ? [{ id: 'lab' as NavTab, label: 'Лаборатория', icon: FlaskConical, description: featureDescription('lab') }]

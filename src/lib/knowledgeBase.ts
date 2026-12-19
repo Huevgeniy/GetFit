@@ -162,19 +162,28 @@ export function sanitizeSources(sources: unknown): KnowledgeSource[] {
       const title = String(source.title || '').trim();
       if (!title) return null;
       const evidence = String(source.evidenceLevel || 'unverified') as KnowledgeEvidenceLevel;
-      // Ссылки принимаем только http(s): javascript:/data: в базе знаний не нужны.
+      // Ссылки принимаем только http(s): javascript:/data: в заметках не нужны.
       const rawUrl = String(source.url || '').trim();
       const rawPmid = String(source.pmid || '').trim();
       const rawDoi = String(source.doi || '').trim();
+      const verifiedBy =
+        source.verifiedBy === 'pubmed' || source.verifiedBy === 'crossref'
+          ? source.verifiedBy
+          : undefined;
+      const verifiedAt = source.verifiedAt ? String(source.verifiedAt).trim() : '';
       return {
         id: source.id || knowledgeId('src'),
         title,
         url: /^https?:\/\/[^\s]+$/i.test(rawUrl) ? rawUrl : undefined,
         pmid: /^\d{4,9}$/.test(rawPmid) ? rawPmid : undefined,
-        doi: /^10\.\d{4,9}\/\S{3,200}$/i.test(rawDoi) ? rawDoi : undefined,
+        doi: /^10\.\d{4,9}\/\S{3,200}$/i.test(rawDoi) ? rawDoi.slice(0, 160) : undefined,
         year: String(source.year || '').trim() || undefined,
         evidenceLevel: isEvidenceLevel(evidence) ? evidence : 'unverified',
         note: String(source.note || '').trim() || undefined,
+        verified: typeof source.verified === 'boolean' ? source.verified : undefined,
+        verifiedBy: verifiedBy && (source.verified !== false) ? verifiedBy : undefined,
+        verifiedAt: verifiedAt || undefined,
+        verificationNote: String(source.verificationNote || '').trim().slice(0, 400) || undefined,
       };
     })
     .filter((source): source is KnowledgeSource => Boolean(source))
@@ -570,6 +579,96 @@ export function workoutChecklist(notes: KnowledgeNote[], reminders: KnowledgeRem
 }
 
 /* ------------------------------------------------------------------ */
+/* Батч-проверка заметок                                               */
+/* ------------------------------------------------------------------ */
+
+export const KNOWLEDGE_VERIFY_BATCH_LIMIT = 5;
+
+/** Заметка менялась после последней проверки ИИ (или её ещё не проверяли). */
+export function needsKnowledgeVerification(
+  note: Pick<KnowledgeNote, 'lastVerifiedAt' | 'updatedAt'>,
+): boolean {
+  if (!note.lastVerifiedAt) return true;
+  const verified = Date.parse(note.lastVerifiedAt);
+  if (!Number.isFinite(verified)) return true;
+  const updated = Date.parse(note.updatedAt || '');
+  if (!Number.isFinite(updated)) return false;
+  return updated > verified;
+}
+
+export function changedKnowledgeNotes(notes: KnowledgeNote[]): KnowledgeNote[] {
+  return notes.filter((note) => !note.archived && needsKnowledgeVerification(note));
+}
+
+export function chunkKnowledgeBatch<T>(items: T[], size = KNOWLEDGE_VERIFY_BATCH_LIMIT): T[][] {
+  const limit = Math.max(1, Math.min(KNOWLEDGE_VERIFY_BATCH_LIMIT, Math.floor(size) || KNOWLEDGE_VERIFY_BATCH_LIMIT));
+  const chunks: T[][] = [];
+  for (let index = 0; index < items.length; index += limit) {
+    chunks.push(items.slice(index, index + limit));
+  }
+  return chunks;
+}
+
+export function buildBatchVerificationPayload(notes: KnowledgeNote[]) {
+  return {
+    notes: notes.slice(0, KNOWLEDGE_VERIFY_BATCH_LIMIT).map((note) => ({
+      id: note.id,
+      ...buildVerificationPayload(note),
+    })),
+  };
+}
+
+export interface KnowledgeBatchVerifyResult {
+  id: string;
+  ok: boolean;
+  review?: KnowledgeAiReview;
+  error?: string;
+  message?: string;
+}
+
+export function normalizeBatchVerificationResponse(raw: any): KnowledgeBatchVerifyResult[] {
+  const results = Array.isArray(raw?.results) ? raw.results : [];
+  return results
+    .map((entry: any): KnowledgeBatchVerifyResult | null => {
+      const id = String(entry?.id || '').trim();
+      if (!id) return null;
+      if (entry?.ok) {
+        const review = normalizeAiReviewResponse(
+          entry.review ?? entry,
+          entry.review?.aiProvider || entry.review?.provider || entry.aiProvider,
+        );
+        if (review) return { id, ok: true, review };
+        return {
+          id,
+          ok: false,
+          error: 'bad_ai_response',
+          message: String(entry?.message || 'ИИ вернул ответ в неожиданном формате.'),
+        };
+      }
+      return {
+        id,
+        ok: false,
+        error: String(entry?.error || 'verify_failed'),
+        message: String(entry?.message || 'Не удалось проверить заметку.'),
+      };
+    })
+    .filter((entry: KnowledgeBatchVerifyResult | null): entry is KnowledgeBatchVerifyResult => Boolean(entry));
+}
+
+/** Применяет успешный разбор к заметке, отмечая время проверки. */
+export function applyKnowledgeVerification(
+  note: KnowledgeNote,
+  review: KnowledgeAiReview,
+): KnowledgeNote {
+  return {
+    ...note,
+    aiReview: review,
+    lastVerifiedAt: review.createdAt,
+    status: reviewHasConcerns(review) ? 'needs_review' : 'ai_checked',
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /* Проверка ИИ: нормализация ответа сервера                            */
 /* ------------------------------------------------------------------ */
 
@@ -612,7 +711,7 @@ export function normalizeAiReviewResponse(raw: any, provider?: string): Knowledg
     id: knowledgeId('review'),
     createdAt: new Date().toISOString(),
     mode: raw.mode === 'retrieval' ? 'retrieval' : 'model',
-    provider: provider || (raw.provider ? String(raw.provider) : undefined),
+    provider: provider || (raw.aiProvider ? String(raw.aiProvider) : raw.provider ? String(raw.provider) : undefined),
     summary: String(raw.summary || '').trim().slice(0, 3000),
     claims: normalizedClaims,
     disclaimer: String(raw.disclaimer || '').trim().slice(0, 1000) || undefined,

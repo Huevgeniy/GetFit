@@ -293,15 +293,17 @@ export interface UserProfile {
   /** 'basic' — только четыре базовые вкладки, 'advanced' — плюс включённые разделы. */
   uiMode?: 'basic' | 'advanced';
   /** Какие дополнительные разделы включены в расширенном режиме. */
-  enabledFeatures?: Partial<Record<'marathons' | 'battles' | 'discipline' | 'ranks' | 'lab' | 'periodization' | 'body' | 'knowledge', boolean>>;
+  enabledFeatures?: Partial<Record<'marathons' | 'battles' | 'discipline' | 'ranks' | 'lab' | 'periodization', boolean>>;
 }
 
 /** Какие провайдеры ИИ реально настроены на сервере. */
 export interface AiProvidersInfo {
   groq: boolean;
   gemini: boolean;
+  deepseek?: boolean;
   groqModel?: string;
   geminiModel?: string;
+  deepseekModel?: string;
 }
 
 export interface DailyReadiness {
@@ -1020,6 +1022,12 @@ export interface KnowledgeSource {
   evidenceLevel?: KnowledgeEvidenceLevel;
   /** Короткое пояснение, что именно подтверждает источник. */
   note?: string;
+  /** Подтверждён ли источник через PubMed / CrossRef. */
+  verified?: boolean;
+  verifiedBy?: 'pubmed' | 'crossref';
+  verifiedAt?: string;
+  /** Что проверено или почему ссылка не подтверждена. */
+  verificationNote?: string;
 }
 
 export interface KnowledgeClaimReview {

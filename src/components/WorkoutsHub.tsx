@@ -117,7 +117,7 @@ interface WorkoutsHubProps {
   /** Deep-link к конкретному графику в «Прогрессе». */
   progressTarget?: ProgressOpenTarget;
   onOpenBody?: () => void;
-  /** Открыть профиль на вкладке «Состав тела». */
+  /** Открыть профиль на вкладке «Тело». */
   onOpenInBody?: () => void;
   onOpenProfileRecords?: () => void;
   /** Подтверждённый ручной 1ПМ можно добавить в историю прогресса. */
@@ -532,7 +532,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
             </div>
           </button>
 
-          {/* Личная шпаргалка: быстрый вход в базу знаний и чек-лист перед тренировкой */}
+          {/* Личная шпаргалка: быстрый вход в заметки и чек-лист перед тренировкой */}
           {onOpenKnowledge && (
             <div className="rounded-2xl border border-[#22303f] bg-[#0f1720] p-3">
               <div className="flex items-start justify-between gap-2">
@@ -545,7 +545,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
                     <BookOpen className="h-4 w-4" />
                   </span>
                   <span className="min-w-0">
-                    <span className="block text-xs font-bold text-slate-100">Шпаргалка знаний</span>
+                    <span className="block text-xs font-bold text-slate-100">Заметки</span>
                     <span className="block truncate text-[10px] text-slate-500">
                       {knowledgeNotes.filter(note => !note.archived).length
                         ? `${knowledgeNotes.filter(note => !note.archived).length} заметок · проверка ИИ и напоминания`
@@ -558,7 +558,7 @@ export const WorkoutsHub: React.FC<WorkoutsHubProps> = ({
                   onClick={onOpenKnowledge}
                   className="shrink-0 rounded-lg border border-[#2b3d51] px-2 py-1 text-[10px] font-bold text-slate-400 hover:border-emerald-500/40 hover:text-emerald-300"
                 >
-                  Открыть
+                  Открыть заметки
                 </button>
               </div>
 

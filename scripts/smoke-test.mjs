@@ -476,5 +476,68 @@ if (realLogin) {
   console.log('SKIP  доставка уведомлений: нет TELEGRAM_BOT_TOKEN');
 }
 
+// 14. Пакетная проверка заметок: авторизация и валидация без вызова ИИ
+const batchNoAuth = await call('/api/knowledge/verify-batch', {
+  method: 'POST',
+  body: { notes: [{ id: 'n1', title: 'Т', content: 'Текст' }] },
+});
+check('батч-проверка заметок без токена = 401', batchNoAuth.status === 401, String(batchNoAuth.status));
+
+const batchEmpty = await call('/api/knowledge/verify-batch', {
+  method: 'POST',
+  token: A,
+  body: { notes: [] },
+});
+check(
+  'пустой батч заметок отклоняется (400)',
+  batchEmpty.status === 400 && batchEmpty.json?.error === 'empty_batch',
+  JSON.stringify(batchEmpty.json),
+);
+
+const batchTooMany = await call('/api/knowledge/verify-batch', {
+  method: 'POST',
+  token: A,
+  body: {
+    notes: Array.from({ length: 6 }, (_, index) => ({
+      id: `n${index}`,
+      title: `Заметка ${index}`,
+      content: 'Текст',
+    })),
+  },
+});
+check(
+  'батч больше 5 заметок отклоняется (400)',
+  batchTooMany.status === 400 && batchTooMany.json?.error === 'too_many_notes',
+  JSON.stringify(batchTooMany.json),
+);
+
+const batchInvalid = await call('/api/knowledge/verify-batch', {
+  method: 'POST',
+  token: A,
+  body: {
+    notes: [
+      { id: '', title: 'Без id', content: 'Текст' },
+      { id: 'n_empty', title: '', content: '' },
+      { id: 'n_long', title: 'Длинная', content: 'x'.repeat(12001) },
+    ],
+  },
+});
+const batchInvalidResults = batchInvalid.json?.results || [];
+check(
+  'батч-эндпоинт возвращает results с ошибками по каждой заметке',
+  batchInvalid.status === 200 &&
+    Array.isArray(batchInvalidResults) &&
+    batchInvalidResults.length === 3 &&
+    batchInvalidResults[0].ok === false &&
+    batchInvalidResults[0].error === 'missing_id' &&
+    batchInvalidResults[1].id === 'n_empty' &&
+    batchInvalidResults[1].ok === false &&
+    batchInvalidResults[1].error === 'empty_note' &&
+    batchInvalidResults[2].id === 'n_long' &&
+    batchInvalidResults[2].ok === false &&
+    batchInvalidResults[2].error === 'too_long',
+  JSON.stringify(batchInvalidResults),
+);
+
 console.log(`\n${failures === 0 ? 'ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ' : `ПРОВАЛОВ: ${failures}`}`);
 process.exit(failures === 0 ? 0 : 1);

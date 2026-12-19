@@ -58,6 +58,7 @@ import {
   noteMatchesText,
   parseKnowledgeDraftCommand,
 } from './server/knowledge.ts';
+import { verifyKnowledgeSources } from './server/source-verification.ts';
 import { extractInBodyNumbers } from './server/inbody.ts';
 import {
   FOOD_PHOTO_SYSTEM_PROMPT,
@@ -72,6 +73,7 @@ import {
   parseEntryText,
   type EntryParseContext,
 } from './src/lib/entryParser.ts';
+import { buildDisciplinesPromptBlock } from './src/lib/disciplines.ts';
 import {
   buildDailyPreview,
   clearPendingActions,
@@ -1812,6 +1814,7 @@ app.post('/api/ai/chat', async (req, res) => {
 - Текущая активная тренировка: ${JSON.stringify(activeWorkout || {})}
 - Прошлая тренировка по этому движению: ${JSON.stringify(previousWorkout || {})}
 - Профиль атлета: ${JSON.stringify(userProfile || {})}
+${buildDisciplinesPromptBlock(userProfile?.selectedDisciplines)}
 - Сообщение атлета во время тренировки: "${message}"
 
 Проанализируй сообщение атлета, определи, зафиксирован ли подход, сформируй JSON.`;
@@ -2713,6 +2716,7 @@ async function processNaturalLanguageInput(
 `;
 
   const contextPrompt = `Профиль атлета: ${JSON.stringify(userProfile || {})}
+${buildDisciplinesPromptBlock(userProfile?.selectedDisciplines)}
 Текущие настройки/контекст: ${JSON.stringify(currentSettings || {})}
 Данные приложения на сегодня: ${JSON.stringify(dataContext || {})}
 Сохранённые блюда: ${JSON.stringify(dataContext?.savedDishes || [])}
@@ -3085,19 +3089,7 @@ app.post('/api/ai/experiment-analyze', async (req, res) => {
  * - уровни доказательности и вердикты нормализуются на сервере;
  * - при отсутствии ключа ИИ честно отвечаем 503, а не выдаём «псевдопроверку».
  */
-app.post('/api/knowledge/verify', async (req, res) => {
-  try {
-    const { title, content, category, tags, userProfile } = req.body || {};
-    const noteTitle = String(title || '').trim();
-    const noteContent = String(content || '').trim();
-    if (!noteTitle && !noteContent) {
-      return res.status(400).json({ error: 'empty_note', message: 'Нужен заголовок или текст заметки.' });
-    }
-    if (noteContent.length > 12000) {
-      return res.status(400).json({ error: 'too_long', message: 'Текст заметки слишком длинный для проверки.' });
-    }
-
-    const systemInstruction = `Ты — научный редактор базы знаний GetFit по тренировкам, питанию и восстановлению.
+const KNOWLEDGE_VERIFY_SYSTEM_INSTRUCTION = `Ты — научный редактор базы знаний GetFit по тренировкам, питанию и восстановлению.
 Твоя задача — проверить личную заметку пользователя и разобрать её на отдельные утверждения (claims).
 
 ПРАВИЛА:
@@ -3130,10 +3122,74 @@ app.post('/api/knowledge/verify', async (req, res) => {
   "disclaimer": "короткое предупреждение, если тема касается здоровья"
 }`;
 
-    const prompt = `Заметка пользователя:
+const KNOWLEDGE_VERIFY_BATCH_LIMIT = 5;
+const KNOWLEDGE_VERIFY_BATCH_CONCURRENCY = 2;
+const KNOWLEDGE_VERIFY_VERDICTS = new Set(['supported', 'mixed', 'unsupported', 'personal', 'unverified']);
+const KNOWLEDGE_VERIFY_LEVELS = new Set(['high', 'moderate', 'low', 'very_low', 'unverified']);
+
+/** Очищает источники от ответа ИИ до проверки: только http(s) и валидные PMID/DOI. */
+function cleanKnowledgeSources(rawSources: any): any[] {
+  if (!Array.isArray(rawSources)) return [];
+  return rawSources
+    .slice(0, 8)
+    .map((source: any) => {
+      if (!source || typeof source !== 'object') return null;
+      const title = String(source.title || '').trim();
+      if (!title) return null;
+      // Не принимаем javascript:/data: и прочие схемы, оставляем только http(s).
+      const rawUrl = String(source.url || '').trim().slice(0, 500);
+      const url = /^https?:\/\/[^\s]+$/i.test(rawUrl) ? rawUrl : undefined;
+      // PMID — только цифры, DOI — только правдоподобный формат.
+      const rawPmid = String(source.pmid || '').trim();
+      const pmid = /^\d{4,9}$/.test(rawPmid) ? rawPmid : undefined;
+      const rawDoi = String(source.doi || '').trim();
+      const doi = /^10\.\d{4,9}\/\S{3,200}$/i.test(rawDoi) ? rawDoi.slice(0, 160) : undefined;
+      return {
+        title: title.slice(0, 300),
+        url,
+        pmid,
+        doi,
+        note: String(source.note || '').trim().slice(0, 400) || undefined,
+        evidenceLevel: KNOWLEDGE_VERIFY_LEVELS.has(String(source.evidenceLevel))
+          ? String(source.evidenceLevel)
+          : 'unverified',
+      };
+    })
+    .filter(Boolean);
+}
+
+interface KnowledgeVerifyOutcome {
+  ok: boolean;
+  review?: Record<string, any>;
+  status?: number;
+  error?: string;
+  message?: string;
+}
+
+/**
+ * Единая проверка одной заметки для одиночного и пакетного эндпоинтов.
+ * Возвращает нормализованный разбор с уже проверенными источниками.
+ */
+async function verifyKnowledgeNoteWithAi(input: {
+  title?: any;
+  content?: any;
+  category?: any;
+  tags?: any;
+  userProfile?: any;
+}): Promise<KnowledgeVerifyOutcome> {
+  const noteTitle = String(input.title || '').trim();
+  const noteContent = String(input.content || '').trim();
+  if (!noteTitle && !noteContent) {
+    return { ok: false, status: 400, error: 'empty_note', message: 'Нужен заголовок или текст заметки.' };
+  }
+  if (noteContent.length > 12000) {
+    return { ok: false, status: 400, error: 'too_long', message: 'Текст заметки слишком длинный для проверки.' };
+  }
+
+  const prompt = `Заметка пользователя:
 Заголовок: "${noteTitle}"
-Раздел: ${String(category || 'other')}
-Теги: ${JSON.stringify(Array.isArray(tags) ? tags.slice(0, 20) : [])}
+Раздел: ${String(input.category || 'other')}
+Теги: ${JSON.stringify(Array.isArray(input.tags) ? input.tags.slice(0, 20) : [])}
 
 Текст:
 """
@@ -3142,96 +3198,173 @@ ${noteContent}
 
 Разбери заметку на утверждения и верни строго JSON по схеме. Цитаты должны быть дословными фрагментами текста.`;
 
-    const aiResult = await callUnifiedAI({
-      systemInstruction,
-      prompt,
-      isJson: true,
-      temperature: 0.2,
-      userProfile,
-      preferGroq: true,
-    });
+  const aiResult = await callUnifiedAI({
+    systemInstruction: KNOWLEDGE_VERIFY_SYSTEM_INSTRUCTION,
+    prompt,
+    isJson: true,
+    temperature: 0.2,
+    userProfile: input.userProfile,
+    preferGroq: true,
+  });
 
-    if (!aiResult.text) {
-      return res.status(503).json({
-        error: 'ai_unavailable',
-        message: 'Проверка ИИ недоступна: на сервере не настроен ключ Gemini или Groq.',
-      });
-    }
-
-    const parsed = parseJsonLoose(aiResult.text);
-    if (!parsed || !Array.isArray(parsed.claims)) {
-      return res.status(502).json({
-        error: 'bad_ai_response',
-        message: 'ИИ вернул ответ в неожиданном формате. Попробуйте ещё раз.',
-      });
-    }
-
-    const verdicts = new Set(['supported', 'mixed', 'unsupported', 'personal', 'unverified']);
-    const levels = new Set(['high', 'moderate', 'low', 'very_low', 'unverified']);
-    const cleanSources = (rawSources: any): any[] => {
-      if (!Array.isArray(rawSources)) return [];
-      return rawSources
-        .slice(0, 8)
-        .map((source: any) => {
-          if (!source || typeof source !== 'object') return null;
-          const title = String(source.title || '').trim();
-          if (!title) return null;
-          // Не принимаем javascript:/data: и прочие схемы, оставляем только http(s).
-          const rawUrl = String(source.url || '').trim().slice(0, 500);
-          const url = /^https?:\/\/[^\s]+$/i.test(rawUrl) ? rawUrl : undefined;
-          // PMID — только цифры, DOI — только правдоподобный формат.
-          const rawPmid = String(source.pmid || '').trim();
-          const pmid = /^\d{4,9}$/.test(rawPmid) ? rawPmid : undefined;
-          const rawDoi = String(source.doi || '').trim();
-          const doi = /^10\.\d{4,9}\/\S{3,200}$/i.test(rawDoi) ? rawDoi.slice(0, 160) : undefined;
-          return {
-            title: title.slice(0, 300),
-            url,
-            pmid,
-            doi,
-            note: String(source.note || '').trim().slice(0, 400) || undefined,
-            evidenceLevel: levels.has(String(source.evidenceLevel))
-              ? String(source.evidenceLevel)
-              : 'unverified',
-          };
-        })
-        .filter(Boolean);
+  if (!aiResult.text) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'ai_unavailable',
+      message: 'Проверка ИИ недоступна: на сервере не настроен ключ Gemini или Groq.',
     };
+  }
 
-    const claims = parsed.claims
-      .slice(0, 20)
-      .map((claim: any) => {
-        if (!claim || typeof claim !== 'object') return null;
-        const quote = String(claim.quote || '').trim().slice(0, 800);
-        if (!quote) return null;
-        return {
-          quote,
-          verdict: verdicts.has(String(claim.verdict)) ? String(claim.verdict) : 'unverified',
-          evidenceLevel: levels.has(String(claim.evidenceLevel)) ? String(claim.evidenceLevel) : 'unverified',
-          explanation: String(claim.explanation || '').trim().slice(0, 2000),
-          suggestedRewrite: String(claim.suggestedRewrite || '').trim().slice(0, 2000),
-          sources: cleanSources(claim.sources),
-        };
-      })
-      .filter(Boolean);
+  const parsed = parseJsonLoose(aiResult.text);
+  if (!parsed || !Array.isArray(parsed.claims)) {
+    return {
+      ok: false,
+      status: 502,
+      error: 'bad_ai_response',
+      message: 'ИИ вернул ответ в неожиданном формате. Попробуйте ещё раз.',
+    };
+  }
 
-    if (!claims.length) {
-      return res.status(502).json({
-        error: 'no_claims',
-        message: 'ИИ не выделил проверяемые утверждения. Добавьте конкретики в текст заметки.',
-      });
-    }
+  const draftedClaims = parsed.claims
+    .slice(0, 20)
+    .map((claim: any) => {
+      if (!claim || typeof claim !== 'object') return null;
+      const quote = String(claim.quote || '').trim().slice(0, 800);
+      if (!quote) return null;
+      return {
+        quote,
+        verdict: KNOWLEDGE_VERIFY_VERDICTS.has(String(claim.verdict)) ? String(claim.verdict) : 'unverified',
+        evidenceLevel: KNOWLEDGE_VERIFY_LEVELS.has(String(claim.evidenceLevel))
+          ? String(claim.evidenceLevel)
+          : 'unverified',
+        explanation: String(claim.explanation || '').trim().slice(0, 2000),
+        suggestedRewrite: String(claim.suggestedRewrite || '').trim().slice(0, 2000),
+        sources: cleanKnowledgeSources(claim.sources),
+      };
+    })
+    .filter(Boolean);
 
-    res.json({
+  if (!draftedClaims.length) {
+    return {
+      ok: false,
+      status: 502,
+      error: 'no_claims',
+      message: 'ИИ не выделил проверяемые утверждения. Добавьте конкретики в текст заметки.',
+    };
+  }
+
+  // Каждый источник сверяем с PubMed / CrossRef: неподтверждённые теряют ссылки.
+  const claims = await Promise.all(
+    draftedClaims.map(async (claim: any) => ({
+      ...claim,
+      sources: await verifyKnowledgeSources(claim.sources),
+    })),
+  );
+  const hasVerifiedSources = claims.some((claim: any) =>
+    Array.isArray(claim.sources) && claim.sources.some((source: any) => source?.verified === true),
+  );
+
+  return {
+    ok: true,
+    review: {
       summary: String(parsed.summary || '').trim().slice(0, 2000),
       claims,
       disclaimer: String(parsed.disclaimer || '').trim().slice(0, 1000),
-      mode: 'model',
+      mode: hasVerifiedSources ? 'retrieval' : 'model',
       aiProvider: aiResult.provider,
-    });
+      createdAt: new Date().toISOString(),
+    },
+  };
+}
+
+app.post('/api/knowledge/verify', async (req, res) => {
+  try {
+    const { title, content, category, tags, userProfile } = req.body || {};
+    const outcome = await verifyKnowledgeNoteWithAi({ title, content, category, tags, userProfile });
+    if (!outcome.ok || !outcome.review) {
+      return res
+        .status(outcome.status || 500)
+        .json({ error: outcome.error || 'verify_failed', message: outcome.message || 'Не удалось проверить заметку.' });
+    }
+    res.json(outcome.review);
   } catch (err: any) {
     console.error('Knowledge verify error:', err?.message || err);
     res.status(500).json({ error: 'verify_failed', message: 'Не удалось проверить заметку.' });
+  }
+});
+
+/** Пакетная проверка заметок: до 5 за запрос, одновременно не больше 2. */
+app.post('/api/knowledge/verify-batch', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const rawNotes = Array.isArray(body.notes) ? body.notes : [];
+    if (!rawNotes.length) {
+      return res.status(400).json({
+        error: 'empty_batch',
+        message: `Передайте от 1 до ${KNOWLEDGE_VERIFY_BATCH_LIMIT} заметок для проверки.`,
+      });
+    }
+    if (rawNotes.length > KNOWLEDGE_VERIFY_BATCH_LIMIT) {
+      return res.status(400).json({
+        error: 'too_many_notes',
+        message: `За один запрос можно проверить не больше ${KNOWLEDGE_VERIFY_BATCH_LIMIT} заметок.`,
+      });
+    }
+
+    const sharedProfile = body.userProfile;
+    const results: any[] = new Array(rawNotes.length);
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < rawNotes.length) {
+        const index = cursor;
+        cursor += 1;
+        const rawNote = rawNotes[index];
+        const id = String(rawNote?.id || '').trim();
+        if (!id) {
+          results[index] = {
+            id: '',
+            ok: false,
+            error: 'missing_id',
+            message: 'У заметки нет идентификатора.',
+          };
+          continue;
+        }
+        try {
+          const outcome = await verifyKnowledgeNoteWithAi({
+            title: rawNote.title,
+            content: rawNote.content,
+            category: rawNote.category,
+            tags: rawNote.tags,
+            userProfile: rawNote.userProfile || sharedProfile,
+          });
+          results[index] =
+            outcome.ok && outcome.review
+              ? { id, ok: true, review: outcome.review }
+              : {
+                  id,
+                  ok: false,
+                  error: outcome.error || 'verify_failed',
+                  message: outcome.message || 'Не удалось проверить заметку.',
+                };
+        } catch (noteError: any) {
+          console.error('Knowledge batch note error:', noteError?.message || noteError);
+          results[index] = {
+            id,
+            ok: false,
+            error: 'verify_failed',
+            message: 'Не удалось проверить заметку.',
+          };
+        }
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(KNOWLEDGE_VERIFY_BATCH_CONCURRENCY, rawNotes.length) }, () => worker()),
+    );
+    res.json({ results });
+  } catch (err: any) {
+    console.error('Knowledge verify batch error:', err?.message || err);
+    res.status(500).json({ error: 'verify_batch_failed', message: 'Не удалось выполнить пакетную проверку.' });
   }
 });
 
@@ -3417,6 +3550,7 @@ app.post('/api/ai/periodization-recommend', async (req, res) => {
 - Завершённые и текущие блоки: ${JSON.stringify(blocks || [])}
 - Последние тренировки: ${JSON.stringify((pastWorkouts || []).slice(-10))}
 - Текущая усталость и тяжесть подходов: ${JSON.stringify(currentFatigue || {})}
+${buildDisciplinesPromptBlock(userProfile?.selectedDisciplines)}
 - Профиль атлета: ${JSON.stringify(userProfile || {})}`;
 
     const aiResult = await callUnifiedAI({
@@ -3643,7 +3777,7 @@ async function handleTelegramUpdate(token: string, update: any) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: chatId,
-        text: `📖 **Команды GetFit:**\n\n/start — Открыть главное меню и мини-приложение\n/help — Справка и возможности\n/ranks — Нормативы и спортивные разряды\n/dishes — Мои сохранённые блюда\n/notes — Заметки в базе знаний\n/note <запрос> — Найти заметку\n/remind — Активные напоминания\n/diag — Проверить, почему не открывается приложение\n\nМожно также писать данные обычным текстом. Я покажу, что понял, и запишу после слова «внеси». Например: «жим 100 на 5, 3 подхода, шаги 12000, спал 7 часов, съел овсянку». Потом напиши «внеси».\n\nБаза знаний: «запиши в базу знаний: сауна после лёгкой тренировки помогает расслабиться». Черновик появится в приложении, где его можно проверить ИИ.`,
+        text: `📖 **Команды GetFit:**\n\n/start — Открыть главное меню и мини-приложение\n/help — Справка и возможности\n/ranks — Нормативы и спортивные разряды\n/dishes — Мои сохранённые блюда\n/notes — Заметки\n/note <запрос> — Найти заметку\n/remind — Активные напоминания\n/diag — Проверить, почему не открывается приложение\n\nМожно также писать данные обычным текстом. Я покажу, что понял, и запишу после слова «внеси». Например: «жим 100 на 5, 3 подхода, шаги 12000, спал 7 часов, съел овсянку». Потом напиши «внеси».\n\nЗаметки: «запиши в заметки: сауна после лёгкой тренировки помогает расслабиться». Черновик появится в приложении («Профиль → Заметки»), где его можно проверить ИИ.`,
         parse_mode: 'Markdown',
         reply_markup: {
           inline_keyboard: [
@@ -3711,10 +3845,10 @@ async function handleTelegramUpdate(token: string, update: any) {
         await telegramApi(token, 'sendMessage', {
           chat_id: chatId,
           text:
-            '📚 <b>База знаний пока пуста</b>\n\n' +
+            '📚 <b>Заметок пока нет</b>\n\n' +
             'Создать заметку можно прямо здесь:\n' +
-            '<code>запиши в базу знаний: сауна после лёгкой тренировки помогает расслабиться, но при плохом самочувствии лучше отложить</code>\n\n' +
-            'Потом открой приложение → «Ещё» → «База знаний», чтобы добавить источники, проверить утверждения ИИ и настроить напоминания.',
+            '<code>запиши в заметки: сауна после лёгкой тренировки помогает расслабиться, но при плохом самочувствии лучше отложить</code>\n\n' +
+            'Потом открой приложение → «Профиль» → «Заметки», чтобы добавить источники, проверить утверждения ИИ и настроить напоминания.',
           parse_mode: 'HTML',
         });
         return;
@@ -3740,9 +3874,9 @@ async function handleTelegramUpdate(token: string, update: any) {
       await telegramApi(token, 'sendMessage', {
         chat_id: chatId,
         text:
-          `📚 <b>База знаний</b> · ${notes.length} заметок\n\n${lines.join('\n')}` +
+          `📚 <b>Заметки</b> · ${notes.length} заметок\n\n${lines.join('\n')}` +
           (notes.length > 15 ? `\n\n…и ещё ${notes.length - 15}` : '') +
-          '\n\nПоиск: <code>/note сауна</code>\nПолный текст: открой GetFit → «База знаний».',
+          '\n\nПоиск: <code>/note сауна</code>\nПолный текст: открой GetFit → «Профиль» → «Заметки».',
         parse_mode: 'HTML',
         disable_web_page_preview: true,
       });
@@ -3763,7 +3897,7 @@ async function handleTelegramUpdate(token: string, update: any) {
       if (!notes.length) {
         await telegramApi(token, 'sendMessage', {
           chat_id: chatId,
-          text: '📚 В базе знаний пока нет заметок. Напишите: «запиши в базу знаний: …».',
+          text: '📚 В заметках пока нет записей. Напишите: «запиши в заметки: …».',
           parse_mode: 'HTML',
         });
         return;
@@ -3829,7 +3963,7 @@ async function handleTelegramUpdate(token: string, update: any) {
           chat_id: chatId,
           text:
             '⏰ <b>Активных напоминаний нет</b>\n\n' +
-            'Открой GetFit → «База знаний» → у заметки нажми 🔔. Можно настроить каждый день, по дням недели, перед тренировкой, после тренировки или разово.',
+            'Открой GetFit → «Профиль» → «Заметки» → у заметки нажми 🔔. Можно настроить каждый день, по дням недели, перед тренировкой, после тренировки или разово.',
           parse_mode: 'HTML',
         });
         return;
@@ -3844,7 +3978,7 @@ async function handleTelegramUpdate(token: string, update: any) {
       await telegramApi(token, 'sendMessage', {
         chat_id: chatId,
         text:
-          `⏰ <b>Напоминания из базы знаний</b>\n\n${lines.join('\n')}\n\n` +
+          `⏰ <b>Напоминания из заметок</b>\n\n${lines.join('\n')}\n\n` +
           'В приложении они показываются в выбранное время; здесь бот присылает их в пределах часа после назначенного времени. Изменить расписание — в приложении.',
         parse_mode: 'HTML',
         disable_web_page_preview: true,
@@ -3928,20 +4062,20 @@ async function handleTelegramUpdate(token: string, update: any) {
       let answeredDirectly = false;
 
       if (!bareIngest && !wantsCancel) {
-        // «Запиши в базу знаний: …» создаёт черновик без обращения к ИИ.
+        // «Запиши в заметки: …» (и старая формулировка «в базу знаний») создаёт черновик без обращения к ИИ.
         const knowledgeDraftText = parseKnowledgeDraftCommand(text);
         if (knowledgeDraftText !== null) {
           if (knowledgeDraftText.length < 3) {
             aiReply =
-              'Что записать в базу знаний? Напишите факт или мысль после двоеточия, например:\n' +
-              '«запиши в базу знаний: сауна после лёгкой тренировки помогает расслабиться, но при плохом самочувствии лучше отложить»';
+              'Что записать в заметки? Напишите факт или мысль после двоеточия, например:\n' +
+              '«запиши в заметки: сауна после лёгкой тренировки помогает расслабиться, но при плохом самочувствии лучше отложить»';
           } else {
             const draft = buildKnowledgeDraft(knowledgeDraftText);
             const existingNotes = Array.isArray(state.knowledgeNotes) ? state.knowledgeNotes : [];
             await saveUserState(userId, { ...state, knowledgeNotes: [draft, ...existingNotes] });
             aiReply =
-              `📚 Черновик добавлен в базу знаний\n«${draft.title}»\n\n` +
-              'Открой приложение → «Ещё» → «База знаний», чтобы уточнить текст, добавить источники, проверить утверждения ИИ и настроить напоминания.';
+              `📚 Черновик добавлен в заметки\n«${draft.title}»\n\n` +
+              'Открой приложение → «Профиль» → «Заметки», чтобы уточнить текст, добавить источники, проверить утверждения ИИ и настроить напоминания.';
           }
           answeredDirectly = true;
         } else {
@@ -4136,7 +4270,7 @@ async function initTelegramBot() {
             commands: [
               { command: 'start', description: 'Запустить GetFit Mini App' },
               { command: 'help', description: 'Справка и команды' },
-              { command: 'notes', description: 'Заметки в базе знаний' },
+              { command: 'notes', description: 'Заметки в профиле' },
               { command: 'note', description: 'Найти заметку: /note запрос' },
               { command: 'remind', description: 'Активные напоминания' },
               { command: 'ranks', description: 'Таблица нормативов и разрядов' },

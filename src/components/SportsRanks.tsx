@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { 
   Award, 
   ChevronRight, 
@@ -9,10 +9,32 @@ import {
   Footprints, 
   Timer, 
   Zap,
-  ArrowRight
+  ArrowRight,
+  Layers,
 } from 'lucide-react';
 import { UserProfile, SportMovement, SportRankCriteria } from '../types';
 import { SPORT_MOVEMENTS, compareResultWithRanks, RankComparisonResult } from '../data/ranksData';
+import {
+  disciplineFullLabel,
+  normalizeSelectedDisciplines,
+  rankCategoriesForDisciplines,
+} from '../lib/disciplines';
+
+const FEDERATION_LABELS: Record<string, string> = {
+  WRPF: 'WRPF (Пауэрлифтинг)',
+  WSF: 'WSF (Стритлифтинг)',
+  'Минспорт / ЕВСК': 'ЕВСК (бег и спорт)',
+  'World Aquatics': 'World Aquatics (плавание)',
+  'Общая форма / Фитнес': 'Общая форма и шаги',
+};
+
+function firstRelevantMovementId(categories: string[]): string {
+  return (
+    SPORT_MOVEMENTS.find((movement) => categories.includes(movement.category))?.id ||
+    SPORT_MOVEMENTS[0]?.id ||
+    'wrpf_bench_press'
+  );
+}
 
 interface SportsRanksProps {
   user: UserProfile;
@@ -24,17 +46,73 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
   onSetTargetRank,
 }) => {
   const [federationFilter, setFederationFilter] = useState<string>('all');
-  const [selectedMovementId, setSelectedMovementId] = useState<string>('wrpf_bench_press');
+  const [showAllMovements, setShowAllMovements] = useState(false);
+  const disciplineKey = normalizeSelectedDisciplines(user?.selectedDisciplines).join(',');
+  const allowedCategories = useMemo(
+    () => rankCategoriesForDisciplines(disciplineKey.split(',')),
+    [disciplineKey],
+  );
+  const relevantMovements = useMemo(
+    () => SPORT_MOVEMENTS.filter((movement) => allowedCategories.includes(movement.category)),
+    [allowedCategories],
+  );
+  const [selectedMovementId, setSelectedMovementId] = useState<string>(() =>
+    firstRelevantMovementId(rankCategoriesForDisciplines(user?.selectedDisciplines)),
+  );
   const [inputWeight, setInputWeight] = useState<number>(user?.currentWeight || 0);
   const [inputResult, setInputResult] = useState<number>(0);
   const [comparison, setComparison] = useState<RankComparisonResult | null>(null);
 
+  // При смене направлений в профиле оставляем только релевантные движения
+  // и выбираем первое подходящее, чтобы не показывать чужие нормативы.
+  useEffect(() => {
+    const firstId = firstRelevantMovementId(allowedCategories);
+    setSelectedMovementId((prev) => {
+      if (relevantMovements.some((movement) => movement.id === prev)) return prev;
+      return firstId;
+    });
+    setInputResult(0);
+    setComparison(null);
+    setFederationFilter('all');
+  }, [disciplineKey, allowedCategories, relevantMovements]);
+
+  // Если выбранная федерация исчезла из доступных движений (сменились
+  // направления или режим показа) — возвращаем «Все», а не пустой список.
+  useEffect(() => {
+    if (federationFilter === 'all') return;
+    const base = showAllMovements ? SPORT_MOVEMENTS : relevantMovements;
+    if (!base.some((movement) => movement.federation === federationFilter)) {
+      setFederationFilter('all');
+    }
+  }, [federationFilter, showAllMovements, relevantMovements]);
+
+  const availableFederations = useMemo(() => {
+    const base = showAllMovements ? SPORT_MOVEMENTS : relevantMovements;
+    const list: string[] = [];
+    for (const movement of base) {
+      if (movement.federation && !list.includes(movement.federation)) list.push(movement.federation);
+    }
+    return list;
+  }, [showAllMovements, relevantMovements]);
+
   const selectedMovement = SPORT_MOVEMENTS.find(m => m.id === selectedMovementId) || SPORT_MOVEMENTS[0];
 
-  const filteredMovements = React.useMemo(() => {
-    if (federationFilter === 'all') return SPORT_MOVEMENTS;
-    return SPORT_MOVEMENTS.filter(m => m.federation === federationFilter);
-  }, [federationFilter]);
+  const filteredMovements = useMemo(() => {
+    const base = showAllMovements ? SPORT_MOVEMENTS : relevantMovements;
+    if (federationFilter === 'all') return base;
+    return base.filter(m => m.federation === federationFilter);
+  }, [federationFilter, showAllMovements, relevantMovements]);
+
+  const handleToggleShowAll = () => {
+    const next = !showAllMovements;
+    setShowAllMovements(next);
+    if (!next && !relevantMovements.some((movement) => movement.id === selectedMovementId)) {
+      setSelectedMovementId(firstRelevantMovementId(allowedCategories));
+      setInputResult(0);
+      setComparison(null);
+    }
+    if (!next) setFederationFilter('all');
+  };
 
   const handleCompare = () => {
     if (inputResult <= 0) {
@@ -94,31 +172,71 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
           </span>
         </div>
 
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="min-w-0 flex-1 text-[10px] leading-snug text-slate-500">
+            {showAllMovements
+              ? 'Показаны все движения справочника.'
+              : `Под ваши направления: ${normalizeSelectedDisciplines(user?.selectedDisciplines)
+                  .map(disciplineFullLabel)
+                  .join(', ')}. Изменить можно в Профиле → Параметры.`}
+          </p>
+          <button
+            type="button"
+            id="ranks-show-all"
+            onClick={handleToggleShowAll}
+            aria-pressed={showAllMovements}
+            className={`flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold transition-colors ${
+              showAllMovements
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                : 'border-[#2b3d51] bg-[#151f2b] text-slate-300 hover:border-emerald-500/40 hover:text-emerald-200'
+            }`}
+          >
+            <Layers className="h-3 w-3" />
+            {showAllMovements ? 'Только мои направления' : 'Показать все'}
+          </button>
+        </div>
+
         {/* Federation Filter Pills */}
         <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
-          {[
-            { id: 'all', label: 'Все' },
-            { id: 'WRPF', label: 'WRPF (Пауэрлифтинг)' },
-            { id: 'WSF', label: 'WSF (Стритлифтинг)' },
-            { id: 'Минспорт / ЕВСК', label: 'ЕВСК (бег и спорт)' },
-            { id: 'Общая форма / Фитнес', label: 'Общая форма и шаги' },
-          ].map(fed => (
+          <button
+            key="all"
+            onClick={() => setFederationFilter('all')}
+            className={`py-1 px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
+              federationFilter === 'all'
+                ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                : 'bg-[#18232f] text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Все
+          </button>
+          {availableFederations.map((federation) => (
             <button
-              key={fed.id}
-              onClick={() => setFederationFilter(fed.id)}
+              key={federation}
+              onClick={() => setFederationFilter(federation)}
               className={`py-1 px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
-                federationFilter === fed.id
+                federationFilter === federation
                   ? 'bg-emerald-500 text-slate-950 shadow-sm'
                   : 'bg-[#18232f] text-slate-400 hover:text-slate-200'
               }`}
             >
-              {fed.label}
+              {FEDERATION_LABELS[federation] || federation}
             </button>
           ))}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {filteredMovements.map(mov => {
+          {filteredMovements.length === 0 ? (
+            <div className="sm:col-span-2 rounded-xl border border-dashed border-[#2b3d51] bg-[#0f151c] p-3 text-center text-[11px] text-slate-400">
+              Для этого фильтра нет нормативов.{' '}
+              <button
+                type="button"
+                onClick={() => setFederationFilter('all')}
+                className="font-bold text-emerald-300 hover:text-emerald-200"
+              >
+                Показать все федерации
+              </button>
+            </div>
+          ) : filteredMovements.map(mov => {
             const isSelected = mov.id === selectedMovementId;
             return (
               <button
