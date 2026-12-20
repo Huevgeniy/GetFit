@@ -34,6 +34,7 @@
     "test:meals": "tsx scripts/meal-groups-test.mjs",
     "test:body": "node scripts/body-test.mjs",
     "test:progress": "node scripts/progress-test.mjs",
+    "test:lab": "node scripts/lab-test.mjs",
     "test:features": "node scripts/feature-test.mjs",
     "test:knowledge": "tsx scripts/knowledge-test.mjs",
     "test:sources": "tsx scripts/source-verification-test.mjs",

@@ -541,6 +541,63 @@ export async function upsertCollectionItem(name: CollectionName, userId: string,
   return record;
 }
 
+/**
+ * Удаляет запись коллекции. Удаление в Лаборатории — только по явному
+ * действию пользователя; ИИ-действия его не вызывают.
+ */
+export async function deleteCollectionItem(name: CollectionName, userId: string, id: string): Promise<boolean> {
+  const cleanId = String(id || '').trim();
+  if (!cleanId) return false;
+  if (mode === 'postgres' && pool) {
+    const { rowCount } = await pool.query(
+      `delete from ${COLLECTION_TABLES[name]} where user_id = $1 and id = $2`,
+      [userId, cleanId],
+    );
+    return Number(rowCount || 0) > 0;
+  }
+  const key = fileKey(name);
+  let removed = false;
+  await writeFileDb((db) => {
+    const list = db[key] as any[];
+    const next = list.filter((entry) => !(entry.id === cleanId && entry.userId === userId));
+    removed = next.length !== list.length;
+    db[key] = next;
+  });
+  return removed;
+}
+
+/**
+ * Коллекции сразу для нескольких пользователей: нужно напоминаниям,
+ * чтобы одним запросом получить активные эксперименты всех tg-пользователей.
+ */
+export async function listCollectionForUsers(
+  name: CollectionName,
+  userIds: string[],
+): Promise<Record<string, any[]>> {
+  const ids = Array.from(new Set((userIds || []).filter(Boolean)));
+  const result: Record<string, any[]> = {};
+  for (const id of ids) result[id] = [];
+  if (!ids.length) return result;
+  if (mode === 'postgres' && pool) {
+    const { rows } = await pool.query(
+      `select user_id, payload from ${COLLECTION_TABLES[name]}
+       where user_id = any($1::text[]) order by updated_at desc limit 2000`,
+      [ids],
+    );
+    for (const row of rows) {
+      const key = String(row.user_id || '');
+      if (!result[key]) result[key] = [];
+      result[key].push(row.payload);
+    }
+    return result;
+  }
+  const key = fileKey(name);
+  for (const item of (readFileDb()[key] as any[]) || []) {
+    if (item && result[item.userId]) result[item.userId].push(item);
+  }
+  return result;
+}
+
 /* ------------------------------------------------------------------ */
 /* Общие шаблоны тренировок                                            */
 /* ------------------------------------------------------------------ */

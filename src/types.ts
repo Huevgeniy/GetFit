@@ -907,21 +907,80 @@ export interface CommunityPost {
 }
 
 // 🔬 ЛАБОРАТОРИЯ ЭКСПЕРИМЕНТОВ (Research Lab & N=1 Self-Studies)
+export type ExperimentStatus = 'draft' | 'active' | 'paused' | 'completed' | 'archived';
+export type ExperimentDesign = 'continuous' | 'ab' | 'aba';
+export type ExperimentMetricValueType = 'number' | 'scale' | 'boolean';
+
+/**
+ * Откуда берётся значение метрики.
+ * `manual` — пользователь вводит вручную; `app` — из реальных данных
+ * приложения (сон, питание, тренировки, тело, кардио/комплексы).
+ */
+export interface ExperimentMetricSource {
+  kind: 'manual' | 'app';
+  /** id источника из каталога лаборатории, например `sleep.duration`. */
+  sourceId?: string;
+  /** Упражнение для источников `exercise.*`. */
+  exercise?: string;
+  /** Вариант прогресса для `performance.*`. */
+  variantId?: string;
+  performanceMetric?: string;
+  /** Ключ метрики тела для `body.metric`, например `body.weight`. */
+  bodyKey?: string;
+  /** Своя метрика тела (id) — для `body.custom`. */
+  customMetricId?: string;
+  /** Своя метрика лаборатории (id) — для `custom.metric`. */
+  labMetricId?: string;
+}
+
 export interface ExperimentMetric {
   id?: string;
   name: string;
   unit: string;
-  type: string; // 'numeric' | 'boolean' | 'scale' | 'performance' | 'volume' | 'rpe' | 'recovery' | 'hydration' | 'sleep' | 'supplement' | 'nutrition'
+  /** Категория показателя (supplement, sleep, recovery, performance…). */
+  type: string;
+  valueType?: ExperimentMetricValueType;
   targetValue?: number | string;
   baselineValue?: number | string;
+  source?: ExperimentMetricSource;
+  /** Обязателен ли фактор для ежедневного замера. */
+  required?: boolean;
+  /** Для показателя, где меньше — лучше (время, темп, боль). */
+  lowerBetter?: boolean;
 }
 
 export interface ExperimentDailyLog {
   date: string; // 'YYYY-MM-DD'
-  independentValues: Record<string, number | boolean>; // metricId -> value
-  dependentValue?: number; // e.g. 1RM (kg), reps, or performance metric
+  independentValues: Record<string, number | boolean | string>; // metric id/name -> value
+  dependentValue?: number | boolean | string;
   notes?: string;
   loggedAt?: string;
+  /** Происхождение значений по ключу метрики (id метрики). */
+  sources?: Record<string, 'app' | 'manual' | 'ai'>;
+}
+
+export interface ExperimentPhase {
+  id: string;
+  label: string;
+  role: 'baseline' | 'intervention' | 'withdrawal';
+  startDate: string;
+  endDate: string;
+}
+
+export interface ExperimentAiConclusion {
+  id?: string;
+  summary: string;
+  verdict?: 'supports' | 'against' | 'unclear' | 'insufficient';
+  correlationDetected?: boolean;
+  effectPercent?: number | null;
+  statsText: string;
+  recommendations?: string;
+  provider: string;
+  calculatedAt: string;
+  dataVersion?: string;
+  /** Снимок детерминированной статистики на момент разбора. */
+  stats?: any;
+  warnings?: string[];
 }
 
 export interface Experiment {
@@ -931,21 +990,39 @@ export interface Experiment {
   startDate: string; // 'YYYY-MM-DD'
   endDate: string; // 'YYYY-MM-DD'
   durationDays: number;
+  /** Дизайн: непрерывное наблюдение, A-B или A-B-A. */
+  design?: ExperimentDesign;
+  /** Длина базового периода (дней) для сравнения. */
+  baselineDays?: number;
+  /** Явные фазы (если не заданы — считаются из дизайна и дат). */
+  phases?: ExperimentPhase[];
+  expectedEffect?: string;
+  tags?: string[];
+  notes?: string;
+  reminders?: { enabled: boolean; time?: string };
   dependentMetric: ExperimentMetric; // e.g. "Жим лежа (1ПМ)", "Подтягивания"
   independentMetrics: ExperimentMetric[]; // e.g. Сон, Вода, Креатин, Кофеин
   baselineValue?: number | string;
   dailyLogs: Record<string, ExperimentDailyLog>; // date -> log
-  status: 'active' | 'completed' | 'paused';
+  status: ExperimentStatus;
+  /** Последний сохранённый ИИ-разбор (историю см. в aiConclusions). */
   aiConclusion?: {
     summary: string;
-    correlationDetected: boolean;
-    effectPercent?: number;
+    correlationDetected?: boolean;
+    effectPercent?: number | null;
     statsText: string;
     pValueApprox?: number;
     recommendations: string;
     calculatedAt: string;
+    provider?: string;
+    verdict?: string;
   } | null;
+  /** История ИИ-разборов: дата, провайдер, версия данных. */
+  aiConclusions?: ExperimentAiConclusion[];
+  completedAt?: string;
+  archivedAt?: string;
   createdAt?: string;
+  updatedAt?: string;
 }
 
 // ГРУППИРОВКА ТРЕНИРОВОК В ЦИКЛЫ (Periodization Blocks)
@@ -992,7 +1069,12 @@ export interface CustomMetric {
   unit: string; // e.g. "мг", "1-10", "мс", "да/нет", "баллы"
   description?: string;
   values?: Record<string, CustomMetricValue>; // date -> value
+  /** Меньше — лучше (боль, пульс покоя, время). */
+  isLowerBetter?: boolean;
+  /** Показывать ли этой метрикой также «Тело → Прогресс». */
+  alsoInBodyProgress?: boolean;
   createdAt: string;
+  updatedAt?: string;
 }
 
 /* ------------------------------------------------------------------ */

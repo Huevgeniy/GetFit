@@ -539,5 +539,159 @@ check(
   JSON.stringify(batchInvalidResults),
 );
 
+// 14. Лаборатория: исследования, свои показатели и ИИ-эндпоинты
+const expNoAuth = await call('/api/experiments');
+check('GET /api/experiments без токена = 401', expNoAuth.status === 401, String(expNoAuth.status));
+
+const expBad = await call('/api/experiments', {
+  method: 'POST',
+  token: A,
+  body: { title: '   ', dependentMetric: null },
+});
+check('POST /api/experiments с мусором = 400', expBad.status === 400 && expBad.json?.error === 'invalid_experiment', JSON.stringify(expBad.json));
+
+const expPayload = {
+  id: 'exp_smoke_1',
+  title: '  Сон и жим  ',
+  hypothesis: 'Если сплю 7+ часов, жим идёт легче',
+  design: 'ab',
+  status: 'active',
+  startDate: '2026-03-01',
+  durationDays: 14,
+  baselineDays: 7,
+  dependentMetric: {
+    id: 'em_out',
+    name: 'Жим лёжа',
+    unit: 'кг',
+    valueType: 'number',
+    type: 'strength',
+    source: { kind: 'app', sourceId: 'exercise.one_rep_max', exercise: 'Жим лёжа' },
+  },
+  independentMetrics: [
+    {
+      id: 'em_f',
+      name: 'Сон',
+      unit: 'ч',
+      valueType: 'number',
+      type: 'sleep',
+      source: { kind: 'app', sourceId: 'sleep.duration' },
+    },
+  ],
+  dailyLogs: {
+    '2026-03-01': { date: '2026-03-01', outcomeValue: 80, factorValues: { em_f: 7.5 }, notes: 'ок' },
+    'not-a-date': { outcomeValue: 999 },
+  },
+};
+const expCreated = await call('/api/experiments', {
+  method: 'POST',
+  token: A,
+  body: { experiment: expPayload },
+});
+const savedExp = expCreated.json?.experiment || {};
+check(
+  'POST /api/experiments нормализует и сохраняет',
+  expCreated.status === 200 &&
+    savedExp.id === 'exp_smoke_1' &&
+    savedExp.title === 'Сон и жим' &&
+    Array.isArray(savedExp.phases) &&
+    savedExp.phases.length > 0 &&
+    Object.keys(savedExp.dailyLogs || {}).join(',') === '2026-03-01',
+  JSON.stringify({ status: expCreated.status, title: savedExp.title, logs: Object.keys(savedExp.dailyLogs || {}), phases: savedExp.phases?.length }),
+);
+
+const expListA = await call('/api/experiments', { token: A });
+check(
+  'GET /api/experiments возвращает своё исследование',
+  expListA.status === 200 && expListA.json?.experiments?.some((e) => e.id === 'exp_smoke_1' && e.title === 'Сон и жим'),
+);
+const expListB = await call('/api/experiments', { token: B });
+check('чужое исследование не видно', expListB.status === 200 && !expListB.json?.experiments?.some((e) => e.id === 'exp_smoke_1'));
+
+const expDeleteForeign = await call('/api/experiments/exp_smoke_1', { method: 'DELETE', token: B });
+check('удалить чужое исследование нельзя (404)', expDeleteForeign.status === 404, String(expDeleteForeign.status));
+const expDeleteOwn = await call('/api/experiments/exp_smoke_1', { method: 'DELETE', token: A });
+check('владелец удаляет исследование', expDeleteOwn.status === 200 && expDeleteOwn.json?.success === true, JSON.stringify(expDeleteOwn.json));
+const expDeleteAgain = await call('/api/experiments/exp_smoke_1', { method: 'DELETE', token: A });
+check('повторное удаление исследования = 404', expDeleteAgain.status === 404, String(expDeleteAgain.status));
+const expAfterDelete = await call('/api/experiments', { token: A });
+check('удалённое исследование исчезло из списка', !expAfterDelete.json?.experiments?.some((e) => e.id === 'exp_smoke_1'));
+
+const metricNoAuth = await call('/api/custom-metrics');
+check('GET /api/custom-metrics без токена = 401', metricNoAuth.status === 401, String(metricNoAuth.status));
+const metricBad = await call('/api/custom-metrics', { method: 'POST', token: A, body: { name: '' } });
+check('POST /api/custom-metrics без имени = 400', metricBad.status === 400 && metricBad.json?.error === 'invalid_metric', JSON.stringify(metricBad.json));
+
+const metricCreated = await call('/api/custom-metrics', {
+  method: 'POST',
+  token: A,
+  body: {
+    metric: {
+      id: 'cm_smoke_1',
+      name: 'Боль в плече',
+      trackingType: 'scale_1_10',
+      values: {
+        '2026-03-01': { date: '2026-03-01', value: 4 },
+        bad: { date: 'bad', value: 10 },
+      },
+    },
+  },
+});
+const savedMetric = metricCreated.json?.metric || {};
+check(
+  'POST /api/custom-metrics нормализует значения',
+  metricCreated.status === 200 &&
+    savedMetric.id === 'cm_smoke_1' &&
+    savedMetric.name === 'Боль в плече' &&
+    savedMetric.trackingType === 'scale_1_10' &&
+    Object.keys(savedMetric.values || {}).join(',') === '2026-03-01',
+  JSON.stringify({ status: metricCreated.status, type: savedMetric.trackingType, values: Object.keys(savedMetric.values || {}) }),
+);
+const metricListA = await call('/api/custom-metrics', { token: A });
+check('GET /api/custom-metrics возвращает свой показатель', metricListA.json?.customMetrics?.some((m) => m.id === 'cm_smoke_1'));
+const metricListB = await call('/api/custom-metrics', { token: B });
+check('чужой показатель не виден', !metricListB.json?.customMetrics?.some((m) => m.id === 'cm_smoke_1'));
+const metricDeleteForeign = await call('/api/custom-metrics/cm_smoke_1', { method: 'DELETE', token: B });
+check('чужой показатель нельзя удалить (404)', metricDeleteForeign.status === 404, String(metricDeleteForeign.status));
+const metricDeleteOwn = await call('/api/custom-metrics/cm_smoke_1', { method: 'DELETE', token: A });
+check('владелец удаляет показатель', metricDeleteOwn.status === 200 && metricDeleteOwn.json?.success === true, JSON.stringify(metricDeleteOwn.json));
+const metricAfterDelete = await call('/api/custom-metrics', { token: A });
+check('удалённый показатель исчез из списка', !metricAfterDelete.json?.customMetrics?.some((m) => m.id === 'cm_smoke_1'));
+
+const labAiNoAuth = await call('/api/ai/lab', { method: 'POST', body: { message: 'привет' } });
+check('POST /api/ai/lab без токена = 401', labAiNoAuth.status === 401, String(labAiNoAuth.status));
+const labAiEmpty = await call('/api/ai/lab', { method: 'POST', token: A, body: { message: '   ' } });
+check('POST /api/ai/lab без текста = 400', labAiEmpty.status === 400 && labAiEmpty.json?.error === 'message_required', JSON.stringify(labAiEmpty.json));
+const labAiLong = await call('/api/ai/lab', { method: 'POST', token: A, body: { message: 'x'.repeat(4001) } });
+check('POST /api/ai/lab со слишком длинным текстом = 413', labAiLong.status === 413 && labAiLong.json?.error === 'message_too_long', String(labAiLong.status));
+
+const analyzeNoAuth = await call('/api/ai/experiment-analyze', { method: 'POST', body: {} });
+check('POST /api/ai/experiment-analyze без токена = 401', analyzeNoAuth.status === 401, String(analyzeNoAuth.status));
+const analyzeBad = await call('/api/ai/experiment-analyze', { method: 'POST', token: A, body: { experiment: { title: '' } } });
+check('POST /api/ai/experiment-analyze без данных = 400', analyzeBad.status === 400, JSON.stringify(analyzeBad.json));
+const analyzeEmpty = await call('/api/ai/experiment-analyze', {
+  method: 'POST',
+  token: A,
+  body: {
+    experiment: {
+      id: 'exp_empty',
+      title: 'Пустое',
+      startDate: '2026-03-01',
+      durationDays: 7,
+      dependentMetric: { id: 'em_o', name: 'Жим', unit: 'кг', valueType: 'number' },
+    },
+  },
+});
+const analyzed = analyzeEmpty.json || {};
+check(
+  'разбор без замеров даёт честное «данных пока мало» без вызова ИИ',
+  analyzeEmpty.status === 200 &&
+    analyzed.aiProvider === 'heuristic' &&
+    analyzed.aiAvailable === false &&
+    analyzed.verdict === 'insufficient' &&
+    /мало/i.test(analyzed.summary || '') &&
+    !/8[,.]5\s*%|\+?4[,.]2\s*%/.test(analyzed.summary || ''),
+  JSON.stringify({ status: analyzeEmpty.status, provider: analyzed.aiProvider, verdict: analyzed.verdict, summary: String(analyzed.summary || '').slice(0, 160) }),
+);
+
 console.log(`\n${failures === 0 ? 'ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ' : `ПРОВАЛОВ: ${failures}`}`);
 process.exit(failures === 0 ? 0 : 1);

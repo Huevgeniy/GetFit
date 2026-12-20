@@ -1,812 +1,1280 @@
-import React, { useState, useEffect } from 'react';
+/**
+ * Лаборатория N=1: контейнер раздела.
+ *
+ * Четыре подраздела — «Обзор», «Исследования», «Показатели», «Связи» —
+ * и отдельный экран исследования. Данные хранятся в облаке (канонически),
+ * localStorage служит кэшем. ИИ только предлагает действия, пользователь
+ * подтверждает их в предпросмотре; удаление — только вручную.
+ */
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FlaskConical,
-  Sparkles,
-  CheckCircle2,
-  Plus,
+  AlertTriangle,
   ArrowRight,
-  Sliders,
-  BrainCircuit,
-  X,
+  CheckCircle2,
+  Copy,
+  FlaskConical,
+  Info,
+  Link2,
+  Plus,
   RefreshCw,
+  Search,
+  Sliders,
+  Sparkles,
+  Trash2,
 } from 'lucide-react';
-import { Experiment, CustomMetric, UserProfile, WorkoutRecord } from '../types';
+import type {
+  CustomMetric,
+  DailyNutritionRecord,
+  Experiment,
+  ExperimentAiConclusion,
+  ExperimentDailyLog,
+  ExperimentStatus,
+  PerformanceEntry,
+  ProgressOpenTarget,
+  ProgressVariant,
+  SleepRecord,
+  UserProfile,
+  WorkoutRecord,
+} from '../types';
+import { localDayKey } from '../lib/date';
 import { apiFetch } from '../lib/api';
-import { localDayKey, localDayKeyOffset } from '../lib/date';
+import type { LabAppData } from '../lib/labSources';
+import {
+  EXPERIMENT_DESIGNS,
+  EXPERIMENT_DESIGN_LABELS,
+  EXPERIMENT_STATUSES,
+  EXPERIMENT_STATUS_LABELS,
+  EXPERIMENT_TEMPLATES,
+  addDaysToKey,
+  computeExperimentStats,
+  createExperimentFromTemplate,
+  daysBetweenKeys,
+  defaultBaselineDays,
+  isExperimentDay,
+  newLabId,
+} from '../lib/labModel';
+import type { LabAiAction } from '../lib/labAi';
+import { useResearchLab } from '../hooks/useResearchLab';
+import { addBodyCustomMetric } from '../lib/bodyProgress';
+import { normalizeBodyProfile } from '../lib/bodyModel';
+import { LabBadge, formatLongDate, formatRuNumber, formatShortDate } from './lab/labUi';
+import { LabOverview, type LabTabId } from './lab/LabOverview';
+import { LabAiComposer } from './lab/LabAiComposer';
+import { LabExperimentWizard } from './lab/LabExperimentWizard';
+import { LabCheckinModal, type LabCheckinSavePayload } from './lab/LabCheckinModal';
+import { LabMetrics } from './lab/LabMetrics';
+import { LabExperimentScreen } from './lab/LabExperimentScreen';
+import { LabLinks } from './lab/LabLinks';
 
-interface ResearchLabViewProps {
+export interface ResearchLabViewProps {
   user: UserProfile;
-  pastWorkouts: WorkoutRecord[];
+  pastWorkouts?: WorkoutRecord[];
+  trainingSessions?: WorkoutRecord[];
+  performanceEntries?: PerformanceEntry[];
+  progressVariants?: ProgressVariant[];
+  sleepRecords?: SleepRecord[];
+  dailyNutritionRecords?: DailyNutritionRecord[];
+  aiAvailable?: boolean;
   onUpdateUser?: (updated: Partial<UserProfile>) => void;
+  onOpenProgress?: (target?: Omit<ProgressOpenTarget, 'nonce'>) => void;
 }
 
-/** Категории и типы замера хранятся латиницей, но показываем их по-русски. */
-const METRIC_CATEGORY_LABELS: Record<string, string> = {
-  recovery: 'Восстановление',
-  supplement: 'Добавки',
-  lifestyle: 'Образ жизни',
-  nutrition: 'Питание',
-  performance: 'Результат',
-  physical: 'Тело',
-  sleep: 'Сон',
-  hydration: 'Вода',
-};
+type ToastTone = 'ok' | 'error' | 'info';
 
-const METRIC_TRACKING_LABELS: Record<string, string> = {
-  scale_1_10: 'Шкала 1–10',
-  boolean: 'Да / нет',
-  number: 'Число',
-};
+interface ToastState {
+  text: string;
+  tone: ToastTone;
+}
 
-const metricCategoryLabel = (value?: string): string =>
-  value ? METRIC_CATEGORY_LABELS[value] || value : 'Без категории';
+interface ApplyResult {
+  ok: boolean;
+  message?: string;
+  experimentId?: string;
+}
 
-const metricTrackingLabel = (value?: string): string =>
-  value ? METRIC_TRACKING_LABELS[value] || value : 'Число';
+interface WizardState {
+  initial: Experiment | null;
+  templateId?: string;
+}
 
-const EXPERIMENT_TEMPLATES = [
+type StatusFilter = 'all' | ExperimentStatus;
+
+const TABS: Array<{ id: LabTabId; domId: string; label: string; icon: React.ReactNode }> = [
   {
-    title: '💧 Вода 3,5 л + сон 8 ч → лучший вес в жиме лёжа',
-    hypothesis: 'Если пить до 3,5 л воды в день и спать 8 часов, лучший вес в жиме лёжа вырастет на 3–5% за 21 день.',
-    durationDays: 21,
-    dependentMetric: { name: 'Лучший вес в жиме лёжа', unit: 'кг', type: 'performance' as const },
-    independentMetrics: [
-      { name: 'Вода', unit: 'литры', targetValue: 3.5, type: 'hydration' as const },
-      { name: 'Сон', unit: 'часы', targetValue: 8, type: 'sleep' as const },
-    ],
-    baselineValue: '100 кг',
+    id: 'overview',
+    domId: 'tour-lab-tab-overview',
+    label: 'Обзор',
+    icon: <Sparkles className="w-3.5 h-3.5" />,
   },
   {
-    title: '⚡ Креатин 5 г в день → общий вес и повторения',
-    hypothesis: 'Ежедневный приём 5 г креатина увеличит общий поднятый вес в базовых движениях на 7–10% к 28-му дню.',
-    durationDays: 28,
-    dependentMetric: { name: 'Общий вес за тренировку', unit: 'кг', type: 'volume' as const },
-    independentMetrics: [
-      { name: 'Креатин', unit: 'г', targetValue: 5, type: 'supplement' as const },
-    ],
-    baselineValue: '12 500 кг за тренировку',
+    id: 'experiments',
+    domId: 'tour-lab-tab-experiments',
+    label: 'Исследования',
+    icon: <FlaskConical className="w-3.5 h-3.5" />,
   },
   {
-    title: '☕ Кофеин 200 мг за 35 минут → легче переносить нагрузку',
-    hypothesis: 'Кофеин перед тренировкой снизит ощущение тяжести на рабочих подходах с 9 до 8 баллов при том же весе.',
-    durationDays: 14,
-    dependentMetric: { name: 'Средняя тяжесть тяжёлых подходов', unit: 'баллы (1–10)', type: 'rpe' as const },
-    independentMetrics: [
-      { name: 'Кофеин', unit: 'мг', targetValue: 200, type: 'supplement' as const },
-    ],
-    baselineValue: '8,8 из 10',
+    id: 'metrics',
+    domId: 'tour-lab-tab-metrics',
+    label: 'Показатели',
+    icon: <Sliders className="w-3.5 h-3.5" />,
   },
   {
-    title: '🥩 Белок 2 г на кг веса → восстановление мышц',
-    hypothesis: 'Если поднять белок до 2 г на кг веса, болезненность мышц через 48 часов после тренировки ног станет ниже.',
-    durationDays: 21,
-    dependentMetric: { name: 'Болезненность мышц через 48 ч', unit: 'баллы (1–10)', type: 'recovery' as const },
-    independentMetrics: [
-      { name: 'Белок', unit: 'г/день', targetValue: 170, type: 'nutrition' as const },
-    ],
-    baselineValue: '7 из 10',
+    id: 'links',
+    domId: 'tour-lab-tab-links',
+    label: 'Связи',
+    icon: <Link2 className="w-3.5 h-3.5" />,
   },
 ];
+
+const STATUS_BADGE_TONES: Record<ExperimentStatus, 'cyan' | 'emerald' | 'amber' | 'slate' | 'violet'> = {
+  draft: 'slate',
+  active: 'emerald',
+  paused: 'amber',
+  completed: 'cyan',
+  archived: 'slate',
+};
+
+const TOAST_STYLES: Record<ToastTone, string> = {
+  ok: 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40',
+  error: 'bg-rose-500/15 text-rose-200 border-rose-500/40',
+  info: 'bg-slate-800/95 text-slate-200 border-slate-600',
+};
+
+function progressPercent(experiment: Experiment, stats: { elapsedDays: number; durationDays: number }): number {
+  if (!stats.durationDays) return 0;
+  return Math.max(0, Math.min(100, Math.round((stats.elapsedDays / stats.durationDays) * 100)));
+}
 
 export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
   user,
   pastWorkouts,
+  trainingSessions,
+  performanceEntries,
+  progressVariants,
+  sleepRecords,
+  dailyNutritionRecords,
+  aiAvailable,
+  onUpdateUser,
+  onOpenProgress,
 }) => {
-  const [subTab, setSubTab] = useState<'experiments' | 'custom_metrics'>('experiments');
+  const {
+    experiments,
+    customMetrics,
+    sync,
+    refresh,
+    createExperiment,
+    upsertExperiment,
+    deleteExperiment,
+    duplicateExperiment,
+    setExperimentStatus,
+    recordDailyLog,
+    deleteDailyLog,
+    createMetric,
+    upsertMetric,
+    deleteMetric,
+    recordMetricValue,
+    deleteMetricValue,
+  } = useResearchLab();
 
-  // Experiments State
-  const [experiments, setExperiments] = useState<Experiment[]>(() => {
-    try {
-      const saved = localStorage.getItem('getfit_experiments');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {}
-    // Никаких демо-экспериментов: пустое состояние честнее вымышленных данных.
-    return [];
-  });
+  // Нормализуем пропсы: рендер-тесты и старые вызовы могут не передать часть данных.
+  const safeUser = (user && typeof user === 'object' ? user : {}) as UserProfile;
+  const safePastWorkouts = Array.isArray(pastWorkouts) ? pastWorkouts : [];
+  const safeTrainingSessions = Array.isArray(trainingSessions) ? trainingSessions : [];
+  const safePerformanceEntries = Array.isArray(performanceEntries) ? performanceEntries : [];
+  const safeProgressVariants = Array.isArray(progressVariants) ? progressVariants : [];
+  const safeSleepRecords = Array.isArray(sleepRecords) ? sleepRecords : [];
+  const safeNutritionRecords = Array.isArray(dailyNutritionRecords) ? dailyNutritionRecords : [];
+  const safeCustomMetrics = Array.isArray(customMetrics) ? customMetrics : [];
+  const safeExperiments = Array.isArray(experiments) ? experiments : [];
+  const aiReady = aiAvailable !== false;
+  const updateUser = typeof onUpdateUser === 'function' ? onUpdateUser : undefined;
+  const progressOpener = typeof onOpenProgress === 'function' ? onOpenProgress : undefined;
 
-  // Custom Metrics State
-  const [customMetrics, setCustomMetrics] = useState<CustomMetric[]>(() => {
-    try {
-      const saved = localStorage.getItem('getfit_custom_metrics');
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return [
-      { id: 'cm_shoulder_pain', name: 'Дискомфорт в плече', unit: 'баллы (1-10)', category: 'recovery', trackingType: 'scale_1_10' },
-      { id: 'cm_creatine', name: 'Креатин принят', unit: 'да/нет', category: 'supplement', trackingType: 'boolean' },
-      { id: 'cm_work_stress', name: 'Стресс на работе', unit: 'баллы (1-10)', category: 'lifestyle', trackingType: 'scale_1_10' },
-    ];
-  });
+  const today = useMemo(() => localDayKey(), []);
 
-  // Modal States
-  const [showNewExperimentModal, setShowNewExperimentModal] = useState(false);
-  const [showNewMetricModal, setShowNewMetricModal] = useState(false);
-  const [selectedExperiment, setSelectedExperiment] = useState<Experiment | null>(null);
-  const [showDailyCheckinModal, setShowDailyCheckinModal] = useState(false);
+  const labData = useMemo<LabAppData>(
+    () => ({
+      today,
+      user: safeUser,
+      pastWorkouts: safePastWorkouts,
+      trainingSessions: safeTrainingSessions,
+      performanceEntries: safePerformanceEntries,
+      progressVariants: safeProgressVariants,
+      sleepRecords: safeSleepRecords,
+      nutritionRecords: safeNutritionRecords,
+      customMetrics: safeCustomMetrics,
+    }),
+    [
+      today,
+      safeUser,
+      safePastWorkouts,
+      safeTrainingSessions,
+      safePerformanceEntries,
+      safeProgressVariants,
+      safeSleepRecords,
+      safeNutritionRecords,
+      safeCustomMetrics,
+    ],
+  );
 
-  // Daily log input state
-  const [logIndependent, setLogIndependent] = useState<Record<string, number>>({});
-  const [logDependent, setLogDependent] = useState<number>(100);
-  const [logNotes, setLogNotes] = useState('');
+  const experimentsRef = useRef(safeExperiments);
+  experimentsRef.current = safeExperiments;
+  const customMetricsRef = useRef(safeCustomMetrics);
+  customMetricsRef.current = safeCustomMetrics;
+  const userRef = useRef(safeUser);
+  userRef.current = safeUser;
+  const labDataRef = useRef(labData);
+  labDataRef.current = labData;
 
-  // New custom metric form state
-  const [metricName, setMetricName] = useState('');
-  const [metricCategory, setMetricCategory] = useState('physical');
-  const [metricTracking, setMetricTracking] = useState('scale_1_10');
-  const [metricUnit, setMetricUnit] = useState('баллы (1–10)');
-  const [metricError, setMetricError] = useState('');
+  const [tab, setTab] = useState<LabTabId>('overview');
+  const [activeExperimentId, setActiveExperimentId] = useState<string | null>(null);
+  const [wizard, setWizard] = useState<WizardState | null>(null);
+  const [checkin, setCheckin] = useState<{ ids: string[]; date: string } | null>(null);
+  const [analyzingId, setAnalyzingId] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  // AI Analysis state
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [aiAnalysisResult, setAiAnalysisResult] = useState<any>(null);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [tagFilter, setTagFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
 
-  // Sync to local storage and cloud backend
-  useEffect(() => {
-    localStorage.setItem('getfit_experiments', JSON.stringify(experiments));
-  }, [experiments]);
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    },
+    [],
+  );
 
-  useEffect(() => {
-    localStorage.setItem('getfit_custom_metrics', JSON.stringify(customMetrics));
-  }, [customMetrics]);
-
-  // Load from backend if available
-  useEffect(() => {
-    apiFetch('/api/experiments')
-      .then(res => res.json())
-      .then(data => {
-        if (data.experiments && data.experiments.length > 0) {
-          setExperiments(data.experiments);
-        }
-      })
-      .catch(() => {});
+  const notify = useCallback((text: string, tone: ToastTone = 'ok') => {
+    if (!text) return;
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    setToast({ text, tone });
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 4500);
   }, []);
 
-  const handleSaveExperimentToBackend = async (exp: Experiment) => {
-    try {
-      await apiFetch('/api/experiments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(exp),
-      });
-    } catch (e) {
-      console.warn('Backend sync error:', e);
-    }
+  const closeWizard = () => setWizard(null);
+
+  const switchTab = (next: LabTabId) => {
+    setTab(next);
+    setActiveExperimentId(null);
   };
 
-  const handleCreateFromTemplate = (template: typeof EXPERIMENT_TEMPLATES[0]) => {
-    const newExp: Experiment = {
-      id: `exp_${Date.now()}`,
-      title: template.title,
-      hypothesis: template.hypothesis,
-      startDate: localDayKey(),
-      endDate: localDayKeyOffset(template.durationDays),
-      durationDays: template.durationDays,
-      status: 'active',
-      dependentMetric: template.dependentMetric,
-      independentMetrics: template.independentMetrics,
-      baselineValue: template.baselineValue,
-      dailyLogs: {},
-    };
-
-    setExperiments(prev => [newExp, ...prev]);
-    setSelectedExperiment(newExp);
-    setShowNewExperimentModal(false);
-    handleSaveExperimentToBackend(newExp);
-  };
-
-  const handleOpenCheckin = (exp: Experiment) => {
-    setSelectedExperiment(exp);
-    const initialIndep: Record<string, number> = {};
-    exp.independentMetrics.forEach(m => {
-      initialIndep[m.name] = (typeof m.targetValue === 'number' ? m.targetValue : Number(m.targetValue)) || 0;
-    });
-    setLogIndependent(initialIndep);
-
-    // Try to auto-derive dependent value from today's workout if available
-    const todayStr = localDayKey();
-    const todaysWorkout = pastWorkouts.find(w => w.date === todayStr || (w.startedAt && w.startedAt.split('T')[0] === todayStr));
-    let autoVal = 100;
-    if (todaysWorkout && todaysWorkout.exercises?.length) {
-      const matchEx = todaysWorkout.exercises.find(e => 
-        e.name.toLowerCase().includes(exp.dependentMetric.name.toLowerCase()) ||
-        exp.dependentMetric.name.toLowerCase().includes(e.name.toLowerCase())
-      );
-      if (matchEx && matchEx.sets?.length) {
-        autoVal = Math.max(...matchEx.sets.map(s => s.calculated1RM || (s.weight * (1 + s.reps / 30))));
+  const focusAiInput = () => {
+    setTab('overview');
+    setActiveExperimentId(null);
+    window.setTimeout(() => {
+      const input = document.getElementById('lab-ai-input') as HTMLTextAreaElement | null;
+      if (input) {
+        try {
+          input.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        } catch {
+          /* старые браузеры */
+        }
+        input.focus();
       }
-    }
-    setLogDependent(Math.round(autoVal * 10) / 10);
-    setLogNotes('');
-    setShowDailyCheckinModal(true);
+    }, 80);
   };
 
-  const handleSaveDailyCheckin = () => {
-    if (!selectedExperiment) return;
-    const todayStr = localDayKey();
-    const updatedExp: Experiment = {
-      ...selectedExperiment,
-      dailyLogs: {
-        ...(selectedExperiment.dailyLogs || {}),
-        [todayStr]: {
-          date: todayStr,
-          independentValues: logIndependent,
-          dependentValue: logDependent,
-          notes: logNotes,
-        },
+  const openExperiment = (experimentId: string) => {
+    if (!experimentId) return;
+    if (!experimentsRef.current.some((item) => item.id === experimentId)) {
+      notify('Исследование не найдено — возможно, оно уже удалено.', 'error');
+      return;
+    }
+    setTab('experiments');
+    setActiveExperimentId(experimentId);
+  };
+
+  const openNewExperiment = (templateId?: string) => {
+    setWizard({ initial: null, templateId });
+  };
+
+  const openEditExperiment = (experiment: Experiment) => {
+    setWizard({ initial: experiment });
+  };
+
+  const openCheckin = (experimentIds: string[], date?: string) => {
+    const targetDate = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : today;
+    const existingIds = experimentIds.filter((id) =>
+      experimentsRef.current.some((item) => item.id === id),
+    );
+    if (!existingIds.length) return;
+    const inRange = existingIds.filter((id) => {
+      const experiment = experimentsRef.current.find((item) => item.id === id);
+      return experiment ? isExperimentDay(experiment, targetDate) : false;
+    });
+    if (!inRange.length) {
+      notify(
+        targetDate > today
+          ? 'Будущие дни нельзя отметить — выберите прошедшую дату или сегодня.'
+          : 'На выбранную дату исследования вне своего периода.',
+        'info',
+      );
+      return;
+    }
+    setCheckin({ ids: inRange, date: targetDate });
+  };
+
+  const handleWizardSubmit = async (experiment: Experiment) => {
+    const exists = experimentsRef.current.some((item) => item.id === experiment.id);
+    let saved: Experiment | null = null;
+    try {
+      saved = exists ? await upsertExperiment(experiment) : await createExperiment(experiment);
+    } catch (err: any) {
+      notify(err?.message || 'Не удалось сохранить исследование.', 'error');
+      throw err;
+    }
+    if (!saved) {
+      const error = new Error('Не удалось сохранить исследование.');
+      notify(error.message, 'error');
+      throw error;
+    }
+    setWizard(null);
+    setTab('experiments');
+    setActiveExperimentId(saved.id);
+    notify(
+      exists
+        ? 'Изменения сохранены.'
+        : saved.status === 'active'
+          ? 'Исследование создано и запущено.'
+          : 'Черновик исследования сохранён.',
+      'ok',
+    );
+  };
+
+  const handleCheckinSave = async (payload: LabCheckinSavePayload) => {
+    const saved = await recordDailyLog(
+      payload.experimentId,
+      payload.date,
+      {
+        ...(payload.dependentValue !== undefined ? { dependentValue: payload.dependentValue } : {}),
+        independentValues: payload.independentValues || {},
+        ...(payload.notes ? { notes: payload.notes } : {}),
+        ...(payload.sources ? { sources: payload.sources } : {}),
       },
-    };
-
-    setExperiments(prev => prev.map(e => e.id === updatedExp.id ? updatedExp : e));
-    setSelectedExperiment(updatedExp);
-    handleSaveExperimentToBackend(updatedExp);
-    setShowDailyCheckinModal(false);
+      { merge: false },
+    );
+    if (!saved) throw new Error('Не удалось сохранить замер.');
   };
 
-  const handleCreateMetric = (event: React.FormEvent) => {
-    event.preventDefault();
-    const name = metricName.trim();
-    if (!name) {
-      setMetricError('Введите название показателя');
-      return;
-    }
-    if (customMetrics.some(metric => metric.name.toLowerCase() === name.toLowerCase())) {
-      setMetricError('Такой показатель уже есть');
-      return;
-    }
-    const metric: CustomMetric = {
-      id: `cm_${Date.now().toString(36)}`,
-      name,
-      category: metricCategory,
-      trackingType: metricTracking,
-      unit: metricTracking === 'boolean' ? 'да/нет' : metricUnit.trim() || 'баллы (1–10)',
-      createdAt: new Date().toISOString(),
-    };
-    setCustomMetrics(prev => [...prev, metric]);
-    setMetricName('');
-    setMetricCategory('physical');
-    setMetricTracking('scale_1_10');
-    setMetricUnit('баллы (1–10)');
-    setMetricError('');
-    setShowNewMetricModal(false);
+  const handleCheckinDelete = async (experimentId: string, date: string) => {
+    const saved = await deleteDailyLog(experimentId, date);
+    if (!saved) throw new Error('Не удалось удалить замер.');
   };
 
-  const handleDeleteMetric = (id: string) => {
-    if (confirm('Удалить этот показатель? Записанные значения тоже исчезнут.')) {
-      setCustomMetrics(prev => prev.filter(metric => metric.id !== id));
+  const handleSetStatus = async (experimentId: string, status: ExperimentStatus) => {
+    const updated = await setExperimentStatus(experimentId, status);
+    if (updated) {
+      notify(`Статус: ${EXPERIMENT_STATUS_LABELS[updated.status] || updated.status}.`, 'ok');
+    } else {
+      notify('Не удалось изменить статус исследования.', 'error');
     }
   };
 
-  const handleRunAiAnalysis = async (exp: Experiment) => {
-    setIsAnalyzing(true);
-    setAiAnalysisResult(null);
+  const handleDuplicate = async (experimentId: string) => {
+    const copy = await duplicateExperiment(experimentId);
+    if (copy) {
+      notify(`Создана копия-черновик «${copy.title}».`, 'ok');
+    } else {
+      notify('Не удалось дублировать исследование.', 'error');
+    }
+  };
+
+  const handleDeleteExperiment = async (experiment: Experiment) => {
+    const success = await deleteExperiment(experiment.id);
+    if (success) {
+      setActiveExperimentId((prev) => (prev === experiment.id ? null : prev));
+      notify(`Исследование «${experiment.title}» удалено.`, 'info');
+    } else {
+      notify('Не удалось удалить исследование.', 'error');
+    }
+  };
+
+  const handleDeleteFromList = (experiment: Experiment) => {
+    const logsCount = Object.keys(experiment.dailyLogs || {}).length;
+    const ok = window.confirm(
+      `Удалить исследование «${experiment.title}»${logsCount ? ` и все его замеры (${logsCount})` : ''}? Это действие нельзя отменить.`,
+    );
+    if (ok) void handleDeleteExperiment(experiment);
+  };
+
+  const handleDeleteFinalLog = async (experimentId: string, date: string) => {
+    const ok = window.confirm(
+      `Удалить замер за ${formatLongDate(date)}? Это действие нельзя отменить.`,
+    );
+    if (!ok) return;
+    try {
+      await handleCheckinDelete(experimentId, date);
+      notify(`Замер за ${formatLongDate(date)} удалён.`, 'info');
+    } catch (err: any) {
+      notify(err?.message || 'Не удалось удалить замер.', 'error');
+    }
+  };
+
+  /**
+   * Детерминированный разбор: сервер сам считает статистику, ИИ только
+   * комментирует готовые числа. Сохраняем вывод с провайдером, датой и
+   * версией данных; при изменении данных экран покажет, что разбор устарел.
+   */
+  const analyzeExperiment = async (experimentId: string): Promise<ApplyResult> => {
+    const current = experimentsRef.current.find((item) => item.id === experimentId);
+    if (!current) {
+      return { ok: false, message: 'Исследование не найдено — возможно, оно уже удалено.' };
+    }
+    if (analyzingId) {
+      return { ok: false, message: 'Дождитесь окончания текущего разбора.' };
+    }
+    setAnalyzingId(experimentId);
     try {
       const res = await apiFetch('/api/ai/experiment-analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          experiment: exp,
-          userProfile: user,
-        }),
+        body: JSON.stringify({ experiment: current, userProfile: userRef.current }),
       });
-      const data = await res.json();
-      setAiAnalysisResult(data);
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(
+          String(data?.message || data?.error || `Не удалось получить разбор (HTTP ${res.status}).`),
+        );
+      }
+      const summary = String(data?.summary || '').trim().slice(0, 2000);
+      const statsText = String(data?.statsText || '').trim().slice(0, 2000);
+      if (!summary && !statsText) {
+        throw new Error('Сервер не вернул разбор по данным.');
+      }
+      const allowedVerdicts = ['supports', 'against', 'unclear', 'insufficient'];
+      const verdict = allowedVerdicts.includes(String(data?.verdict))
+        ? (data.verdict as ExperimentAiConclusion['verdict'])
+        : undefined;
+      const warningsRaw = Array.isArray(data?.warnings)
+        ? data.warnings
+        : Array.isArray(data?.stats?.warnings)
+          ? data.stats.warnings
+          : [];
+      const warnings = warningsRaw.map((item: unknown) => String(item)).filter(Boolean).slice(0, 20);
+      const calculatedAt =
+        typeof data?.calculatedAt === 'string' && data.calculatedAt
+          ? data.calculatedAt
+          : new Date().toISOString();
+      const provider =
+        typeof data?.aiProvider === 'string' && data.aiProvider ? data.aiProvider : 'heuristic';
+      const conclusion: ExperimentAiConclusion = {
+        id: newLabId('ai'),
+        summary: summary || statsText,
+        statsText,
+        recommendations: data?.recommendations
+          ? String(data.recommendations).trim().slice(0, 2000)
+          : undefined,
+        provider,
+        calculatedAt,
+        dataVersion: typeof data?.dataVersion === 'string' ? data.dataVersion : undefined,
+        ...(verdict ? { verdict } : {}),
+        ...(Array.isArray(warnings) && warnings.length ? { warnings } : {}),
+        ...(typeof data?.correlationDetected === 'boolean'
+          ? { correlationDetected: data.correlationDetected }
+          : {}),
+        ...(typeof data?.effectPercent === 'number' && Number.isFinite(data.effectPercent)
+          ? { effectPercent: data.effectPercent }
+          : {}),
+        ...(data?.stats && typeof data.stats === 'object' ? { stats: data.stats } : {}),
+      };
+
+      const latest = experimentsRef.current.find((item) => item.id === experimentId) || current;
+      const history = Array.isArray(latest.aiConclusions) ? latest.aiConclusions : [];
+      const next: Experiment = {
+        ...latest,
+        aiConclusions: [conclusion, ...history].slice(0, 20),
+      };
+      const saved = await upsertExperiment(next);
+      if (!saved) throw new Error('Не удалось сохранить разбор в исследовании.');
+
+      const message =
+        provider !== 'heuristic'
+          ? 'ИИ-разбор сохранён в исследовании.'
+          : 'Разбор по реальным данным сохранён: ИИ-провайдер не ответил, показана детерминированная статистика.';
+      notify(message, 'ok');
+      return { ok: true, experimentId, message };
     } catch (err: any) {
-      console.error('Analysis error:', err);
+      const message = err?.message || 'Не удалось выполнить разбор исследования.';
+      notify(message, 'error');
+      return { ok: false, message };
     } finally {
-      setIsAnalyzing(false);
+      setAnalyzingId(null);
     }
   };
 
+  /**
+   * Применение подтверждённого действия ИИ. Удаление здесь невозможно:
+   * таких типов действий просто нет.
+   */
+  const applyAiAction = async (action: LabAiAction): Promise<ApplyResult> => {
+    if (!action || typeof action !== 'object') {
+      return { ok: false, message: 'Некорректное действие.' };
+    }
+
+    if (action.type === 'create_experiment') {
+      const draft = action.experiment as unknown as Partial<Experiment>;
+      const saved = await createExperiment({
+        ...draft,
+        id: undefined,
+        createdAt: undefined,
+        updatedAt: undefined,
+        completedAt: undefined,
+        archivedAt: undefined,
+        dailyLogs: {},
+        reminders: { enabled: true, time: '20:00' },
+        phases: undefined,
+      });
+      if (!saved) return { ok: false, message: 'Не удалось создать исследование.' };
+      setTab('experiments');
+      return {
+        ok: true,
+        experimentId: saved.id,
+        message: `Создано исследование «${saved.title}»${saved.status === 'draft' ? ' (черновик)' : ''}.`,
+      };
+    }
+
+    if (action.type === 'update_experiment') {
+      const current = experimentsRef.current.find((item) => item.id === action.experimentId);
+      if (!current) {
+        return { ok: false, message: 'Исследование не найдено — возможно, оно уже удалено.' };
+      }
+      const patch = action.patch || {};
+      const timingChanged =
+        patch.design !== undefined ||
+        patch.startDate !== undefined ||
+        patch.endDate !== undefined ||
+        patch.durationDays !== undefined ||
+        patch.baselineDays !== undefined;
+
+      let merged: Partial<Experiment> = { ...current, ...patch };
+      if (timingChanged) {
+        const design = patch.design || current.design || 'continuous';
+        const startDate = patch.startDate || current.startDate;
+        let durationDays = current.durationDays;
+        let endDate = current.endDate;
+        if (patch.endDate) {
+          endDate = patch.endDate;
+          durationDays = Math.max(1, daysBetweenKeys(startDate, endDate) + 1);
+        } else if (patch.durationDays || patch.startDate || patch.design) {
+          durationDays = Math.max(
+            1,
+            Math.min(365, Math.round(patch.durationDays ?? current.durationDays ?? 1)),
+          );
+          endDate = addDaysToKey(startDate, durationDays - 1);
+        }
+        let baselineDays: number;
+        if (patch.baselineDays !== undefined) {
+          baselineDays = Math.max(0, Math.min(durationDays, Math.round(patch.baselineDays)));
+        } else if (patch.design && patch.design !== current.design) {
+          baselineDays = design === 'continuous' ? 0 : defaultBaselineDays(design, durationDays);
+        } else {
+          baselineDays =
+            current.baselineDays !== undefined
+              ? Math.max(0, Math.min(durationDays, current.baselineDays))
+              : design === 'continuous'
+                ? 0
+                : defaultBaselineDays(design, durationDays);
+        }
+        merged = {
+          ...merged,
+          design,
+          startDate,
+          endDate,
+          durationDays,
+          baselineDays,
+          phases: undefined,
+        };
+      }
+      if (patch.status === 'completed' && !merged.completedAt) {
+        merged.completedAt = new Date().toISOString();
+      }
+      const saved = await upsertExperiment(merged);
+      if (!saved) return { ok: false, message: 'Не удалось обновить исследование.' };
+      return {
+        ok: true,
+        experimentId: saved.id,
+        message: `Исследование «${saved.title}» обновлено.`,
+      };
+    }
+
+    if (action.type === 'log_checkin') {
+      const current = experimentsRef.current.find((item) => item.id === action.experimentId);
+      if (!current) {
+        return { ok: false, message: 'Исследование не найдено — возможно, оно уже удалено.' };
+      }
+      const date = action.date && /^\d{4}-\d{2}-\d{2}$/.test(action.date) ? action.date : today;
+      if (!isExperimentDay(current, date)) {
+        return {
+          ok: false,
+          message: `Дата ${formatLongDate(date)} вне периода исследования «${current.title}».`,
+        };
+      }
+      const sources: Record<string, 'ai'> = {};
+      if (action.dependentValue !== undefined) sources.outcome = 'ai';
+      const independentValues = action.independentValues || {};
+      for (const metric of current.independentMetrics || []) {
+        const key = metric.id || metric.name;
+        if (Object.prototype.hasOwnProperty.call(independentValues, key)) sources[key] = 'ai';
+      }
+      const log: Partial<ExperimentDailyLog> = {
+        ...(action.dependentValue !== undefined ? { dependentValue: action.dependentValue } : {}),
+        independentValues,
+        ...(action.notes ? { notes: action.notes } : {}),
+        ...(Object.keys(sources).length ? { sources } : {}),
+      };
+      if (
+        log.dependentValue === undefined &&
+        !Object.keys(independentValues).length &&
+        !log.notes
+      ) {
+        return { ok: false, message: 'В действии нет ни одного значения для замера.' };
+      }
+      const saved = await recordDailyLog(current.id, date, log, { merge: true });
+      if (!saved) return { ok: false, message: 'Не удалось сохранить замер.' };
+      return {
+        ok: true,
+        experimentId: saved.id,
+        message: `Замер за ${formatLongDate(date)} сохранён в «${saved.title}».`,
+      };
+    }
+
+    if (action.type === 'create_metric') {
+      const metric = action.metric;
+      if (!metric || !metric.name) {
+        return { ok: false, message: 'Не указано название показателя.' };
+      }
+      if (
+        customMetricsRef.current.some(
+          (item) => item.name.trim().toLowerCase() === metric.name.trim().toLowerCase(),
+        )
+      ) {
+        return { ok: false, message: `Показатель «${metric.name}» уже есть.` };
+      }
+      const created = await createMetric({
+        name: metric.name,
+        unit: metric.unit,
+        category: metric.category,
+        trackingType: metric.trackingType,
+        description: metric.description,
+        isLowerBetter: metric.isLowerBetter,
+        alsoInBodyProgress: Boolean(metric.alsoInBodyProgress),
+        values: {},
+      });
+      if (!created) return { ok: false, message: 'Не удалось создать показатель.' };
+      let linkedToProgress = false;
+      if (created.alsoInBodyProgress && created.trackingType !== 'boolean' && updateUser) {
+        const profile = normalizeBodyProfile(userRef.current.bodyProfile);
+        const added = addBodyCustomMetric(profile, {
+          name: created.name,
+          unit: created.unit,
+          isLowerBetter: Boolean(created.isLowerBetter),
+        });
+        if (added.metric) {
+          updateUser({ bodyProfile: added.profile });
+          linkedToProgress = true;
+        }
+      }
+      return {
+        ok: true,
+        message: linkedToProgress
+          ? `Показатель «${created.name}» создан и добавлен в «Прогресс → Своё тело».`
+          : `Показатель «${created.name}» создан.`,
+      };
+    }
+
+    if (action.type === 'analyze_experiment') {
+      return analyzeExperiment(action.experimentId);
+    }
+
+    return { ok: false, message: 'Это действие не изменяет данные.' };
+  };
+
+  const statsByExperiment = useMemo(() => {
+    const map: Record<string, ReturnType<typeof computeExperimentStats>> = {};
+    for (const experiment of safeExperiments) {
+      map[experiment.id] = computeExperimentStats(experiment, { today });
+    }
+    return map;
+  }, [safeExperiments, today]);
+
+  const allTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const experiment of safeExperiments) {
+      for (const tag of experiment.tags || []) {
+        if (tag) set.add(tag);
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'ru'));
+  }, [safeExperiments]);
+
+  const filteredExperiments = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return safeExperiments.filter((experiment) => {
+      if (statusFilter !== 'all' && experiment.status !== statusFilter) return false;
+      if (tagFilter !== 'all' && !(experiment.tags || []).includes(tagFilter)) return false;
+      if (!query) return true;
+      const haystack = [
+        experiment.title,
+        experiment.hypothesis,
+        experiment.notes || '',
+        experiment.dependentMetric?.name || '',
+        ...(experiment.independentMetrics || []).map((metric) => metric.name),
+        ...(experiment.tags || []),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(query);
+    });
+  }, [safeExperiments, statusFilter, tagFilter, searchQuery]);
+
+  const filtersActive = statusFilter !== 'all' || tagFilter !== 'all' || searchQuery.trim() !== '';
+  const resetFilters = () => {
+    setStatusFilter('all');
+    setTagFilter('all');
+    setSearchQuery('');
+  };
+
+  const activeExperiment = activeExperimentId
+    ? safeExperiments.find((item) => item.id === activeExperimentId) || null
+    : null;
+
+  useEffect(() => {
+    if (activeExperimentId && !activeExperiment) {
+      setActiveExperimentId(null);
+    }
+  }, [activeExperimentId, activeExperiment]);
+
+  const checkinExperiments = useMemo(() => {
+    if (!checkin) return [];
+    return checkin.ids
+      .map((id) => safeExperiments.find((item) => item.id === id))
+      .filter((item): item is Experiment => Boolean(item));
+  }, [checkin, safeExperiments]);
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: safeExperiments.length };
+    for (const status of EXPERIMENT_STATUSES) counts[status] = 0;
+    for (const experiment of safeExperiments) counts[experiment.status] += 1;
+    return counts;
+  }, [safeExperiments]);
+
   return (
     <div className="space-y-4 pb-20 animate-fade-in">
-      {/* Top Banner: Research Lab Identity */}
+      {/* Шапка раздела */}
       <div
         id="tour-lab-banner"
-        className="p-4 rounded-2xl bg-gradient-to-r from-cyan-950/50 via-slate-900 to-indigo-950/40 border border-cyan-500/30 flex items-center justify-between gap-3 shadow-lg"
+        className="p-4 rounded-2xl bg-gradient-to-r from-cyan-950/50 via-slate-900 to-indigo-950/40 border border-cyan-500/30 shadow-lg"
       >
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-xl bg-cyan-500/20 border border-cyan-500/40 flex items-center justify-center text-cyan-400 shrink-0">
-            <FlaskConical className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-extrabold text-white">Лаборатория привычек</h2>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">
-                Проверка на себе
-              </span>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-xl bg-cyan-500/20 border border-cyan-500/40 flex items-center justify-center text-cyan-400 shrink-0">
+              <FlaskConical className="w-6 h-6" />
             </div>
-            <p className="text-xs text-slate-300 mt-0.5">
-              Проверяйте привычки на себе, ведите циклы тренировок и находите связи между показателями
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Sub-Navigation Tabs */}
-      <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-900/80 rounded-xl border border-slate-800">
-        <button
-          type="button"
-          id="tour-lab-tab-experiments"
-          onClick={() => setSubTab('experiments')}
-          className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
-            subTab === 'experiments'
-              ? 'bg-gradient-to-r from-cyan-500/20 to-indigo-500/20 text-cyan-400 border border-cyan-500/30'
-              : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          <FlaskConical className="w-3.5 h-3.5" />
-          <span>Эксперименты</span>
-        </button>
-
-        <button
-          type="button"
-          id="tour-lab-tab-metrics"
-          onClick={() => setSubTab('custom_metrics')}
-          className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
-            subTab === 'custom_metrics'
-              ? 'bg-gradient-to-r from-emerald-500/20 to-teal-500/20 text-emerald-400 border border-emerald-500/30'
-              : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          <Sliders className="w-3.5 h-3.5" />
-          <span>Свои показатели</span>
-        </button>
-      </div>
-
-      {/* TAB 1: EXPERIMENTS (N=1 Self Studies) */}
-      {subTab === 'experiments' && (
-        <div id="tour-lab-experiments" className="space-y-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-300 uppercase tracking-wider">
-              Ваши исследования ({experiments.length})
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowNewExperimentModal(true)}
-              className="text-xs font-bold px-3 py-1.5 rounded-xl bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition flex items-center gap-1 shadow-md shadow-cyan-500/20"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Новый эксперимент
-            </button>
-          </div>
-
-          {/* List of experiments */}
-          <div className="space-y-3">
-            {experiments.length === 0 && (
-              <div className="rounded-2xl border border-dashed border-slate-700 bg-[#0e141b] p-6 text-center space-y-2">
-                <FlaskConical className="w-8 h-8 text-slate-600 mx-auto" />
-                <p className="text-sm font-semibold text-slate-300">Пока нет ни одного эксперимента</p>
-                <p className="text-[11px] text-slate-500 max-w-sm mx-auto">
-                  Выберите готовый шаблон или создайте своё исследование: приложение будет
-                  сравнивать факторы и результат по дням, без выдуманных данных.
-                </p>
-              </div>
-            )}
-            {experiments.map(exp => {
-              const logsCount = Object.keys(exp.dailyLogs || {}).length;
-              const isSelected = selectedExperiment?.id === exp.id;
-
-              return (
-                <div
-                  key={exp.id}
-                  onClick={() => setSelectedExperiment(exp)}
-                  className={`p-4 rounded-2xl border transition cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#111a24] border-cyan-500/50 shadow-lg shadow-cyan-950/40'
-                      : 'bg-[#0e141b] border-slate-800/80 hover:border-slate-700'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-400 border border-cyan-800/60">
-                        {exp.status === 'active' ? '● В процессе' : '✓ Завершён'}
-                      </span>
-                      <h3 className="text-sm font-bold text-white mt-1.5">{exp.title}</h3>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <div className="text-xs font-extrabold text-cyan-400">
-                        {logsCount} / {exp.durationDays} дн
-                      </div>
-                      <div className="text-[10px] text-slate-400 mt-0.5">дней замеров</div>
-                    </div>
-                  </div>
-
-                  <p className="text-xs text-slate-400 mt-2 italic leading-relaxed">
-                    «{exp.hypothesis}»
-                  </p>
-
-                  {/* Independent & Dependent badges */}
-                  <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] pt-3 border-t border-slate-800/80">
-                    <span className="text-slate-400">Влияние:</span>
-                    {exp.independentMetrics.map((ind, i) => (
-                      <span key={i} className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                        {ind.name} ({ind.targetValue} {ind.unit})
-                      </span>
-                    ))}
-                    <ArrowRight className="w-3 h-3 text-cyan-400" />
-                    <span className="px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 font-bold border border-cyan-700/50">
-                      🎯 {exp.dependentMetric.name} ({exp.dependentMetric.unit})
-                    </span>
-                  </div>
-
-                  {/* Action buttons if selected */}
-                  {isSelected && (
-                    <div className="mt-4 pt-3 border-t border-slate-800 flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleOpenCheckin(exp);
-                        }}
-                        className="flex-1 py-2 px-3 rounded-xl bg-gradient-to-r from-cyan-500 to-teal-500 text-slate-950 text-xs font-bold hover:brightness-110 transition flex items-center justify-center gap-1.5"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Внести замер за сегодня
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleRunAiAnalysis(exp);
-                        }}
-                        disabled={isAnalyzing}
-                        className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-400 border border-cyan-500/30 text-xs font-bold transition flex items-center gap-1.5"
-                      >
-                        {isAnalyzing ? (
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <BrainCircuit className="w-3.5 h-3.5" />
-                        )}
-                        ИИ-разбор эксперимента
-                      </button>
-                    </div>
-                  )}
-
-                  {/* AI Analysis Verdict if exists */}
-                  {isSelected && aiAnalysisResult && (
-                    <div className="mt-4 p-3.5 rounded-xl bg-gradient-to-br from-cyan-950/60 to-slate-900 border border-cyan-500/40 text-xs space-y-2 animate-fade-in">
-                      <div className="flex items-center justify-between">
-                <span className="font-bold text-cyan-400 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Вывод по эксперименту
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-extrabold text-white">Лаборатория N=1</h2>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">
+                  Проверка на себе
                 </span>
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                          {aiAnalysisResult.effectPercent > 0 ? `+${aiAnalysisResult.effectPercent}%` : `${aiAnalysisResult.effectPercent}%`} эффект
-                        </span>
-                      </div>
-                      <p className="text-slate-200 leading-relaxed font-medium">
-                        {aiAnalysisResult.summary}
-                      </p>
-                      <div className="text-[11px] text-cyan-300 font-mono bg-cyan-950/50 p-2 rounded-lg border border-cyan-800/40">
-                        📊 Что показали замеры: {aiAnalysisResult.statsText}
-                      </div>
-                      {aiAnalysisResult.recommendations && (
-                        <div className="text-slate-300 text-[11px] pt-1">
-                          <strong className="text-white block mb-0.5">Рекомендации тренера:</strong>
-                          {aiAnalysisResult.recommendations}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+              </div>
+              <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
+                Гибкие исследования, свои показатели и честная статистика — только по реальным замерам.
+                ИИ помогает оформить и объяснить, но ничего не меняет без вашего подтверждения.
+              </p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={focusAiInput}
+            className="px-3.5 py-2 rounded-xl text-xs font-bold bg-cyan-400 text-slate-950 hover:bg-cyan-300 transition flex items-center gap-1.5 shrink-0"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            Спросить ИИ
+          </button>
         </div>
-      )}
+      </div>
 
-      {/* TAB 3: CUSTOM METRICS & CORRELATIONS */}
-      {subTab === 'custom_metrics' && (
-        <div id="tour-lab-metrics" className="space-y-4">
-          <div className="p-3.5 rounded-xl bg-emerald-950/30 border border-emerald-500/30 flex items-start justify-between gap-3">
+      {/* Подразделы */}
+      <div
+        role="tablist"
+        aria-label="Разделы лаборатории"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-slate-900/80 rounded-xl border border-slate-800"
+      >
+        {TABS.map((item) => {
+          const active = tab === item.id;
+          const count =
+            item.id === 'experiments'
+              ? safeExperiments.length
+              : item.id === 'metrics'
+                ? safeCustomMetrics.length
+                : null;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              id={item.domId}
+              onClick={() => switchTab(item.id)}
+              className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                active
+                  ? 'bg-gradient-to-r from-cyan-500/20 to-indigo-500/20 text-cyan-300 border border-cyan-500/30'
+                  : 'text-slate-400 hover:text-white border border-transparent'
+              }`}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+              {count !== null && count > 0 && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+                  {count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Экран исследования вместо списка */}
+      {tab === 'experiments' && activeExperiment ? (
+        <LabExperimentScreen
+          experiment={activeExperiment}
+          labData={labData}
+          today={today}
+          aiAvailable={aiReady}
+          analyzing={analyzingId === activeExperiment.id}
+          onBack={() => setActiveExperimentId(null)}
+          onCheckin={(experimentId, date) => openCheckin([experimentId], date || today)}
+          onEdit={(experiment) => openEditExperiment(experiment)}
+          onDuplicate={(experimentId) => void handleDuplicate(experimentId)}
+          onSetStatus={(experimentId, status) => void handleSetStatus(experimentId, status)}
+          onDelete={(experiment) => void handleDeleteExperiment(experiment)}
+          onDeleteLog={(experimentId, date) => void handleDeleteFinalLog(experimentId, date)}
+          onAnalyze={(experiment) => void analyzeExperiment(experiment.id)}
+          onOpenProgress={progressOpener}
+          onNotify={notify}
+        />
+      ) : tab === 'overview' ? (
+        <div className="space-y-4">
+          <LabOverview
+            experiments={safeExperiments}
+            customMetrics={safeCustomMetrics}
+            labData={labData}
+            today={today}
+            sync={sync}
+            onRefresh={() => void refresh()}
+            onNewExperiment={() => openNewExperiment()}
+            onCheckin={(ids, date) => openCheckin(ids, date || today)}
+            onOpenExperiment={openExperiment}
+            onGoTab={switchTab}
+          />
+          <LabAiComposer
+            user={safeUser}
+            experiments={safeExperiments}
+            customMetrics={safeCustomMetrics}
+            labData={labData}
+            today={today}
+            aiAvailable={aiReady}
+            onApplyAction={applyAiAction}
+            onOpenExperiment={openExperiment}
+            onNotify={notify}
+          />
+        </div>
+      ) : tab === 'metrics' ? (
+        <LabMetrics
+          user={safeUser}
+          customMetrics={safeCustomMetrics}
+          onUpdateUser={updateUser}
+          onCreateMetric={createMetric}
+          onUpsertMetric={upsertMetric}
+          onDeleteMetric={deleteMetric}
+          onRecordMetricValue={recordMetricValue}
+          onDeleteMetricValue={deleteMetricValue}
+          onOpenProgress={progressOpener}
+          onNotify={notify}
+        />
+      ) : tab === 'links' ? (
+        <LabLinks
+          experiments={safeExperiments}
+          customMetrics={safeCustomMetrics}
+          today={today}
+          labData={labData}
+          onOpenExperiment={openExperiment}
+          onGoMetrics={() => switchTab('metrics')}
+        />
+      ) : (
+        <div id="tour-lab-experiments" className="space-y-4">
+          {/* Заголовок и создание */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
-                <Sliders className="w-4 h-4 text-emerald-400" />
-                Свои показатели
+              <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
+                Исследования ({filteredExperiments.length}
+                {filtersActive ? ` из ${safeExperiments.length}` : ''})
               </h3>
-              <p className="text-[11px] text-slate-300 mt-0.5">
-                Записывайте любые факторы (боль, кофеин, сон, стресс, сауна) и сравнивайте их с результатами тренировок
+              <p className="text-[10px] text-slate-500 mt-0.5">
+                Гипотеза → факторы → ежедневные замеры → честный вывод. Всё можно изменить или остановить.
               </p>
             </div>
             <button
               type="button"
-              onClick={() => setShowNewMetricModal(true)}
-              className="shrink-0 text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-emerald-500 text-slate-950 hover:bg-emerald-400 transition flex items-center gap-1"
+              id="lab-new-experiment"
+              onClick={() => openNewExperiment()}
+              className="text-xs font-bold px-3 py-1.5 rounded-xl bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition flex items-center gap-1 shadow-md shadow-cyan-500/20"
             >
               <Plus className="w-3.5 h-3.5" />
-              Добавить
+              Новое исследование
             </button>
           </div>
 
-          <div className="space-y-2.5">
-            {customMetrics.map(cm => (
-              <div
-                key={cm.id}
-                className="p-3 bg-[#0e141a] rounded-xl border border-slate-800 flex items-center justify-between gap-2"
-              >
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-white truncate">{cm.name}</div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">
-                    Категория: {metricCategoryLabel(cm.category)} • Единица: {cm.unit}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-[10px] px-2 py-1 rounded bg-slate-800 text-emerald-400 border border-slate-700">
-                    {metricTrackingLabel(cm.trackingType)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteMetric(cm.id)}
-                    aria-label={`Удалить показатель «${cm.name}»`}
-                    className="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
+          {/* Шаблоны быстрого старта */}
+          <div className="p-3 rounded-2xl bg-[#0e141b] border border-slate-800 space-y-2">
+            <div className="text-[10px] uppercase font-bold text-slate-500">
+              Быстрый старт из шаблона — откроется в мастере, можно поправить под себя
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {EXPERIMENT_TEMPLATES.map((template) => (
+                <button
+                  key={template.id}
+                  type="button"
+                  onClick={() => openNewExperiment(template.id)}
+                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-900 text-slate-300 border border-slate-700 hover:border-cyan-500/50 hover:text-cyan-200 transition text-left"
+                >
+                  {template.title}
+                </button>
+              ))}
+            </div>
           </div>
 
-          {customMetrics.length === 0 && (
-            <div className="text-center py-8 text-slate-500 text-xs">
-              Пока нет своих показателей. Добавьте первый — например, «Боль в плече» или «Кофеин».
+          {/* Фильтры */}
+          {safeExperiments.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 p-3 rounded-2xl bg-[#0e141b] border border-slate-800">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  aria-label="Поиск исследований"
+                  placeholder="Поиск по названию, гипотезе, фактору, тегу"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                />
+              </div>
+              <select
+                value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
+                aria-label="Фильтр по статусу"
+                className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
+              >
+                <option value="all">Все статусы ({statusCounts.all})</option>
+                {EXPERIMENT_STATUSES.map((status) => (
+                  <option key={status} value={status}>
+                    {EXPERIMENT_STATUS_LABELS[status]} ({statusCounts[status]})
+                  </option>
+                ))}
+              </select>
+              {allTags.length > 0 && (
+                <select
+                  value={tagFilter}
+                  onChange={(event) => setTagFilter(event.target.value)}
+                  aria-label="Фильтр по тегу"
+                  className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
+                >
+                  <option value="all">Все теги</option>
+                  {allTags.map((tag) => (
+                    <option key={tag} value={tag}>
+                      #{tag}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {filtersActive && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-slate-300 bg-slate-800 border border-slate-700 hover:bg-slate-700 transition"
+                >
+                  Сбросить
+                </button>
+              )}
             </div>
           )}
 
-          {/* Correlation Insight Sample */}
-          <div className="p-4 rounded-xl bg-[#111922] border border-cyan-500/30 text-xs space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-cyan-400">Что с чем связано</span>
-              <span className="text-[11px] font-mono text-emerald-400 font-bold">Сильная связь</span>
-            </div>
-            <p className="text-slate-300 leading-relaxed">
-              Заметна связь: когда сон был не короче <strong>7,5 часов</strong>, рабочий вес в жиме лёжа был выше. В такие дни общий поднятый вес оказывался в среднем на <strong>8,5% больше</strong>.
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: New custom metric */}
-      {showNewMetricModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/80 backdrop-blur-sm animate-fade-in">
-          <form
-            onSubmit={handleCreateMetric}
-            className="w-full max-w-md bg-[#0f1720] border border-[#1e293b] rounded-2xl p-5 shadow-2xl space-y-4"
-          >
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div>
-                <h3 className="text-sm font-bold text-white">Новый показатель</h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Что будем отслеживать и сравнивать с тренировками?
-                </p>
-              </div>
+          {/* Пустые состояния */}
+          {safeExperiments.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-slate-700 bg-[#0e141b] p-6 text-center space-y-2.5">
+              <FlaskConical className="w-8 h-8 text-slate-600 mx-auto" />
+              <p className="text-sm font-semibold text-slate-300">Пока нет ни одного исследования</p>
+              <p className="text-[11px] text-slate-500 max-w-md mx-auto leading-relaxed">
+                Выберите шаблон выше или создайте своё N=1-исследование: укажите гипотезу, результат и
+                факторы. Приложение будет считать только по вашим реальным замерам и честно скажет, если
+                данных пока мало.
+              </p>
               <button
                 type="button"
-                onClick={() => {
-                  setShowNewMetricModal(false);
-                  setMetricError('');
-                }}
-                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                onClick={() => openNewExperiment()}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition inline-flex items-center gap-1.5"
               >
-                <X className="w-4 h-4" />
+                <Plus className="w-3.5 h-3.5" />
+                Создать исследование
               </button>
             </div>
+          )}
 
-            <div>
-              <label className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
-                Название
-              </label>
-              <input
-                type="text"
-                value={metricName}
-                onChange={event => {
-                  setMetricName(event.target.value);
-                  setMetricError('');
-                }}
-                placeholder="Например: боль в плече, кофеин, стресс"
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
-                autoFocus
-              />
-              {metricError && <p className="text-[10px] text-rose-400 mt-1">{metricError}</p>}
-            </div>
-
-            <div>
-              <label className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
-                Категория
-              </label>
-              <select
-                value={metricCategory}
-                onChange={event => setMetricCategory(event.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
-              >
-                <option value="physical">Тело и самочувствие</option>
-                <option value="recovery">Восстановление</option>
-                <option value="supplement">Добавки</option>
-                <option value="nutrition">Питание</option>
-                <option value="lifestyle">Образ жизни</option>
-                <option value="performance">Результат тренировки</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
-                Как записывать
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  { id: 'scale_1_10', label: 'Шкала 1–10' },
-                  { id: 'number', label: 'Число' },
-                  { id: 'boolean', label: 'Да / нет' },
-                ].map(option => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    onClick={() => {
-                      setMetricTracking(option.id);
-                      setMetricUnit(option.id === 'boolean' ? 'да/нет' : 'баллы (1–10)');
-                    }}
-                    className={`px-2 py-2 rounded-lg text-[11px] font-semibold transition ${
-                      metricTracking === option.id
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'bg-slate-900 text-slate-400 border border-slate-700'
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {metricTracking !== 'boolean' && (
-              <div>
-                <label className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
-                  Единица измерения
-                </label>
-                <input
-                  type="text"
-                  value={metricUnit}
-                  onChange={event => setMetricUnit(event.target.value)}
-                  placeholder="баллы, мг, часы, кг"
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-            )}
-
-            <button
-              type="submit"
-              className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-bold transition"
-            >
-              Добавить показатель
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* Modal: Create Experiment from Templates */}
-      {showNewExperimentModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/80 backdrop-blur-sm animate-fade-in">
-          <div className="w-full max-w-lg bg-[#0f1720] border border-[#1e293b] rounded-2xl p-5 shadow-2xl flex flex-col max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <FlaskConical className="w-4 h-4 text-cyan-400" />
-                Выберите готовый эксперимент
-              </h3>
+          {safeExperiments.length > 0 && filteredExperiments.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-slate-700 bg-[#0e141b] p-5 text-center space-y-2">
+              <p className="text-xs font-semibold text-slate-300">Ничего не найдено по фильтрам</p>
+              <p className="text-[11px] text-slate-500">
+                Измените запрос или сбросьте фильтры, чтобы увидеть все исследования.
+              </p>
               <button
-                onClick={() => setShowNewExperimentModal(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                type="button"
+                onClick={resetFilters}
+                className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700 transition"
               >
-                <X className="w-4 h-4" />
+                Сбросить фильтры
               </button>
             </div>
+          )}
 
-            <div className="space-y-2.5 mt-4">
-              {EXPERIMENT_TEMPLATES.map((tmpl, idx) => (
-                <div
-                  key={idx}
-                  onClick={() => handleCreateFromTemplate(tmpl)}
-                  className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 hover:border-cyan-500/60 cursor-pointer transition text-xs group"
-                >
-                  <div className="flex items-center justify-between font-bold text-white group-hover:text-cyan-300 transition">
-                    <span>{tmpl.title}</span>
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-cyan-400 border border-slate-700">
-                      {tmpl.durationDays} дн
-                    </span>
-                  </div>
-                  <p className="text-slate-400 text-[11px] mt-1.5 leading-relaxed">
-                    {tmpl.hypothesis}
-                  </p>
-                  <div className="mt-2 text-[10px] text-slate-500">
-                    Базовый уровень: {tmpl.baselineValue}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Daily Check-in */}
-      {showDailyCheckinModal && selectedExperiment && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/80 backdrop-blur-sm animate-fade-in">
-          <div className="w-full max-w-md bg-[#0f1720] border border-[#1e293b] rounded-2xl p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div>
-                <h3 className="text-sm font-bold text-white">Замер за сегодня</h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">{selectedExperiment.title}</p>
-              </div>
-              <button
-                onClick={() => setShowDailyCheckinModal(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Independent variables inputs */}
+          {/* Список исследований */}
+          {filteredExperiments.length > 0 && (
             <div className="space-y-3">
-              <label className="text-xs font-semibold text-slate-300 block">
-                Независимые переменные (факторы влияния):
-              </label>
-              {selectedExperiment.independentMetrics.map(m => (
-                <div key={m.name} className="flex items-center justify-between bg-slate-900/80 p-2.5 rounded-xl border border-slate-800 text-xs">
-                  <span className="text-slate-300 font-medium">{m.name} ({m.unit}):</span>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={logIndependent[m.name] || ''}
-                    onChange={e => setLogIndependent(prev => ({ ...prev, [m.name]: parseFloat(e.target.value) || 0 }))}
-                    className="w-24 text-right bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-cyan-400 font-bold focus:outline-none"
-                  />
-                </div>
-              ))}
+              {filteredExperiments.map((experiment) => {
+                const stats = statsByExperiment[experiment.id] || computeExperimentStats(experiment, { today });
+                const percent = progressPercent(experiment, stats);
+                const canCheckinToday = isExperimentDay(experiment, today);
+                const resultPreview =
+                  stats.outcome.n > 0 && stats.outcome.overall
+                    ? `среднее ${formatRuNumber(stats.outcome.overall.mean, 2)} ${stats.outcome.unit}`.trim()
+                    : 'замеров пока нет';
+                const factorNames = (experiment.independentMetrics || []).map((metric) => metric.name);
+                return (
+                  <div
+                    key={experiment.id}
+                    className="p-4 rounded-2xl bg-[#0e141b] border border-slate-800/90 hover:border-slate-700 transition space-y-3"
+                    data-experiment-id={experiment.id}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <LabBadge tone={STATUS_BADGE_TONES[experiment.status]}>
+                            {EXPERIMENT_STATUS_LABELS[experiment.status] || experiment.status}
+                          </LabBadge>
+                          <LabBadge tone="violet">
+                            {EXPERIMENT_DESIGN_LABELS[experiment.design || 'continuous']}
+                          </LabBadge>
+                          {stats.insufficientData && (
+                            <LabBadge tone="amber">данных пока мало</LabBadge>
+                          )}
+                          {(experiment.tags || []).map((tag) => (
+                            <span
+                              key={tag}
+                              className="px-2 py-0.5 rounded-full text-[10px] bg-slate-800 text-slate-300 border border-slate-700"
+                            >
+                              #{tag}
+                            </span>
+                          ))}
+                        </div>
+                        <h4 className="mt-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openExperiment(experiment.id)}
+                            className="text-left text-sm font-bold text-white hover:text-cyan-300 transition leading-snug"
+                          >
+                            {experiment.title}
+                          </button>
+                        </h4>
+                        {experiment.hypothesis && (
+                          <p className="text-[11px] text-slate-400 mt-1 italic leading-relaxed line-clamp-2">
+                            «{experiment.hypothesis}»
+                          </p>
+                        )}
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-[11px] font-bold text-cyan-300">
+                          {formatShortDate(experiment.startDate)} — {formatShortDate(experiment.endDate, true)}
+                        </div>
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          {stats.elapsedDays} из {stats.durationDays} дн · {stats.durationDays} дн период
+                        </div>
+                        <div className="h-1.5 w-28 ml-auto mt-1 rounded-full bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400"
+                            style={{ width: `${percent}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
 
-              {/* Dependent variable input */}
-              <div className="pt-2 border-t border-slate-800">
-                <label className="text-xs font-semibold text-slate-300 block mb-1">
-                  Зависимый показатель: {selectedExperiment.dependentMetric.name} ({selectedExperiment.dependentMetric.unit})
-                </label>
-                <input
-                  type="number"
-                  step="0.5"
-                  value={logDependent}
-                  onChange={e => setLogDependent(parseFloat(e.target.value) || 0)}
-                  className="w-full bg-slate-950 border border-cyan-500/50 rounded-xl px-3 py-2 text-white font-bold text-sm focus:outline-none"
-                />
-              </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                      <span className="px-2 py-0.5 rounded bg-cyan-950/70 text-cyan-200 border border-cyan-800/60 font-semibold">
+                        🎯 {experiment.dependentMetric.name}
+                        {experiment.dependentMetric.unit ? ` (${experiment.dependentMetric.unit})` : ''}
+                      </span>
+                      {factorNames.length > 0 ? (
+                        factorNames.map((name) => (
+                          <span
+                            key={name}
+                            className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700"
+                          >
+                            {name}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-slate-500">факторы не заданы</span>
+                      )}
+                    </div>
 
-              {/* Notes */}
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Заметка о самочувствии:</label>
-                <input
-                  type="text"
-                  value={logNotes}
-                  onChange={e => setLogNotes(e.target.value)}
-                  placeholder="Отличный памп, легко пожал..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none"
-                />
-              </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px]">
+                      <div className="p-2 rounded-lg bg-slate-950/60 border border-slate-800">
+                        <div className="text-slate-500">Результат</div>
+                        <div className="text-slate-200 font-bold truncate">{resultPreview}</div>
+                      </div>
+                      <div className="p-2 rounded-lg bg-slate-950/60 border border-slate-800">
+                        <div className="text-slate-500">Замеров</div>
+                        <div className="text-slate-200 font-bold">
+                          {stats.outcome.n} / {stats.durationDays} дн
+                        </div>
+                      </div>
+                      <div className="p-2 rounded-lg bg-slate-950/60 border border-slate-800">
+                        <div className="text-slate-500">Соблюдение</div>
+                        <div className="text-slate-200 font-bold">
+                          {stats.adherencePercent === null
+                            ? '—'
+                            : `${formatRuNumber(stats.adherencePercent, 0)}%`}
+                        </div>
+                      </div>
+                      <div className="p-2 rounded-lg bg-slate-950/60 border border-slate-800">
+                        <div className="text-slate-500">Дизайн</div>
+                        <div className="text-slate-200 font-bold truncate">
+                          {EXPERIMENT_DESIGNS.includes(experiment.design || 'continuous')
+                            ? EXPERIMENT_DESIGN_LABELS[experiment.design || 'continuous']
+                            : experiment.design}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/80">
+                      <button
+                        type="button"
+                        onClick={() => openExperiment(experiment.id)}
+                        className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/25 transition flex items-center gap-1"
+                      >
+                        Открыть
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openCheckin([experiment.id], today)}
+                        disabled={!canCheckinToday}
+                        title={
+                          canCheckinToday
+                            ? 'Отметить замер за сегодня'
+                            : 'Сегодня вне периода исследования — откройте календарь на экране исследования'
+                        }
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 disabled:opacity-40 transition flex items-center gap-1"
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        {experiment.dailyLogs?.[today] ? 'Изменить замер' : 'Чек-ин'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDuplicate(experiment.id)}
+                        aria-label={`Дублировать исследование «${experiment.title}»`}
+                        title="Дублировать (копия откроется черновиком)"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-cyan-300 hover:bg-slate-800 transition"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                      <select
+                        value={experiment.status}
+                        onChange={(event) =>
+                          void handleSetStatus(experiment.id, event.target.value as ExperimentStatus)
+                        }
+                        aria-label={`Статус исследования «${experiment.title}»`}
+                        className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-cyan-500"
+                      >
+                        {EXPERIMENT_STATUSES.map((status) => (
+                          <option key={status} value={status}>
+                            {EXPERIMENT_STATUS_LABELS[status]}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="flex-1" />
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteFromList(experiment)}
+                        aria-label={`Удалить исследование «${experiment.title}»`}
+                        title="Удалить исследование (только вручную)"
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
+          )}
+        </div>
+      )}
 
-            <div className="pt-3 border-t border-slate-800 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowDailyCheckinModal(false)}
-                className="px-4 py-2 rounded-xl text-xs text-slate-400 hover:text-white"
-              >
-                Отмена
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveDailyCheckin}
-                className="px-5 py-2 rounded-xl text-xs font-bold text-slate-950 bg-cyan-400 hover:bg-cyan-300 transition shadow-md"
-              >
-                Зафиксировать
-              </button>
-            </div>
-          </div>
+      {/* Мастер создания/редактирования */}
+      {wizard && (
+        <LabExperimentWizard
+          key={wizard.initial?.id || wizard.templateId || 'new'}
+          initial={wizard.initial}
+          initialTemplateId={wizard.templateId}
+          today={today}
+          labData={labData}
+          onClose={closeWizard}
+          onSubmit={handleWizardSubmit}
+        />
+      )}
+
+      {/* Ежедневный чек-ин */}
+      {checkin && checkinExperiments.length > 0 && (
+        <LabCheckinModal
+          key={`${checkin.ids.join(',')}|${checkin.date}`}
+          experiments={checkinExperiments}
+          initialDate={checkin.date}
+          today={today}
+          labData={labData}
+          onClose={() => setCheckin(null)}
+          onSave={handleCheckinSave}
+          onDeleteLog={handleCheckinDelete}
+          onSaved={(savedCount, removedCount) => {
+            const parts: string[] = [];
+            if (savedCount > 0) parts.push(`сохранено замеров: ${savedCount}`);
+            if (removedCount > 0) parts.push(`удалено замеров: ${removedCount}`);
+            if (parts.length) notify(parts.join(' · '), 'ok');
+          }}
+        />
+      )}
+
+      {/* Тост */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-24 left-1/2 -translate-x-1/2 z-[70] max-w-[92vw] px-4 py-2.5 rounded-xl border shadow-2xl text-xs font-semibold flex items-start gap-2 ${TOAST_STYLES[toast.tone]}`}
+        >
+          {toast.tone === 'error' ? (
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          ) : toast.tone === 'info' ? (
+            <Info className="w-4 h-4 shrink-0 mt-0.5" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+          )}
+          <span className="leading-relaxed">{toast.text}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Закрыть уведомление"
+            className="ml-1 opacity-70 hover:opacity-100"
+          >
+            ×
+          </button>
         </div>
       )}
     </div>

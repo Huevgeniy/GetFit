@@ -9,7 +9,7 @@
  * Отметки об отправке хранятся отдельной таблицей, чтобы не перетирать
  * состояние пользователя, которое сохраняет клиент.
  */
-import { getLastNotification, listAllUserStates, recordNotification } from './storage.ts';
+import { getLastNotification, listAllUserStates, listCollectionForUsers, recordNotification } from './storage.ts';
 
 export type ReminderType = 'workout' | 'morning_log' | 'experiment' | `knowledge:${string}`;
 
@@ -22,6 +22,12 @@ export interface ReminderDecision {
 export interface ReminderOptions {
   /** Публичный адрес Mini App — добавляем ссылку в напоминания знаний. */
   appUrl?: string;
+  /**
+   * Активные эксперименты из коллекции лаборатории. Если не переданы,
+   * используется старый `state.experiments` (совместимость с тестами и
+   * старыми слепками состояния).
+   */
+  experiments?: any[];
 }
 
 export interface NotificationRunResult {
@@ -189,8 +195,19 @@ export function decideReminders(
   }
 
   // 3. Вечером напоминаем про активный эксперимент
-  const experiments = Array.isArray(state.experiments) ? state.experiments : [];
-  const activeExperiment = experiments.find((e: any) => e?.status === 'active');
+  const experiments = Array.isArray(options.experiments)
+    ? options.experiments
+    : Array.isArray(state.experiments)
+      ? state.experiments
+      : [];
+  const activeExperiment = experiments.find((e: any) => {
+    if (!e || e.status !== 'active') return false;
+    if (e.reminders && e.reminders.enabled === false) return false;
+    // Старые эксперименты без дат остаются совместимыми.
+    if (e.startDate && dateKey < String(e.startDate)) return false;
+    if (e.endDate && dateKey > String(e.endDate)) return false;
+    return true;
+  });
   if (inWindow(hour, EXPERIMENT_WINDOW) && activeExperiment) {
     const logs = activeExperiment.dailyLogs || {};
     if (!logs[dateKey]) {
@@ -284,13 +301,38 @@ export async function runNotificationCycle(
   const dryRun = Boolean(options.dryRun);
   const users = await listAllUserStates();
 
+  // Лаборатория хранит эксперименты отдельной коллекцией. Подмешиваем её
+  // к state.experiments: старые данные из слепка продолжают работать.
+  const tgUsers = users.filter((user) => user.userId.startsWith('tg:'));
+  let collectionByUser: Record<string, any[]> = {};
+  if (tgUsers.length) {
+    try {
+      collectionByUser = await listCollectionForUsers(
+        'experiments',
+        tgUsers.map((user) => user.userId),
+      );
+    } catch (err: any) {
+      console.warn('[notify] не удалось прочитать коллекцию экспериментов:', err?.message);
+    }
+  }
+
   const due: ReminderDecision[] = [];
   let skippedByCooldown = 0;
 
   for (const user of users) {
     // Напоминания отправляем только тем, кого бот может достать
     if (!user.userId.startsWith('tg:')) continue;
-    for (const decision of decideReminders(user.userId, user.state, now, { appUrl: options.appUrl })) {
+    const stateExperiments = Array.isArray(user.state?.experiments) ? user.state.experiments : [];
+    const collectionExperiments = collectionByUser[user.userId] || [];
+    const seen = new Set(collectionExperiments.map((item) => String(item?.id || '')));
+    const experiments = [
+      ...collectionExperiments,
+      ...stateExperiments.filter((item: any) => !seen.has(String(item?.id || ''))),
+    ];
+    for (const decision of decideReminders(user.userId, user.state, now, {
+      appUrl: options.appUrl,
+      experiments,
+    })) {
       const last = await getLastNotification(user.userId, decision.type);
       if (last && now.getTime() - new Date(last).getTime() < COOLDOWN_HOURS * HOUR_MS) {
         skippedByCooldown += 1;

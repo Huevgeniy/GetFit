@@ -1028,6 +1028,38 @@ check(
 check('в базовом отчёте нет блока заруб', !statsHtml.includes('Зарубы'));
 check('отчёт берёт шаги из синхронизированного профиля', statsHtml.includes('12\u00A0345'), statsHtml.slice(0, 200));
 
+// --- Лаборатория N=1: вкладки, ИИ-исследователь и честные пустые состояния ---
+const LabViewMod = require_(path.join(outDir, 'components', 'ResearchLabView.js'));
+const labHtml = renderToString(
+  React.createElement(LabViewMod.ResearchLabView, propsFor({ aiAvailable: true })),
+);
+check(
+  '«Лаборатория»: четыре вкладки с id для тура',
+  ['tour-lab-tab-overview', 'tour-lab-tab-experiments', 'tour-lab-tab-metrics', 'tour-lab-tab-links'].every((id) =>
+    labHtml.includes(id),
+  ) &&
+    ['Обзор', 'Исследования', 'Показатели', 'Связи'].every((label) => labHtml.includes(label)),
+  labHtml.slice(0, 200),
+);
+check('«Лаборатория»: на обзоре есть тур-якорь и пустое состояние без выдуманных цифр', labHtml.includes('tour-lab-overview') && labHtml.includes('Активных исследований пока нет'));
+check(
+  '«Лаборатория»: нет фиктивных процентов и «сильной связи»',
+  !/8,5\s*%|\+?4,2\s*%|Сильная связь/.test(labHtml),
+);
+check(
+  '«Лаборатория»: ИИ-исследователь с полем ввода доступен',
+  labHtml.includes('ИИ-исследователь') && labHtml.includes('lab-ai-input') && !labHtml.includes('ИИ-исследователь недоступен'),
+);
+const labNoAiHtml = renderToString(
+  React.createElement(LabViewMod.ResearchLabView, propsFor({ aiAvailable: false })),
+);
+check(
+  '«Лаборатория»: при недоступном ИИ честно сообщает и не блокирует вкладки',
+  labNoAiHtml.includes('ИИ-исследователь недоступен') &&
+    labNoAiHtml.includes('tour-lab-tab-overview') &&
+    labNoAiHtml.includes('Активных исследований пока нет'),
+);
+
 if (broken.length > 0) {
   console.log('\nТребуют ручного разбора:');
   for (const item of broken) console.log(`  • ${item.name}: ${item.message.split('\n')[0]}`);

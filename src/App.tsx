@@ -188,6 +188,11 @@ import {
   deviceUtcOffsetMinutes,
   localDayKeyOffset,
 } from './lib/date';
+import {
+  newLabId,
+  normalizeCustomMetric,
+  normalizeExperiment,
+} from './lib/labModel';
 
 export default function App() {
   // Navigation
@@ -2323,30 +2328,67 @@ export default function App() {
     };
   };
 
-  const handleLogMetricFromAi = (name: string, value: number, unit: string, category?: string) => {    if (name.toLowerCase().includes('вес')) {
-      setUser(prev => ({ ...prev, currentWeight: value }));
+  /**
+   * Старый глобальный ИИ-чат пишет свои показатели в тот же ключ, что и
+   * Лаборатория. Храним в актуальном формате (values по датам) и дублируем
+   * в облако, чтобы замер не потерялся после синхронизации.
+   */
+  const handleLogMetricFromAi = (name: string, value: number, unit: string, category?: string) => {
+    const cleanName = String(name || '').trim();
+    if (!cleanName || !Number.isFinite(Number(value))) return;
+    if (cleanName.toLowerCase().includes('вес')) {
+      setUser(prev => ({ ...prev, currentWeight: Number(value) }));
     }
+    const date = localDayKey();
+    const nowIso = new Date().toISOString();
+    let nextMetric: ReturnType<typeof normalizeCustomMetric> = null;
     try {
       const raw = localStorage.getItem('getfit_custom_metrics');
-      const list = raw ? JSON.parse(raw) : [];
-      const existingIdx = list.findIndex((m: any) => m.name.toLowerCase() === name.toLowerCase());
-      const nowStr = new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
-      if (existingIdx >= 0) {
-        list[existingIdx].currentValue = value;
-        list[existingIdx].history = [{ id: `mh_${Date.now()}`, date: nowStr, value }, ...(list[existingIdx].history || [])];
-      } else {
-        list.unshift({
-          id: `cm_${Date.now()}`,
-          name,
-          unit: unit || 'см',
-          category: category || 'physical',
-          currentValue: value,
-          history: [{ id: `mh_${Date.now()}`, date: nowStr, value }],
-        });
-      }
-      localStorage.setItem('getfit_custom_metrics', JSON.stringify(list));
+      const parsed = raw ? JSON.parse(raw) : [];
+      const list: any[] = Array.isArray(parsed) ? parsed : [];
+      const existingRaw = list.find(
+        (item: any) =>
+          item && typeof item === 'object' &&
+          String(item.name || '').trim().toLowerCase() === cleanName.toLowerCase(),
+      );
+      const existing = existingRaw ? normalizeCustomMetric(existingRaw) : null;
+      const base: any = existing || {
+        id: newLabId('cm'),
+        name: cleanName,
+        unit: unit || 'ед.',
+        category: category || 'physical',
+        trackingType: 'number',
+        values: {},
+      };
+      nextMetric = normalizeCustomMetric({
+        ...base,
+        name: base.name || cleanName,
+        values: {
+          ...(base.values || {}),
+          [date]: { date, value: Number(value) },
+        },
+        createdAt: base.createdAt || nowIso,
+        updatedAt: nowIso,
+      });
+      if (!nextMetric) return;
+      const nextList = [
+        nextMetric,
+        ...list.filter((item: any) => {
+          if (!item || typeof item !== 'object') return false;
+          if (item.id && item.id === nextMetric!.id) return false;
+          return String(item.name || '').trim().toLowerCase() !== nextMetric!.name.toLowerCase();
+        }),
+      ];
+      localStorage.setItem('getfit_custom_metrics', JSON.stringify(nextList));
       window.dispatchEvent(new Event('storage'));
-    } catch {}
+    } catch {
+      return;
+    }
+    apiFetch('/api/custom-metrics', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ metric: nextMetric }),
+    }).catch(() => {});
   };
 
   const handleLogDailyStateFromAi = (sleepHours: number, notes?: string, quality?: number) => {
@@ -2381,31 +2423,56 @@ export default function App() {
   };
 
   const handleCreateExperimentFromAi = (title: string, hypothesis: string, dependentMetric?: string, independentMetrics?: string[], durationDays?: number) => {
+    const days = Math.max(1, Math.min(365, Math.round(Number(durationDays) || 21)));
+    const factorNames = (Array.isArray(independentMetrics) && independentMetrics.length
+      ? independentMetrics
+      : ['Креатин 5 г в день'])
+      .map((item) => String(item || '').trim())
+      .filter(Boolean)
+      .slice(0, 10);
+    const nowIso = new Date().toISOString();
+    const experiment = normalizeExperiment({
+      id: newLabId('exp'),
+      title: String(title || '').trim() || 'Новый эксперимент',
+      hypothesis: hypothesis || '',
+      design: 'continuous',
+      startDate: localDayKey(),
+      durationDays: days,
+      status: 'active',
+      dependentMetric: {
+        name: String(dependentMetric || '').trim() || 'Лучший вес в жиме лёжа',
+        unit: 'кг',
+        type: 'performance',
+      },
+      independentMetrics: factorNames.map((name) => ({
+        name,
+        unit: 'ед',
+        type: 'supplement',
+      })),
+      dailyLogs: {},
+      reminders: { enabled: true, time: '20:00' },
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    if (!experiment) return;
     try {
       const raw = localStorage.getItem('getfit_experiments');
-      const list = raw ? JSON.parse(raw) : [];
-      const newExp = {
-        id: `exp_${Date.now()}`,
-        title: title || 'Новый эксперимент',
-        hypothesis: hypothesis || '',
-        startDate: localDayKey(),
-        endDate: localDayKeyOffset(durationDays || 21),
-        durationDays: durationDays || 21,
-        status: 'active',
-        dependentMetric: { name: dependentMetric || 'Лучший вес в жиме лёжа', unit: 'кг', type: 'performance' },
-        independentMetrics: (independentMetrics || ['Креатин 5 г в день']).map(m => ({ name: m, unit: 'ед', targetValue: 1, type: 'supplement' })),
-        baselineValue: 'Базовый замер',
-        dailyLogs: {},
-      };
-      list.unshift(newExp);
-      localStorage.setItem('getfit_experiments', JSON.stringify(list));
-      apiFetch('/api/experiments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newExp),
-      }).catch(() => {});
+      const parsed = raw ? JSON.parse(raw) : [];
+      const list: any[] = Array.isArray(parsed) ? parsed : [];
+      const nextList = [
+        experiment,
+        ...list.filter((item: any) => !item || typeof item !== 'object' || item.id !== experiment.id),
+      ];
+      localStorage.setItem('getfit_experiments', JSON.stringify(nextList));
       window.dispatchEvent(new Event('storage'));
-    } catch {}
+    } catch {
+      /* localStorage может быть недоступен — облако всё равно попробуем */
+    }
+    apiFetch('/api/experiments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ experiment }),
+    }).catch(() => {});
   };
 
   const handleResetAllData = () => {
@@ -2765,8 +2832,18 @@ export default function App() {
               {currentTab === 'lab' && features.lab && (
                 <ResearchLabView
                   user={user}
-                  pastWorkouts={trainingSessions}
+                  pastWorkouts={pastWorkouts}
+                  trainingSessions={trainingSessions}
+                  performanceEntries={performanceEntries}
+                  progressVariants={progressVariants}
+                  sleepRecords={sleepRecords}
+                  dailyNutritionRecords={dailyNutritionRecords}
+                  aiAvailable={
+                    !aiProviders ||
+                    Boolean(aiProviders.groq || aiProviders.gemini || aiProviders.deepseek)
+                  }
                   onUpdateUser={updated => setUser(prev => ({ ...prev, ...updated }))}
+                  onOpenProgress={openProgressAt}
                 />
               )}
 

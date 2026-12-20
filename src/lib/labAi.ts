@@ -1,0 +1,725 @@
+/**
+ * ИИ-исследователь Лаборатории.
+ *
+ * Модель не пишет в данные напрямую: она возвращает строгий JSON с действиями.
+ * Клиент показывает предпросмотр, пользователь подтверждает — только тогда
+ * действия применяются. Всё, что можно проверить детерминированно (id, даты,
+ * значения, источники), проверяется здесь ещё до предпросмотра.
+ */
+import type {
+  CustomMetric,
+  Experiment,
+  ExperimentDesign,
+  ExperimentMetricValueType,
+} from '../types';
+import {
+  EXPERIMENT_DESIGNS,
+  EXPERIMENT_STATUSES,
+  addDaysToKey,
+  coerceMetricValue,
+  daysBetweenKeys,
+  inferMetricValueType,
+  isDayKey,
+  newLabId,
+  normalizeCustomMetric,
+  normalizeExperiment,
+  normalizeExperimentMetric,
+  roundNumber,
+} from './labModel';
+import { isKnownLabSourceId } from './labSources';
+import { localDayKey } from './date';
+
+export type LabAiActionType =
+  | 'create_experiment'
+  | 'update_experiment'
+  | 'log_checkin'
+  | 'create_metric'
+  | 'analyze_experiment'
+  | 'ask_clarification'
+  | 'advice';
+
+export interface LabAiMetricDraft {
+  name: string;
+  unit?: string;
+  valueType?: ExperimentMetricValueType;
+  type?: string;
+  sourceId?: string;
+  exercise?: string;
+  variantId?: string;
+  bodyKey?: string;
+  customMetricId?: string;
+  labMetricId?: string;
+  lowerBetter?: boolean;
+  required?: boolean;
+  targetValue?: number | string;
+}
+
+export interface LabAiExperimentDraft {
+  title: string;
+  hypothesis?: string;
+  design?: ExperimentDesign;
+  startDate?: string;
+  endDate?: string;
+  durationDays?: number;
+  baselineDays?: number;
+  expectedEffect?: string;
+  tags?: string[];
+  notes?: string;
+  /** Для create разрешены только черновик и активный эксперимент. */
+  status?: 'draft' | 'active';
+  dependentMetric: LabAiMetricDraft;
+  independentMetrics?: LabAiMetricDraft[];
+}
+
+export interface LabAiExperimentPatch {
+  title?: string;
+  hypothesis?: string;
+  design?: ExperimentDesign;
+  startDate?: string;
+  endDate?: string;
+  durationDays?: number;
+  baselineDays?: number;
+  expectedEffect?: string;
+  tags?: string[];
+  notes?: string;
+  status?: 'draft' | 'active' | 'paused' | 'completed';
+}
+
+export interface LabAiCreateExperimentAction {
+  id: string;
+  type: 'create_experiment';
+  experiment: LabAiExperimentDraft;
+  rationale?: string;
+}
+
+export interface LabAiUpdateExperimentAction {
+  id: string;
+  type: 'update_experiment';
+  experimentId: string;
+  patch: LabAiExperimentPatch;
+  rationale?: string;
+}
+
+export interface LabAiLogCheckinAction {
+  id: string;
+  type: 'log_checkin';
+  experimentId: string;
+  date?: string;
+  dependentValue?: number | boolean | string;
+  independentValues?: Record<string, number | boolean | string>;
+  notes?: string;
+  rationale?: string;
+}
+
+export interface LabAiCreateMetricAction {
+  id: string;
+  type: 'create_metric';
+  metric: {
+    name: string;
+    unit?: string;
+    category?: string;
+    trackingType?: 'number' | 'scale_1_10' | 'boolean';
+    description?: string;
+    isLowerBetter?: boolean;
+    alsoInBodyProgress?: boolean;
+  };
+  rationale?: string;
+}
+
+export interface LabAiAnalyzeExperimentAction {
+  id: string;
+  type: 'analyze_experiment';
+  experimentId: string;
+  rationale?: string;
+}
+
+export interface LabAiClarificationAction {
+  id: string;
+  type: 'ask_clarification';
+  question: string;
+}
+
+export interface LabAiAdviceAction {
+  id: string;
+  type: 'advice';
+  text: string;
+}
+
+export type LabAiAction =
+  | LabAiCreateExperimentAction
+  | LabAiUpdateExperimentAction
+  | LabAiLogCheckinAction
+  | LabAiCreateMetricAction
+  | LabAiAnalyzeExperimentAction
+  | LabAiClarificationAction
+  | LabAiAdviceAction;
+
+export interface LabAiResponse {
+  reply: string;
+  actions: LabAiAction[];
+  aiProvider?: string;
+  today?: string;
+  disclaimer?: string;
+}
+
+export interface LabAiContext {
+  experiments?: Experiment[];
+  customMetrics?: CustomMetric[];
+  today?: string;
+  now?: Date;
+}
+
+export const LAB_AI_DISCLAIMER =
+  'ИИ только помогает оформить наблюдение. Цифры берутся из ваших данных, а корреляция не доказывает причинность.';
+
+const cleanText = (value: unknown, max: number): string =>
+  String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+
+const cleanMultiline = (value: unknown, max: number): string =>
+  String(value ?? '')
+    .replace(/\r\n/g, '\n')
+    .trim()
+    .slice(0, max);
+
+function cleanId(value: unknown, max = 80): string {
+  const text = String(value ?? '').trim();
+  return /^[A-Za-z0-9_.:-]+$/.test(text) && text.length <= max ? text : '';
+}
+
+function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+const SOURCE_IDS = new Set([
+  'sleep.duration',
+  'sleep.quality',
+  'steps.count',
+  'nutrition.calories',
+  'nutrition.protein',
+  'nutrition.fat',
+  'nutrition.carbs',
+  'nutrition.fiber',
+  'nutrition.water',
+  'workout.count',
+  'workout.tonnage',
+  'workout.duration',
+  'workout.rpe',
+  'workout.sets',
+  'exercise.one_rep_max',
+  'exercise.max_weight',
+  'exercise.reps',
+  'exercise.tonnage',
+  'performance.time',
+  'performance.distance',
+  'performance.pace',
+  'performance.rounds',
+  'body.metric',
+  'custom.metric',
+]);
+
+function sourceFromDraft(raw: LabAiMetricDraft): any {
+  // Повторная санитизация уже нормализованного действия (сервер → клиент):
+  // источник может лежать вложенным объектом `source`, а поля — в плоском виде.
+  const nested =
+    raw && typeof (raw as any).source === 'object' && (raw as any).source
+      ? (raw as any).source
+      : null;
+  if (nested && nested.kind && nested.kind !== 'app') return { kind: 'manual' };
+  const candidate: any = nested && nested.kind === 'app' ? nested : raw || {};
+  const sourceId = cleanText(candidate.sourceId, 60);
+  if (!sourceId) return { kind: 'manual' };
+  if (!SOURCE_IDS.has(sourceId) || !isKnownLabSourceId(sourceId)) return { kind: 'manual' };
+  if (sourceId.startsWith('exercise.') && !cleanText(candidate.exercise, 80) && !cleanId(candidate.variantId)) {
+    return { kind: 'manual' };
+  }
+  if (sourceId.startsWith('performance.') && !cleanId(candidate.variantId)) return { kind: 'manual' };
+  if (sourceId === 'body.metric' && !cleanText(candidate.bodyKey, 100) && !cleanId(candidate.customMetricId)) {
+    return { kind: 'manual' };
+  }
+  if (sourceId === 'custom.metric' && !cleanId(candidate.labMetricId)) return { kind: 'manual' };
+  return {
+    kind: 'app',
+    sourceId,
+    ...(cleanText(candidate.exercise, 80) ? { exercise: cleanText(candidate.exercise, 80) } : {}),
+    ...(cleanId(candidate.variantId) ? { variantId: cleanId(candidate.variantId) } : {}),
+    ...(cleanId(candidate.performanceMetric, 60)
+      ? { performanceMetric: cleanId(candidate.performanceMetric, 60) }
+      : {}),
+    ...(cleanText(candidate.bodyKey, 100) ? { bodyKey: cleanText(candidate.bodyKey, 100) } : {}),
+    ...(cleanId(candidate.customMetricId) ? { customMetricId: cleanId(candidate.customMetricId) } : {}),
+    ...(cleanId(candidate.labMetricId) ? { labMetricId: cleanId(candidate.labMetricId) } : {}),
+  };
+}
+
+function metricDraftToRaw(raw: LabAiMetricDraft, role: 'outcome' | 'factor', index: number): any {
+  const name = cleanText(raw?.name, 80);
+  if (!name) return null;
+  return {
+    id: newLabId(role === 'outcome' ? 'em_out' : 'em_f'),
+    name,
+    unit: cleanText(raw.unit, 24),
+    valueType: raw.valueType,
+    type: cleanText(raw.type, 32),
+    source: sourceFromDraft(raw),
+    targetValue: raw.targetValue,
+    required: raw.required,
+    lowerBetter: raw.lowerBetter,
+    __index: index,
+  };
+}
+
+function experimentDraftToExperiment(
+  draft: LabAiExperimentDraft,
+  context: LabAiContext,
+): Experiment | null {
+  if (!draft || typeof draft !== 'object') return null;
+  const title = cleanText(draft.title, 140);
+  const dependentRaw = metricDraftToRaw(draft.dependentMetric, 'outcome', 0);
+  if (!title || !dependentRaw) return null;
+  const today = context.today || localDayKey(context.now);
+  const startDate = isDayKey(draft.startDate) ? String(draft.startDate) : today;
+  const durationDays =
+    Number.isFinite(Number(draft.durationDays)) && Number(draft.durationDays) > 0
+      ? clampNumber(Math.round(Number(draft.durationDays)), 1, 365)
+      : 21;
+  const endDate = isDayKey(draft.endDate)
+    ? String(draft.endDate)
+    : addDaysToKey(startDate, durationDays - 1);
+  const design: ExperimentDesign = EXPERIMENT_DESIGNS.includes(draft.design as ExperimentDesign)
+    ? (draft.design as ExperimentDesign)
+    : 'continuous';
+  const factors: any[] = [];
+  for (let i = 0; i < (draft.independentMetrics || []).length && factors.length < 5; i += 1) {
+    const metric = metricDraftToRaw((draft.independentMetrics || [])[i], 'factor', i);
+    if (metric) factors.push(metric);
+  }
+  return normalizeExperiment(
+    {
+      id: newLabId('exp'),
+      title,
+      hypothesis: cleanMultiline(draft.hypothesis, 800),
+      design,
+      startDate,
+      endDate,
+      durationDays: Math.max(1, daysBetweenKeys(startDate, endDate) + 1),
+      baselineDays: draft.baselineDays,
+      expectedEffect: cleanText(draft.expectedEffect, 300),
+      tags: Array.isArray(draft.tags) ? draft.tags.slice(0, 8) : [],
+      notes: cleanMultiline(draft.notes, 2000),
+      status: draft.status === 'active' ? 'active' : 'draft',
+      dependentMetric: dependentRaw,
+      independentMetrics: factors,
+      dailyLogs: {},
+      reminders: { enabled: true, time: '20:00' },
+      createdAt: (context.now || new Date()).toISOString(),
+      updatedAt: (context.now || new Date()).toISOString(),
+    },
+    { today, now: context.now },
+  );
+}
+
+function sanitizeCreateExperiment(
+  raw: any,
+  context: LabAiContext,
+): LabAiCreateExperimentAction | null {
+  const experiment = experimentDraftToExperiment(raw?.experiment, context);
+  if (!experiment) return null;
+  return {
+    id: cleanId(raw?.id) || newLabId('act'),
+    type: 'create_experiment',
+    experiment: {
+      title: experiment.title,
+      hypothesis: experiment.hypothesis,
+      design: experiment.design,
+      startDate: experiment.startDate,
+      endDate: experiment.endDate,
+      durationDays: experiment.durationDays,
+      baselineDays: experiment.baselineDays,
+      expectedEffect: experiment.expectedEffect,
+      tags: experiment.tags,
+      notes: experiment.notes,
+      status: experiment.status === 'active' ? 'active' : 'draft',
+      dependentMetric: experiment.dependentMetric,
+      independentMetrics: experiment.independentMetrics,
+    } as any,
+    rationale: cleanText(raw?.rationale, 400) || undefined,
+  };
+}
+
+function sanitizeUpdateExperiment(
+  raw: any,
+  context: LabAiContext,
+): LabAiUpdateExperimentAction | null {
+  const experimentId = cleanId(raw?.experimentId);
+  const experiment = (context.experiments || []).find((item) => item.id === experimentId);
+  if (!experiment) return null;
+  const source = raw?.patch && typeof raw.patch === 'object' ? raw.patch : {};
+  const patch: LabAiExperimentPatch = {};
+  const title = cleanText(source.title, 140);
+  if (title) patch.title = title;
+  const hypothesis = cleanMultiline(source.hypothesis, 800);
+  if (hypothesis) patch.hypothesis = hypothesis;
+  if (EXPERIMENT_DESIGNS.includes(source.design)) patch.design = source.design;
+  if (isDayKey(source.startDate)) patch.startDate = source.startDate;
+  if (isDayKey(source.endDate)) patch.endDate = source.endDate;
+  if (Number.isFinite(Number(source.durationDays))) {
+    patch.durationDays = clampNumber(Math.round(Number(source.durationDays)), 1, 365);
+  }
+  if (Number.isFinite(Number(source.baselineDays))) {
+    patch.baselineDays = clampNumber(Math.round(Number(source.baselineDays)), 0, 365);
+  }
+  const expectedEffect = cleanText(source.expectedEffect, 300);
+  if (expectedEffect) patch.expectedEffect = expectedEffect;
+  if (Array.isArray(source.tags)) {
+    const tagSet = new Set<string>();
+    for (const tag of source.tags) {
+      const clean = cleanText(tag, 24).toLowerCase();
+      if (clean) tagSet.add(clean);
+    }
+    patch.tags = Array.from(tagSet).slice(0, 8);
+  }
+  const notes = cleanMultiline(source.notes, 2000);
+  if (notes) patch.notes = notes;
+  if (['draft', 'active', 'paused', 'completed'].includes(String(source.status))) {
+    patch.status = source.status;
+  }
+  if (!Object.keys(patch).length) return null;
+  // Даты не должны разваливать период: если патч ломает порядок, снимаем
+  // только дату(ы) из патча; если других изменений не осталось — действие не нужно.
+  if (patch.startDate || patch.endDate) {
+    const start = patch.startDate || experiment.startDate;
+    const end = patch.endDate || experiment.endDate;
+    if (end < start) {
+      delete patch.endDate;
+      delete patch.startDate;
+    }
+  }
+  if (!Object.keys(patch).length) return null;
+  return {
+    id: cleanId(raw?.id) || newLabId('act'),
+    type: 'update_experiment',
+    experimentId,
+    patch,
+    rationale: cleanText(raw?.rationale, 400) || undefined,
+  };
+}
+
+function sanitizeLogCheckin(raw: any, context: LabAiContext): LabAiLogCheckinAction | null {
+  const experimentId = cleanId(raw?.experimentId);
+  const experiment = (context.experiments || []).find((item) => item.id === experimentId);
+  if (!experiment) return null;
+  const today = context.today || localDayKey(context.now);
+  const date = isDayKey(raw?.date) ? String(raw.date) : today;
+  if (date < experiment.startDate || date > experiment.endDate) return null;
+
+  const independentValues: Record<string, number | boolean | string> = {};
+  const rawValues = raw?.independentValues && typeof raw.independentValues === 'object'
+    ? raw.independentValues
+    : {};
+  for (const metric of experiment.independentMetrics || []) {
+    const keys = [metric.id, metric.name].filter(Boolean) as string[];
+    const rawValue = keys.map((key) => rawValues[key]).find((value) => value !== undefined);
+    if (rawValue === undefined) continue;
+    const coerced = coerceMetricValue(metric, rawValue);
+    if (coerced === null) continue;
+    independentValues[metric.id || metric.name] = coerced;
+  }
+  let dependentValue: number | boolean | string | undefined;
+  if (raw?.dependentValue !== undefined) {
+    const coerced = coerceMetricValue(experiment.dependentMetric, raw.dependentValue);
+    if (coerced !== null) dependentValue = coerced;
+  }
+  const notes = cleanMultiline(raw?.notes, 500);
+  if (dependentValue === undefined && !Object.keys(independentValues).length && !notes) return null;
+  return {
+    id: cleanId(raw?.id) || newLabId('act'),
+    type: 'log_checkin',
+    experimentId,
+    date,
+    ...(dependentValue !== undefined ? { dependentValue } : {}),
+    ...(Object.keys(independentValues).length ? { independentValues } : {}),
+    ...(notes ? { notes } : {}),
+    rationale: cleanText(raw?.rationale, 400) || undefined,
+  };
+}
+
+function sanitizeCreateMetric(raw: any, context: LabAiContext): LabAiCreateMetricAction | null {
+  const source = raw?.metric && typeof raw.metric === 'object' ? raw.metric : raw;
+  const name = cleanText(source?.name, 80);
+  if (!name) return null;
+  const exists = (context.customMetrics || []).some(
+    (metric) => metric.name.toLowerCase() === name.toLowerCase(),
+  );
+  if (exists) return null;
+  const trackingType = ['number', 'scale_1_10', 'boolean'].includes(String(source?.trackingType))
+    ? (source.trackingType as 'number' | 'scale_1_10' | 'boolean')
+    : 'number';
+  const metric = normalizeCustomMetric(
+    {
+      id: newLabId('cm'),
+      name,
+      unit: cleanText(source?.unit, 24),
+      category: cleanText(source?.category, 32) || 'physical',
+      trackingType,
+      description: cleanMultiline(source?.description, 300),
+      isLowerBetter: source?.isLowerBetter,
+      alsoInBodyProgress: source?.alsoInBodyProgress,
+      values: {},
+      createdAt: (context.now || new Date()).toISOString(),
+      updatedAt: (context.now || new Date()).toISOString(),
+    },
+    { now: context.now },
+  );
+  if (!metric) return null;
+  return {
+    id: cleanId(raw?.id) || newLabId('act'),
+    type: 'create_metric',
+    metric: {
+      name: metric.name,
+      unit: metric.unit,
+      category: metric.category,
+      trackingType: (metric.trackingType || 'number') as any,
+      description: metric.description,
+      isLowerBetter: metric.isLowerBetter,
+      alsoInBodyProgress: metric.alsoInBodyProgress,
+    },
+    rationale: cleanText(raw?.rationale, 400) || undefined,
+  };
+}
+
+/**
+ * Проверяет действия ИИ по реальным данным пользователя.
+ * Возвращает только то, что можно безопасно показать в предпросмотре.
+ */
+export function sanitizeLabAiActions(rawActions: any, context: LabAiContext = {}): LabAiAction[] {
+  // Сначала отсеиваем невалидные/запрещённые действия, и только потом
+  // ограничиваем итог пятью: иначе удаление или мусор в начале ответа
+  // «съедали» бы лимит и валидные действия терялись.
+  const list = Array.isArray(rawActions) ? rawActions.slice(0, 40) : [];
+  const result: LabAiAction[] = [];
+  for (const raw of list) {
+    if (result.length >= 5) break;
+    if (!raw || typeof raw !== 'object') continue;
+    const type = String(raw.type || '');
+    let action: LabAiAction | null = null;
+    if (type === 'create_experiment') action = sanitizeCreateExperiment(raw, context);
+    else if (type === 'update_experiment') action = sanitizeUpdateExperiment(raw, context);
+    else if (type === 'log_checkin') action = sanitizeLogCheckin(raw, context);
+    else if (type === 'create_metric') action = sanitizeCreateMetric(raw, context);
+    else if (type === 'analyze_experiment') {
+      const experimentId = cleanId(raw.experimentId);
+      if ((context.experiments || []).some((item) => item.id === experimentId)) {
+        action = {
+          id: cleanId(raw.id) || newLabId('act'),
+          type: 'analyze_experiment',
+          experimentId,
+          rationale: cleanText(raw.rationale, 400) || undefined,
+        };
+      }
+    } else if (type === 'ask_clarification') {
+      const question = cleanMultiline(raw.question, 600);
+      if (question) {
+        action = { id: cleanId(raw.id) || newLabId('act'), type: 'ask_clarification', question };
+      }
+    } else if (type === 'advice') {
+      const text = cleanMultiline(raw.text, 1200);
+      if (text) action = { id: cleanId(raw.id) || newLabId('act'), type: 'advice', text };
+    }
+    if (action) result.push(action);
+  }
+  return result;
+}
+
+/** Разбор ответа модели: строгий JSON, без «магии» и без применения действий. */
+export function parseLabAiResponse(raw: string): { reply: string; actions: any[] } | null {
+  if (!raw) return null;
+  const text = String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  let parsed: any = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start < 0 || end <= start) return null;
+    try {
+      parsed = JSON.parse(text.slice(start, end + 1));
+    } catch {
+      return null;
+    }
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+  const reply = cleanMultiline(parsed.reply || parsed.message || parsed.summary, 2000);
+  const actions: any[] = Array.isArray(parsed.actions) ? parsed.actions : [];
+  if (!reply && !actions.length) return null;
+  return { reply, actions };
+}
+
+export interface LabAiActionPreview {
+  title: string;
+  lines: string[];
+  changesData: boolean;
+  tone: 'create' | 'update' | 'log' | 'metric' | 'analyze' | 'info';
+}
+
+function formatValue(value: unknown): string {
+  if (typeof value === 'boolean') return value ? 'да' : 'нет';
+  if (typeof value === 'number') return String(roundNumber(value, 2)).replace('.', ',');
+  return String(value ?? '—');
+}
+
+/** Описание действия для карточки предпросмотра. */
+export function describeLabAiAction(
+  action: LabAiAction,
+  context: LabAiContext = {},
+): LabAiActionPreview {
+  const experiments = context.experiments || [];
+  if (action.type === 'create_experiment') {
+    const draft = action.experiment;
+    const factors = (draft.independentMetrics || []).map((metric) => metric.name).join(', ');
+    return {
+      title: `Создать исследование «${draft.title}»`,
+      lines: [
+        `Гипотеза: ${draft.hypothesis || 'не указана'}`,
+        `Дизайн: ${draft.design || 'continuous'}, ${draft.startDate || 'сегодня'} — ${draft.endDate || '—'}`,
+        `Результат: ${draft.dependentMetric?.name || '—'}${draft.dependentMetric?.unit ? ` (${draft.dependentMetric.unit})` : ''}`,
+        `Факторы: ${factors || 'нет'}`,
+        `Статус: ${draft.status === 'active' ? 'активный' : 'черновик'}`,
+      ],
+      changesData: true,
+      tone: 'create',
+    };
+  }
+  if (action.type === 'update_experiment') {
+    const experiment = experiments.find((item) => item.id === action.experimentId);
+    const patch = action.patch;
+    const lines: string[] = [];
+    if (patch.title) lines.push(`Название: ${patch.title}`);
+    if (patch.hypothesis) lines.push(`Гипотеза: ${patch.hypothesis}`);
+    if (patch.design) lines.push(`Дизайн: ${patch.design}`);
+    if (patch.startDate || patch.endDate) {
+      lines.push(`Период: ${patch.startDate || experiment?.startDate || '—'} — ${patch.endDate || experiment?.endDate || '—'}`);
+    }
+    if (patch.status) lines.push(`Статус: ${patch.status}`);
+    if (patch.notes) lines.push(`Заметки: ${patch.notes}`);
+    return {
+      title: `Изменить «${experiment?.title || action.experimentId}»`,
+      lines: lines.length ? lines : ['Изменения без текстового описания'],
+      changesData: true,
+      tone: 'update',
+    };
+  }
+  if (action.type === 'log_checkin') {
+    const experiment = experiments.find((item) => item.id === action.experimentId);
+    const lines: string[] = [`Дата: ${action.date || 'сегодня'}`];
+    if (action.dependentValue !== undefined) {
+      lines.push(
+        `Результат «${experiment?.dependentMetric?.name || '—'}»: ${formatValue(action.dependentValue)} ${experiment?.dependentMetric?.unit || ''}`.trim(),
+      );
+    }
+    for (const [key, value] of Object.entries(action.independentValues || {})) {
+      const metric = (experiment?.independentMetrics || []).find(
+        (item) => item.id === key || item.name === key,
+      );
+      lines.push(`${metric?.name || key}: ${formatValue(value)} ${metric?.unit || ''}`.trim());
+    }
+    if (action.notes) lines.push(`Заметка: ${action.notes}`);
+    return {
+      title: `Замер «${experiment?.title || action.experimentId}»`,
+      lines,
+      changesData: true,
+      tone: 'log',
+    };
+  }
+  if (action.type === 'create_metric') {
+    return {
+      title: `Создать показатель «${action.metric.name}»`,
+      lines: [
+        `Тип: ${action.metric.trackingType || 'number'}`,
+        `Единица: ${action.metric.unit || '—'}`,
+        `Категория: ${action.metric.category || 'physical'}`,
+        ...(action.metric.description ? [`Описание: ${action.metric.description}`] : []),
+      ],
+      changesData: true,
+      tone: 'metric',
+    };
+  }
+  if (action.type === 'analyze_experiment') {
+    const experiment = experiments.find((item) => item.id === action.experimentId);
+    return {
+      title: `Разобрать «${experiment?.title || action.experimentId}»`,
+      lines: ['Будет использована только детерминированная статистика по вашим замерам.'],
+      changesData: true,
+      tone: 'analyze',
+    };
+  }
+  if (action.type === 'ask_clarification') {
+    return { title: 'Нужно уточнение', lines: [action.question], changesData: false, tone: 'info' };
+  }
+  return { title: 'Совет', lines: [action.text], changesData: false, tone: 'info' };
+}
+
+export const LAB_AI_SYSTEM_INSTRUCTION = `Ты — ИИ-исследователь внутри приложения GetFit. Помогаешь пользователю вести личные N=1-исследования: сон, вода, питание, добавки, тренировки, восстановление и свои показатели.
+
+ГЛАВНЫЕ ПРАВИЛА:
+1. Не выдумывай цифры, проценты, даты, источники и «доказанность». Если данных нет — честно скажи «данных пока мало».
+2. Не ставь диагнозы и не давай медицинских назначений. Красные флаги — повод обратиться к врачу.
+3. Ты не меняешь данные сам. Ты возвращаешь действия, пользователь подтвердит их в предпросмотре.
+4. Удаление запрещено. Не предлагай действий удаления.
+5. Для нового исследования статус только "draft" (черновик) или "active" (если пользователь явно просит начать сегодня).
+6. Используй реальные источники приложения: sourceId из списка доступных источников. Если подходящего источника нет — оставь sourceId пустым (ручной ввод).
+7. Для одного исследования — не больше 3 факторов. Даты в формате YYYY-MM-DD. Сегодняшняя дата передана в контексте.
+8. Если пользователь не указал результат, срок или хотя бы один фактор — задай один короткий уточняющий вопрос (ask_clarification), не придумывай за него.
+9. Замер (log_checkin) можно предложить только для существующего эксперимента и только с теми значениями, которые пользователь назвал или которые явно есть в переданных данных. Ничего не додумывай.
+10. Отвечай по-русски, коротко и по делу. В reply — 1–3 предложения.
+
+ФОРМАТ ОТВЕТА — СТРОГО JSON:
+{
+  "reply": "краткий ответ пользователю",
+  "actions": [
+    {
+      "type": "create_experiment",
+      "experiment": {
+        "title": "название",
+        "hypothesis": "если ..., то ...",
+        "design": "continuous|ab|aba",
+        "startDate": "YYYY-MM-DD",
+        "durationDays": 21,
+        "baselineDays": 5,
+        "status": "draft|active",
+        "expectedEffect": "что ожидаем",
+        "tags": ["сон"],
+        "dependentMetric": {"name": "Результат", "unit": "кг", "valueType": "number", "type": "performance", "sourceId": "exercise.one_rep_max", "exercise": "Жим лёжа"},
+        "independentMetrics": [
+          {"name": "Сон", "unit": "ч", "valueType": "number", "type": "sleep", "sourceId": "sleep.duration"}
+        ]
+      },
+      "rationale": "почему так"
+    },
+    {
+      "type": "update_experiment",
+      "experimentId": "exp_...",
+      "patch": {"title": "...", "endDate": "YYYY-MM-DD", "status": "paused"},
+      "rationale": "..."
+    },
+    {
+      "type": "log_checkin",
+      "experimentId": "exp_...",
+      "date": "YYYY-MM-DD",
+      "dependentValue": 100,
+      "independentValues": {"id_или_название_фактора": 7.5},
+      "notes": "...",
+      "rationale": "..."
+    },
+    {
+      "type": "create_metric",
+      "metric": {"name": "Боль в плече", "unit": "баллы (1–10)", "category": "recovery", "trackingType": "scale_1_10"},
+      "rationale": "..."
+    },
+    {"type": "analyze_experiment", "experimentId": "exp_...", "rationale": "..."},
+    {"type": "ask_clarification", "question": "..."},
+    {"type": "advice", "text": "..."}
+  ]
+}`;

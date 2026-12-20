@@ -84,6 +84,55 @@ const loggedExperiment = {
 };
 check('отмеченный день эксперимента не напоминает', !typesFor(loggedExperiment, NOW).includes('experiment'), JSON.stringify(typesFor(loggedExperiment, NOW)));
 
+// 6b. Эксперименты из коллекции лаборатории (options.experiments)
+const withOptions = (options) => notify.decideReminders('tg:1001', planUser, NOW, options).map((d) => d.type);
+const collectionExperiment = {
+  id: 'exp_col',
+  title: 'Сон и жим',
+  status: 'active',
+  startDate: '2026-03-01',
+  endDate: '2026-03-20',
+  reminders: { enabled: true },
+  dailyLogs: {},
+};
+const collectionDue = notify.decideReminders('tg:1001', planUser, NOW, { experiments: [collectionExperiment] });
+check(
+  'эксперимент из коллекции попадает в напоминания с названием',
+  collectionDue.some((d) => d.type === 'experiment' && d.text.includes('Сон и жим')),
+  JSON.stringify(collectionDue.map((d) => d.type)),
+);
+check(
+  'выключенные напоминания эксперимента молчат',
+  !withOptions({ experiments: [{ ...collectionExperiment, reminders: { enabled: false } }] }).includes('experiment'),
+);
+check(
+  'пауза/завершение/архив не напоминают',
+  !withOptions({ experiments: [{ ...collectionExperiment, status: 'paused' }] }).includes('experiment') &&
+    !withOptions({ experiments: [{ ...collectionExperiment, status: 'completed' }] }).includes('experiment') &&
+    !withOptions({ experiments: [{ ...collectionExperiment, status: 'archived' }] }).includes('experiment'),
+);
+check(
+  'эксперимент до старта и после конца не напоминает',
+  !withOptions({ experiments: [{ ...collectionExperiment, startDate: '2026-03-11' }] }).includes('experiment') &&
+    !withOptions({ experiments: [{ ...collectionExperiment, endDate: '2026-03-09' }] }).includes('experiment'),
+);
+check(
+  'отмеченный день в коллекции не напоминает',
+  !withOptions({ experiments: [{ ...collectionExperiment, dailyLogs: { [todayKey]: { outcomeValue: 1 } } }] }).includes('experiment'),
+);
+check(
+  'коллекция важнее старого state.experiments',
+  !withOptions({
+    experiments: [{ ...collectionExperiment, status: 'paused' }],
+  }).includes('experiment') &&
+    (() => {
+      const stateWithActive = { ...planUser, experiments: [collectionExperiment] };
+      return !notify
+        .decideReminders('tg:1001', stateWithActive, NOW, { experiments: [{ ...collectionExperiment, reminders: { enabled: false } }] })
+        .some((d) => d.type === 'experiment');
+    })(),
+);
+
 // 7. Цикл отправки: dry-run ничего не отправляет и не ставит отметку
 const sentCalls = [];
 const send = async (userId, text) => {
@@ -135,6 +184,45 @@ const retryCycle = await notify.runNotificationCycle(async () => true, { now: NO
 check('повторный проход доставляет то же напоминание', retryCycle.sent.length === 1, JSON.stringify(retryCycle.sent.map((d) => d.type)));
 
 fs.rmSync(dataDir2, { recursive: true, force: true });
+
+// 14. Цикл напоминаний читает активные эксперименты из коллекции лаборатории
+const dataDir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'getfit-notify3-'));
+fs.writeFileSync(
+  path.join(dataDir3, 'cloud_db.json'),
+  JSON.stringify(
+    {
+      users: { 'tg:3003': { ...planUser, experiments: [] } },
+      battles: [],
+      experiments: [
+        {
+          id: 'exp_col_1',
+          userId: 'tg:3003',
+          title: 'Коллекционный сон',
+          status: 'active',
+          startDate: '2026-03-01',
+          endDate: '2026-03-20',
+          dailyLogs: {},
+        },
+      ],
+      cycles: [],
+      customMetrics: [],
+      notifications: [],
+    },
+    null,
+    2,
+  ),
+  'utf-8',
+);
+process.env.DATA_DIR = dataDir3;
+await storage.initStorage();
+const collectionCycle = await notify.runNotificationCycle(async () => true, { now: NOW });
+check(
+  'цикл напоминаний берёт эксперимент из коллекции',
+  collectionCycle.sent.some((d) => d.type === 'experiment') &&
+    collectionCycle.sent.some((d) => /Коллекционный сон/.test(d.text || '')),
+  JSON.stringify(collectionCycle.sent.map((d) => ({ type: d.type, text: String(d.text || '').slice(0, 40) }))),
+);
+fs.rmSync(dataDir3, { recursive: true, force: true });
 
 fs.rmSync(dataDir, { recursive: true, force: true });
 console.log(`\n${failures === 0 ? 'ВСЕ ПРОВЕРКИ НАПОМИНАНИЙ ПРОЙДЕНЫ' : `ПРОВАЛОВ: ${failures}`}`);

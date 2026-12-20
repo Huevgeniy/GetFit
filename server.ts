@@ -36,6 +36,7 @@ import {
   setBackupEnabled,
   storageMode,
   upsertCollectionItem,
+  deleteCollectionItem,
   type BattleRecord,
   type DisciplineContractRecord,
   type SharedTemplateRecord,
@@ -74,6 +75,21 @@ import {
   type EntryParseContext,
 } from './src/lib/entryParser.ts';
 import { buildDisciplinesPromptBlock } from './src/lib/disciplines.ts';
+import {
+  EXPERIMENT_AI_DISCLAIMER,
+  buildHonestExperimentConclusion,
+  computeExperimentStats,
+  describeStatsForAi,
+  labDataVersion,
+  normalizeCustomMetric,
+  normalizeExperiment,
+} from './src/lib/labModel.ts';
+import {
+  LAB_AI_DISCLAIMER,
+  LAB_AI_SYSTEM_INSTRUCTION,
+  parseLabAiResponse,
+  sanitizeLabAiActions,
+} from './src/lib/labAi.ts';
 import {
   buildDailyPreview,
   clearPendingActions,
@@ -2995,7 +3011,11 @@ app.post('/api/ai/concierge', async (req, res) => {
 // 🔬 Research Lab & Experiments API (данные привязаны к пользователю сессии)
 app.get('/api/experiments', async (req, res) => {
   try {
-    res.json({ experiments: await listCollection('experiments', getAuthedUserId(req)) });
+    const stored = await listCollection('experiments', getAuthedUserId(req));
+    const experiments = stored
+      .map((item) => normalizeExperiment(item))
+      .filter(Boolean);
+    res.json({ experiments });
   } catch (err: any) {
     res.status(500).json({ error: 'storage_error', details: err?.message });
   }
@@ -3003,80 +3023,319 @@ app.get('/api/experiments', async (req, res) => {
 
 app.post('/api/experiments', async (req, res) => {
   try {
-    const experiment = req.body;
-    if (!experiment || !experiment.id) {
-      return res.status(400).json({ error: 'Experiment id required' });
+    const raw = req.body?.experiment && typeof req.body.experiment === 'object'
+      ? req.body.experiment
+      : req.body;
+    if (!raw || typeof raw !== 'object') {
+      return res.status(400).json({ error: 'experiment_required', message: 'Нужны данные исследования.' });
     }
+    const experiment = normalizeExperiment(raw);
+    if (!experiment) {
+      return res.status(400).json({ error: 'invalid_experiment', message: 'Не удалось прочитать исследование.' });
+    }
+    if (JSON.stringify(experiment).length > 1_500_000) {
+      return res.status(413).json({ error: 'too_large', message: 'Слишком много данных для одного исследования.' });
+    }
+    experiment.updatedAt = new Date().toISOString();
     const saved = await upsertCollectionItem('experiments', getAuthedUserId(req), experiment);
-    res.json({ success: true, experiment: saved });
+    res.json({ success: true, experiment: normalizeExperiment(saved) || saved });
   } catch (err: any) {
     res.status(500).json({ error: 'storage_error', details: err?.message });
   }
 });
 
-// AI Scientific Analysis for Experiment (Gemini + Grok Dual Engine)
+app.delete('/api/experiments/:id', async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    if (!id) return res.status(400).json({ error: 'id_required' });
+    const removed = await deleteCollectionItem('experiments', getAuthedUserId(req), id);
+    if (!removed) return res.status(404).json({ error: 'not_found' });
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: 'storage_error', details: err?.message });
+  }
+});
+
+/**
+ * Разбор эксперимента: сначала детерминированная статистика, потом ИИ.
+ * ИИ не считает цифры и не решает, «доказано» ли что-то: он только
+ * комментирует готовые числа. Если модели нет — возвращаем честный
+ * статистический вывод без выдуманного «+4,2%».
+ */
 app.post('/api/ai/experiment-analyze', async (req, res) => {
   try {
-    const { experiment, userProfile } = req.body;
+    const rawExperiment = req.body?.experiment;
+    const userProfile = req.body?.userProfile;
+    const experiment = normalizeExperiment(rawExperiment);
     if (!experiment) {
-      return res.status(400).json({ error: 'Experiment data required' });
+      return res.status(400).json({ error: 'experiment_required', message: 'Нужны данные эксперимента.' });
+    }
+    if (JSON.stringify(experiment).length > 1_500_000) {
+      return res.status(413).json({ error: 'too_large', message: 'Слишком много данных для разбора.' });
     }
 
-    const systemInstruction = `Ты — спортивный методист приложения GetFit.
-Твоя задача — понятно разобрать личный эксперимент атлета:
-1. Оцени, как выбранные факторы (сон, вода, добавки, кофеин, стресс) влияют на спортивный показатель (рабочий вес, подтягивания, общий вес, самочувствие).
-2. Опиши простыми словами, есть ли связь и насколько она заметна, посчитай изменение показателя в процентах. Не используй формулы, коэффициент корреляции, r и p-value.
-3. Сформулируй понятный вывод: подтвердилась гипотеза или нет, и дай 3 практические рекомендации.
+    const stats = computeExperimentStats(experiment);
+    const honest = buildHonestExperimentConclusion(stats);
+    const calculatedAt = new Date().toISOString();
+    const dataVersion = labDataVersion(experiment);
+    let aiAvailable = false;
+    let summary = honest.summary;
+    let recommendations = honest.recommendations;
+    let verdict = honest.verdict;
+    let provider: string = 'heuristic';
 
-Формат ответа СТРОГО JSON:
-{
-  "summary": "Понятный вывод: подтвердилась ли гипотеза и какой эффект заметен (2-3 предложения)",
-  "correlationDetected": true, // или false
-  "effectPercent": 5.4, // процент изменения показателя (положительный или отрицательный)
-  "statsText": "За 14 дней показатель вырос в среднем на 5%. Связь заметная, но замеров пока немного.",
-  "recommendations": "1. Продолжайте протокол... 2. Оптимизируйте тайминг... 3. Переходите к следующей фазе..."
-}`;
-
-    const prompt = `Данные эксперимента:
-- Название: "${experiment.title}"
-- Гипотеза: "${experiment.hypothesis}"
-- Длительность: ${experiment.durationDays} дней (с ${experiment.startDate} по ${experiment.endDate})
-- Основной показатель: ${JSON.stringify(experiment.dependentMetric)}
-- Факторы влияния: ${JSON.stringify(experiment.independentMetrics)}
-- Базовый замер: ${experiment.baselineValue || 'Не указан'}
-- Ежедневные замеры: ${JSON.stringify(experiment.dailyLogs || {})}
-- Профиль атлета: ${JSON.stringify(userProfile || {})}`;
+    if (stats.outcome.n === 0) {
+      return res.json({
+        summary,
+        verdict: 'insufficient',
+        correlationDetected: false,
+        effectPercent: null,
+        statsText: honest.statsText,
+        recommendations,
+        aiProvider: provider,
+        aiAvailable: false,
+        stats,
+        dataVersion,
+        calculatedAt,
+        disclaimer: EXPERIMENT_AI_DISCLAIMER,
+        warnings: stats.warnings,
+      });
+    }
 
     const aiResult = await callUnifiedAI({
-      systemInstruction,
-      prompt,
+      systemInstruction: `Ты — спортивный методист GetFit. Тебе дают УЖЕ ПОСЧИТАННУЮ статистику личного N=1-исследования.
+Твоя задача — только объяснить её простым языком и дать осторожные рекомендации.
+
+ЖЁСТКИЕ ПРАВИЛА:
+1. Не придумывай новые цифры, проценты, p-value, корреляции и «доказательства».
+2. Не утверждай, что гипотеза «доказана»: максимум «данные согласуются» или «данных пока мало».
+3. Если в статистике написано «данных пока мало» — verdict = "insufficient", никаких выводов об эффекте.
+4. Не давай медицинских назначений.
+5. Пиши по-русски, 2–4 предложения в summary и 2–3 короткие рекомендации.
+
+Верни строго JSON:
+{"summary":"...","verdict":"supports|against|unclear|insufficient","recommendations":"..."}`,
+      prompt: `Статистика эксперимента:
+${describeStatsForAi(stats)}
+
+Честный вывод без ИИ (можно переформулировать, но не менять смысл и цифры):
+${honest.summary}
+
+Что показали замеры:
+${honest.statsText}`,
       isJson: true,
-      temperature: 0.3,
+      temperature: 0.2,
       userProfile,
     });
 
     if (aiResult.text) {
-      try {
-        const parsed = JSON.parse(aiResult.text);
-        return res.json({ ...parsed, aiProvider: aiResult.provider });
-      } catch (e) {
-        // Fall through
+      const parsed = parseJsonLoose(aiResult.text);
+      if (parsed && typeof parsed === 'object') {
+        aiAvailable = true;
+        provider = aiResult.provider;
+        const candidateSummary = String(parsed.summary || '').trim().slice(0, 2000);
+        const candidateRecommendations = String(parsed.recommendations || '').trim().slice(0, 2000);
+        // Защита от выдуманных чисел и «доказанности»: каждое число должно быть
+        // в детерминированной статистике, а громкие утверждения о доказанности
+        // не принимаются — тогда остаётся честный текст без ИИ.
+        const groundedRef = `${describeStatsForAi(stats)} ${honest.summary} ${honest.statsText}`;
+        const groundedRecommendationsRef = `${groundedRef} ${honest.recommendations}`;
+        if (
+          candidateSummary &&
+          numbersAreGrounded(candidateSummary, groundedRef) &&
+          !containsUnprovenClaim(candidateSummary)
+        ) {
+          summary = candidateSummary;
+        }
+        if (
+          candidateRecommendations &&
+          numbersAreGrounded(candidateRecommendations, groundedRecommendationsRef) &&
+          !containsUnprovenClaim(candidateRecommendations)
+        ) {
+          recommendations = candidateRecommendations;
+        }
+        const allowedVerdicts = new Set(['supports', 'against', 'unclear', 'insufficient']);
+        if (stats.insufficientData) verdict = 'insufficient';
+        else if (allowedVerdicts.has(String(parsed.verdict))) verdict = parsed.verdict;
       }
     }
 
-    // Algorithmic statistical fallback
-    const logsCount = Object.keys(experiment.dailyLogs || {}).length;
     res.json({
-      summary: `За ${logsCount} дн. наблюдений виден рост показателя. Гипотеза пока подтверждается, но для точного вывода нужно больше замеров.`,
-      correlationDetected: logsCount >= 3,
-      effectPercent: 4.2,
-      statsText: `Замеров: ${logsCount}. Тренд вверх, без резких провалов.`,
-      recommendations: 'Продолжайте соблюдать режим сна и пить воду. Зафиксируйте результат в силовом блоке.',
-      aiProvider: 'heuristic',
+      summary,
+      verdict,
+      correlationDetected: honest.correlationDetected,
+      effectPercent: honest.effectPercent,
+      statsText: honest.statsText,
+      recommendations,
+      aiProvider: provider,
+      aiAvailable,
+      stats,
+      dataVersion,
+      calculatedAt,
+      disclaimer: EXPERIMENT_AI_DISCLAIMER,
+      warnings: stats.warnings,
     });
   } catch (err: any) {
     console.error('Experiment analyze error:', err);
     res.status(500).json({ error: 'Ошибка анализа эксперимента', details: err?.message });
+  }
+});
+
+/** Все числа из текста ИИ должны встречаться в детерминированной статистике. */
+function numbersAreGrounded(text: string, reference: string): boolean {
+  const extract = (value: string): string[] =>
+    (String(value).match(/-?\d+(?:[.,]\d+)?/g) || []).map((token) => token.replace(',', '.'));
+  const allowed = new Set(extract(reference));
+  return extract(text).every((token) => allowed.has(token));
+}
+
+/** Не пропускаем от ИИ заявления о «доказанности» и гарантиях (кроме отрицаний). */
+function containsUnprovenClaim(text: string): boolean {
+  const cleaned = String(text || '')
+    .toLowerCase()
+    .replace(/не\s+(?:доказ\w*|гарантир\w*|подтверждает\s+причин\w*)/g, ' ');
+  return /доказан|доказательств|гарантир|стопроцентн|\b100\s*%/.test(cleaned);
+}
+
+/**
+ * ИИ-исследователь: принимает обычный текст, возвращает предпросмотр действий.
+ * Сервер ничего не применяет и ничего не удаляет — это делает клиент после
+ * подтверждения пользователя.
+ */
+app.post('/api/ai/lab', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const message = String(body.message || '').trim();
+    if (!message) {
+      return res.status(400).json({ error: 'message_required', message: 'Напишите, что хотите проверить или записать.' });
+    }
+    if (message.length > 4000) {
+      return res.status(413).json({ error: 'message_too_long', message: 'Сообщение слишком длинное — сократите его.' });
+    }
+    const today = /^\d{4}-\d{2}-\d{2}$/.test(String(body.today || '')) ? String(body.today) : undefined;
+    const userId = getAuthedUserId(req);
+
+    const [storedExperiments, storedMetrics] = await Promise.all([
+      listCollection('experiments', userId).catch(() => []),
+      listCollection('custom_metrics', userId).catch(() => []),
+    ]);
+
+    const experimentMap = new Map<string, any>();
+    for (const item of storedExperiments) {
+      const normalized = normalizeExperiment(item);
+      if (normalized) experimentMap.set(normalized.id, normalized);
+    }
+    for (const item of Array.isArray(body.experiments) ? body.experiments.slice(0, 100) : []) {
+      const normalized = normalizeExperiment(item);
+      if (normalized) experimentMap.set(normalized.id, normalized);
+    }
+    const experiments = Array.from(experimentMap.values()).slice(0, 60);
+
+    const metricMap = new Map<string, any>();
+    for (const item of storedMetrics) {
+      const normalized = normalizeCustomMetric(item);
+      if (normalized) metricMap.set(normalized.id, normalized);
+    }
+    for (const item of Array.isArray(body.customMetrics) ? body.customMetrics.slice(0, 100) : []) {
+      const normalized = normalizeCustomMetric(item);
+      if (normalized) metricMap.set(normalized.id, normalized);
+    }
+    const customMetrics = Array.from(metricMap.values()).slice(0, 60);
+
+    const sortedExperiments = [...experiments].sort((a, b) => {
+      const rank = (status: string) => (status === 'active' ? 0 : status === 'draft' ? 1 : status === 'paused' ? 2 : 3);
+      return rank(a.status) - rank(b.status) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+    });
+    const relevant = sortedExperiments.slice(0, 8);
+    // Все id доступны для действий (санитизация принимает их из experiments),
+    // поэтому перечисляем весь список, а подробную статистику даём по основным.
+    const experimentIndex = sortedExperiments
+      .map((experiment) => `- ${experiment.id} — «${experiment.title}» (${experiment.status})`)
+      .join('\n');
+
+    const experimentBriefs = relevant
+      .map((experiment) => {
+        const stats = computeExperimentStats(experiment, { today });
+        return [
+          `id=${experiment.id}; статус=${experiment.status}; дизайн=${experiment.design}; «${experiment.title}»`,
+          `результат: ${experiment.dependentMetric?.name} (${experiment.dependentMetric?.unit || 'ед.'}), факторов: ${(experiment.independentMetrics || []).length}`,
+          describeStatsForAi(stats).split('\n').slice(1, 6).join('\n'),
+        ].join('\n');
+      })
+      .join('\n---\n');
+
+    const metricBrief = customMetrics.length
+      ? customMetrics
+          .slice(0, 20)
+          .map((metric) => {
+            const dates = Object.keys(metric.values || {}).sort().slice(-3);
+            const latest = dates.map((date) => `${date}: ${String(metric.values?.[date]?.value ?? '—')}`).join(', ');
+            return `${metric.id} — ${metric.name} (${metric.unit}, ${metric.trackingType || 'number'})${latest ? `; последние: ${latest}` : ''}`;
+          })
+          .join('\n')
+      : 'своих показателей пока нет';
+
+    const sourcesSummary = String(body.sourcesSummary || '').slice(0, 4000);
+    const prompt = `Сегодня: ${today || new Date().toISOString().slice(0, 10)}
+
+Доступные источники данных приложения (используй их sourceId, если подходят):
+${sourcesSummary || 'источники не переданы — предлагай ручной ввод'}
+
+Свои показатели лаборатории:
+${metricBrief}
+
+Существующие исследования (id можно использовать только из этого списка):
+${experimentIndex || 'исследований пока нет'}
+
+Подробная статистика по основным исследованиям:
+${experimentBriefs || 'данных пока нет'}
+
+Сообщение пользователя:
+"""
+${message}
+"""
+
+Верни строго JSON по схеме. Если данных для действия не хватает — задай один уточняющий вопрос. Не выдумывай значения замеров.`;
+
+    const aiResult = await callUnifiedAI({
+      systemInstruction: LAB_AI_SYSTEM_INSTRUCTION,
+      prompt,
+      isJson: true,
+      temperature: 0.3,
+      userProfile: body.userProfile,
+    });
+
+    if (!aiResult.text) {
+      return res.status(503).json({
+        error: 'ai_unavailable',
+        message: 'ИИ-исследователь недоступен: на сервере не настроен ключ Gemini, Groq или DeepSeek. Ручные формы Лаборатории работают.',
+      });
+    }
+
+    const parsed = parseLabAiResponse(aiResult.text);
+    if (!parsed) {
+      return res.status(502).json({
+        error: 'bad_ai_response',
+        message: 'ИИ вернул ответ в неожиданном формате. Попробуйте ещё раз.',
+      });
+    }
+
+    const actions = sanitizeLabAiActions(parsed.actions, {
+      experiments,
+      customMetrics,
+      today,
+    });
+
+    res.json({
+      reply: parsed.reply,
+      actions,
+      aiProvider: aiResult.provider,
+      today: today || new Date().toISOString().slice(0, 10),
+      disclaimer: LAB_AI_DISCLAIMER,
+    });
+  } catch (err: any) {
+    console.error('Lab AI error:', err?.message || err);
+    res.status(500).json({ error: 'lab_ai_failed', message: 'Не удалось получить ответ ИИ-исследователя.' });
   }
 });
 
@@ -3591,7 +3850,9 @@ ${buildDisciplinesPromptBlock(userProfile?.selectedDisciplines)}
 // 📐 Custom Metrics API
 app.get('/api/custom-metrics', async (req, res) => {
   try {
-    res.json({ customMetrics: await listCollection('custom_metrics', getAuthedUserId(req)) });
+    const stored = await listCollection('custom_metrics', getAuthedUserId(req));
+    const customMetrics = stored.map((item) => normalizeCustomMetric(item)).filter(Boolean);
+    res.json({ customMetrics });
   } catch (err: any) {
     res.status(500).json({ error: 'storage_error', details: err?.message });
   }
@@ -3599,12 +3860,32 @@ app.get('/api/custom-metrics', async (req, res) => {
 
 app.post('/api/custom-metrics', async (req, res) => {
   try {
-    const metric = req.body;
-    if (!metric || !metric.id) {
-      return res.status(400).json({ error: 'Metric id required' });
+    const raw = req.body?.metric && typeof req.body.metric === 'object' ? req.body.metric : req.body;
+    if (!raw || typeof raw !== 'object') {
+      return res.status(400).json({ error: 'metric_required', message: 'Нужны данные показателя.' });
     }
+    const metric = normalizeCustomMetric(raw);
+    if (!metric) {
+      return res.status(400).json({ error: 'invalid_metric', message: 'Не удалось прочитать показатель.' });
+    }
+    if (JSON.stringify(metric).length > 1_000_000) {
+      return res.status(413).json({ error: 'too_large', message: 'Слишком много значений для одного показателя.' });
+    }
+    metric.updatedAt = new Date().toISOString();
     const saved = await upsertCollectionItem('custom_metrics', getAuthedUserId(req), metric);
-    res.json({ success: true, metric: saved });
+    res.json({ success: true, metric: normalizeCustomMetric(saved) || saved });
+  } catch (err: any) {
+    res.status(500).json({ error: 'storage_error', details: err?.message });
+  }
+});
+
+app.delete('/api/custom-metrics/:id', async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    if (!id) return res.status(400).json({ error: 'id_required' });
+    const removed = await deleteCollectionItem('custom_metrics', getAuthedUserId(req), id);
+    if (!removed) return res.status(404).json({ error: 'not_found' });
+    res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: 'storage_error', details: err?.message });
   }
