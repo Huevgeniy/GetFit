@@ -352,6 +352,29 @@ export const LabOverview: React.FC<LabOverviewProps> = ({
                       {EXPERIMENT_STATUS_LABELS[experiment.status]}
                     </LabBadge>
                   </div>
+                  {(experiment.bundleTitle ||
+                    experiment.seriesTitle ||
+                    experiment.attemptNumber ||
+                    experiment.linkedCycleId ||
+                    stats.confounders.days > 0) && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {experiment.bundleTitle && (
+                        <LabBadge tone="slate">Пакет: {experiment.bundleTitle}</LabBadge>
+                      )}
+                      {(experiment.seriesTitle || experiment.attemptNumber) && (
+                        <LabBadge tone="violet">
+                          {experiment.seriesTitle || 'Серия'}
+                          {experiment.attemptNumber ? ` · попытка ${experiment.attemptNumber}` : ''}
+                        </LabBadge>
+                      )}
+                      {experiment.linkedCycleId && (
+                        <LabBadge tone="emerald">Цикл: {experiment.linkedCycleId}</LabBadge>
+                      )}
+                      {stats.confounders.days > 0 && (
+                        <LabBadge tone="amber">исказители: {stats.confounders.days} дн.</LabBadge>
+                      )}
+                    </div>
+                  )}
                   <div>
                     <div className="flex items-center justify-between text-[10px] text-slate-400 mb-1">
                       <span>

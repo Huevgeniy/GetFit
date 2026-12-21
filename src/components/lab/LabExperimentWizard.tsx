@@ -3,7 +3,7 @@
  * Гибкие поля, дизайн continuous / A–B / A–B–A, свои и приложенческие источники.
  */
 import React, { useMemo, useState } from 'react';
-import { FlaskConical, Plus, Trash2, ArrowRight, Layers, Clock } from 'lucide-react';
+import { FlaskConical, Plus, Trash2, ArrowRight, Layers, Clock, Repeat2 } from 'lucide-react';
 import type {
   Experiment,
   ExperimentDesign,
@@ -28,8 +28,10 @@ import {
   addDaysToKey,
   computeExperimentPhases,
   createExperimentFromTemplate,
+  daysBetweenKeys,
   defaultBaselineDays,
   experimentPhases,
+  newLabId,
 } from '../../lib/labModel';
 import { LabModal } from './labUi';
 
@@ -62,12 +64,46 @@ interface WizardFormState {
   dependent: MetricRow;
   factors: MetricRow[];
   templateId?: string;
+  changeNote: string;
+  seriesTitle: string;
+  attemptNumber: number;
+  linkedCycleId: string;
+  linkedCycleTitle: string;
+  seriesId?: string;
+  repeatOf?: string;
+}
+
+export type LabExperimentWizardMode = 'new' | 'edit' | 'repeat' | 'cycle' | 'idea';
+
+export interface LabRepeatContext {
+  seriesId?: string;
+  seriesTitle?: string;
+  attemptNumber?: number;
+  sourceTitle?: string;
+}
+
+export interface LabLinkedCycle {
+  id: string;
+  title: string;
+  type?: string;
+  startDate?: string;
+  endDate?: string;
+  goals?: string[];
+  notes?: string;
 }
 
 export interface LabExperimentWizardProps {
   initial?: Experiment | null;
   /** id шаблона для быстрого старта нового исследования. */
   initialTemplateId?: string;
+  /** Повтор: исходное исследование, с которого копируется протокол. */
+  repeatFrom?: Experiment | null;
+  repeatContext?: LabRepeatContext | null;
+  /** Цикл тренировок, к которому привязывается исследование. */
+  linkedCycle?: LabLinkedCycle | null;
+  /** Предзаполненный черновик (например, из темы «Что проверить?»). */
+  prefill?: Experiment | null;
+  mode?: LabExperimentWizardMode;
   today: string;
   labData: LabAppData;
   onClose: () => void;
@@ -132,11 +168,18 @@ function metricToRow(
   };
 }
 
+const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function clampAttempt(raw: unknown): number {
+  const value = Math.round(Number(raw));
+  if (!Number.isFinite(value)) return 1;
+  return Math.max(1, Math.min(99, value));
+}
+
 function stateFromExperiment(
   experiment: Experiment,
   today: string,
   choices: LabSourceChoice[],
-  includeStatus: boolean,
 ): WizardFormState {
   return {
     title: experiment.title || '',
@@ -156,6 +199,63 @@ function stateFromExperiment(
       ? experiment.independentMetrics.map((metric) => metricToRow(metric, 'factor', choices))
       : [emptyRow('factor')],
     templateId: undefined,
+    changeNote: experiment.changeNote || '',
+    seriesTitle: experiment.seriesTitle || '',
+    attemptNumber: clampAttempt(experiment.attemptNumber ?? 1),
+    linkedCycleId: experiment.linkedCycleId || '',
+    linkedCycleTitle: '',
+    ...(experiment.seriesId ? { seriesId: experiment.seriesId } : {}),
+    ...(experiment.repeatOf ? { repeatOf: experiment.repeatOf } : {}),
+  };
+}
+
+function cycleStartDate(cycle: LabLinkedCycle, today: string): string {
+  const start = cycle.startDate && DAY_KEY_RE.test(cycle.startDate) ? cycle.startDate : today;
+  return start < today ? today : start;
+}
+
+function cycleDurationDays(cycle: LabLinkedCycle, startDate: string): number {
+  if (cycle.endDate && DAY_KEY_RE.test(cycle.endDate) && cycle.endDate >= startDate) {
+    return Math.max(1, Math.min(365, daysBetweenKeys(startDate, cycle.endDate) + 1));
+  }
+  const rawStart = cycle.startDate && DAY_KEY_RE.test(cycle.startDate) ? cycle.startDate : startDate;
+  const rawEnd = cycle.endDate && DAY_KEY_RE.test(cycle.endDate) ? cycle.endDate : '';
+  if (rawEnd && rawEnd >= rawStart) {
+    return Math.max(1, Math.min(365, daysBetweenKeys(rawStart, rawEnd) + 1));
+  }
+  return 28;
+}
+
+function cycleNotes(cycle: LabLinkedCycle, existing?: string): string {
+  const period =
+    cycle.startDate && cycle.endDate ? ` (${cycle.startDate} — ${cycle.endDate})` : '';
+  const goalLine = (cycle.goals || []).filter(Boolean).length
+    ? ` Цели цикла: ${(cycle.goals || []).filter(Boolean).join('; ')}.`
+    : '';
+  const cycleLine = `Связано с циклом тренировок «${cycle.title}»${period}.${goalLine} Главный результат — прогресс в тренировках; отмечайте сон, питание, добавки, процедуры, самочувствие, боль/крепатуру и заметки.`;
+  const base = String(existing || '').trim();
+  const combined = base ? `${cycleLine}\n\n${base}` : cycleLine;
+  return combined.slice(0, 2000);
+}
+
+function applyCyclePrefill(
+  state: WizardFormState,
+  cycle: LabLinkedCycle,
+  today: string,
+): WizardFormState {
+  const start = cycleStartDate(cycle, today);
+  const duration = cycleDurationDays(cycle, start);
+  const title = `Цикл «${cycle.title}» → сила и восстановление`.slice(0, 140);
+  return {
+    ...state,
+    title,
+    startDate: start,
+    durationDays: duration,
+    baselineDays: state.design === 'continuous' ? 0 : state.baselineDays,
+    notes: cycleNotes(cycle, state.notes),
+    linkedCycleId: cycle.id,
+    linkedCycleTitle: cycle.title,
+    templateId: state.templateId || 'tpl_training_cycle',
   };
 }
 
@@ -164,18 +264,78 @@ function initialFormState(
   today: string,
   choices: LabSourceChoice[],
   templateId?: string,
+  options: {
+    repeatFrom?: Experiment | null;
+    repeatContext?: LabRepeatContext | null;
+    linkedCycle?: LabLinkedCycle | null;
+    prefill?: Experiment | null;
+    mode?: LabExperimentWizardMode;
+  } = {},
 ): WizardFormState {
-  if (initial) return stateFromExperiment(initial, today, choices, false);
+  const { repeatFrom, repeatContext, linkedCycle, prefill, mode } = options;
+  if (initial) {
+    const state = stateFromExperiment(initial, today, choices);
+    if (linkedCycle) {
+      return { ...state, linkedCycleId: linkedCycle.id, linkedCycleTitle: linkedCycle.title };
+    }
+    return state;
+  }
+  if (repeatFrom) {
+    const state = stateFromExperiment(repeatFrom, today, choices);
+    const attemptNumber =
+      repeatContext?.attemptNumber !== undefined
+        ? clampAttempt(repeatContext.attemptNumber)
+        : clampAttempt((repeatFrom.attemptNumber || 1) + 1);
+    const cycleChanged = Boolean(
+      linkedCycle && linkedCycle.id && linkedCycle.id !== (repeatFrom.linkedCycleId || ''),
+    );
+    const cycleTitle = linkedCycle?.title || linkedCycle?.id || '';
+    return {
+      ...state,
+      ...(cycleChanged
+        ? {
+            title: `Цикл «${cycleTitle}» → сила и восстановление`.slice(0, 140),
+            changeNote: `Новый цикл тренировок: «${cycleTitle}».`.slice(0, 400),
+          }
+        : {}),
+      templateId: undefined,
+      status: 'active',
+      startDate: today,
+      seriesId: repeatContext?.seriesId || repeatFrom.seriesId || newLabId('ser'),
+      seriesTitle: repeatContext?.seriesTitle || repeatFrom.seriesTitle || repeatFrom.title || '',
+      attemptNumber,
+      repeatOf: repeatFrom.id,
+      linkedCycleId: linkedCycle?.id || repeatFrom.linkedCycleId || state.linkedCycleId,
+      linkedCycleTitle: linkedCycle?.title || state.linkedCycleTitle,
+    };
+  }
+  if (prefill) {
+    const state = stateFromExperiment(prefill, today, choices);
+    return {
+      ...state,
+      templateId: undefined,
+      status: 'active',
+      linkedCycleId: linkedCycle?.id || prefill.linkedCycleId || state.linkedCycleId,
+      linkedCycleTitle: linkedCycle?.title || state.linkedCycleTitle,
+    };
+  }
   if (templateId) {
     const template = EXPERIMENT_TEMPLATES.find((item) => item.id === templateId);
     if (template) {
       const created = createExperimentFromTemplate(template, { today });
-      const state = stateFromExperiment(created, today, choices, true);
-      return { ...state, status: 'active', templateId: template.id };
+      const state = stateFromExperiment(created, today, choices);
+      const base: WizardFormState = { ...state, status: 'active', templateId: template.id };
+      if (linkedCycle && (mode === 'cycle' || template.id === 'tpl_training_cycle')) {
+        return applyCyclePrefill(base, linkedCycle, today);
+      }
+      if (linkedCycle) {
+        return { ...base, linkedCycleId: linkedCycle.id, linkedCycleTitle: linkedCycle.title };
+      }
+      return base;
     }
   }
   const row = emptyRow('factor');
-  return {
+  const base: WizardFormState = {
     title: '',
     hypothesis: '',
     design: 'continuous',
@@ -191,7 +351,16 @@ function initialFormState(
     dependent: emptyRow('outcome'),
     factors: [row],
     templateId: undefined,
+    changeNote: '',
+    seriesTitle: '',
+    attemptNumber: 1,
+    linkedCycleId: '',
+    linkedCycleTitle: '',
   };
+  if (linkedCycle) {
+    return applyCyclePrefill(base, linkedCycle, today);
+  }
+  return base;
 }
 
 function buildWizardChoices(labData: LabAppData, initial?: Experiment | null): LabSourceChoice[] {
@@ -240,18 +409,53 @@ const GROUP_ORDER: LabSourceGroup[] = ['recovery', 'nutrition', 'training', 'per
 export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
   initial,
   initialTemplateId,
+  repeatFrom,
+  repeatContext,
+  linkedCycle,
+  prefill,
+  mode,
   today,
   labData,
   onClose,
   onSubmit,
 }) => {
-  const choices = useMemo(() => buildWizardChoices(labData, initial), [labData, initial]);
+  const sourceExperiment = initial || repeatFrom || prefill || null;
+  const choices = useMemo(
+    () => buildWizardChoices(labData, sourceExperiment),
+    [labData, sourceExperiment],
+  );
   const choicesByKey = useMemo(() => new Map(choices.map((choice) => [choice.key, choice])), [choices]);
   const [form, setForm] = useState<WizardFormState>(() =>
-    initialFormState(initial, today, choices, initialTemplateId),
+    initialFormState(initial, today, choices, initialTemplateId, {
+      repeatFrom,
+      repeatContext,
+      linkedCycle,
+      prefill,
+      mode,
+    }),
   );
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const effectiveMode: LabExperimentWizardMode =
+    mode || (initial ? 'edit' : repeatFrom ? 'repeat' : prefill ? 'idea' : linkedCycle ? 'cycle' : 'new');
+  const isRepeat = effectiveMode === 'repeat' && Boolean(repeatFrom);
+  const isEdit = Boolean(initial) && effectiveMode !== 'repeat';
+  const wizardTitle =
+    effectiveMode === 'edit'
+      ? 'Изменить исследование'
+      : effectiveMode === 'repeat'
+        ? 'Повторить исследование'
+        : effectiveMode === 'cycle'
+          ? 'Исследование цикла тренировок'
+          : effectiveMode === 'idea'
+            ? 'Исследование из темы'
+            : 'Новое исследование N=1';
+  const wizardSubtitle =
+    effectiveMode === 'repeat'
+      ? 'Скопируйте протокол и поправьте то, что изменилось. Прошлые замеры останутся в исходном исследовании.'
+      : effectiveMode === 'cycle'
+        ? 'Проверяем, как сон, питание, добавки, процедуры и самочувствие связаны с прогрессом в цикле.'
+        : 'Опишите гипотезу, выберите срок, результат и факторы. Всё можно изменить позже.';
 
   const update = (patch: Partial<WizardFormState>) => {
     setForm((prev) => ({ ...prev, ...patch }));
@@ -315,8 +519,25 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
     const template = EXPERIMENT_TEMPLATES.find((item) => item.id === templateId);
     if (!template) return;
     const created = createExperimentFromTemplate(template, { today });
-    const next = stateFromExperiment(created, today, choices, true);
-    setForm({ ...next, status: 'active', templateId });
+    const next = stateFromExperiment(created, today, choices);
+    const base: WizardFormState = {
+      ...next,
+      status: 'active',
+      templateId,
+      changeNote: '',
+      seriesId: undefined,
+      repeatOf: undefined,
+      attemptNumber: clampAttempt(next.attemptNumber || 1),
+      linkedCycleId: '',
+      linkedCycleTitle: '',
+    };
+    if (linkedCycle && (effectiveMode === 'cycle' || template.id === 'tpl_training_cycle')) {
+      setForm(applyCyclePrefill(base, linkedCycle, today));
+    } else if (linkedCycle) {
+      setForm({ ...base, linkedCycleId: linkedCycle.id, linkedCycleTitle: linkedCycle.title });
+    } else {
+      setForm(base);
+    }
     setError('');
   };
 
@@ -510,8 +731,38 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
             duration,
             Math.max(0, Math.round(Number(form.baselineDays) || defaultBaselineDays(form.design, duration))),
           );
+    const nowIso = new Date().toISOString();
+    const effectiveSeriesTitle = form.seriesTitle.replace(/\s+/g, ' ').trim().slice(0, 140);
+    const effectiveChangeNote = form.changeNote.replace(/\s+/g, ' ').trim().slice(0, 400);
+    const linkedCycleIdValue = form.linkedCycleId.trim().slice(0, 100) || undefined;
+
+    let seriesIdValue: string | undefined;
+    let seriesTitleValue: string;
+    if (isRepeat) {
+      seriesIdValue =
+        form.seriesId || repeatContext?.seriesId || repeatFrom?.seriesId || newLabId('ser');
+      seriesTitleValue =
+        effectiveSeriesTitle || repeatFrom?.seriesTitle || repeatFrom?.title || '';
+    } else {
+      seriesIdValue = initial?.seriesId || prefill?.seriesId || form.seriesId || undefined;
+      seriesTitleValue = effectiveSeriesTitle || initial?.seriesTitle || prefill?.seriesTitle || '';
+    }
+    const repeatOfValue = isRepeat
+      ? repeatFrom?.id
+      : initial?.repeatOf || prefill?.repeatOf || form.repeatOf || undefined;
+    const seriesActive = Boolean(
+      isRepeat || repeatOfValue || seriesIdValue || seriesTitleValue,
+    );
+    const attemptNumberValue = seriesActive
+      ? clampAttempt(initial?.attemptNumber ?? form.attemptNumber)
+      : undefined;
+    const changeNoteValue =
+      effectiveChangeNote || initial?.changeNote || prefill?.changeNote || undefined;
+    const bundleId = initial?.bundleId || (!isRepeat ? prefill?.bundleId : undefined);
+    const bundleTitle = initial?.bundleTitle || (!isRepeat ? prefill?.bundleTitle : undefined);
+
     const next: Experiment = {
-      id: initial?.id || `exp_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      id: isEdit && initial ? initial.id : newLabId('exp'),
       title: title.slice(0, 140),
       hypothesis: form.hypothesis.trim().slice(0, 800),
       design: form.design,
@@ -525,16 +776,24 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
       notes: form.notes.trim().slice(0, 2000),
       dependentMetric: toMetric(form.dependent, 'outcome'),
       independentMetrics: factors.map((row) => toMetric(row, 'factor')),
-      dailyLogs: initial?.dailyLogs || {},
-      status: initial ? initial.status : form.status,
+      dailyLogs: isEdit && initial ? initial.dailyLogs || {} : {},
+      status: isEdit && initial ? initial.status : form.status,
       reminders: { enabled: form.reminderEnabled, time: form.reminderTime || '20:00' },
-      ...(initial?.baselineValue !== undefined ? { baselineValue: initial.baselineValue } : {}),
-      ...(initial?.aiConclusion !== undefined ? { aiConclusion: initial.aiConclusion } : {}),
-      ...(initial?.aiConclusions ? { aiConclusions: initial.aiConclusions } : {}),
-      ...(initial?.completedAt ? { completedAt: initial.completedAt } : {}),
-      ...(initial?.archivedAt ? { archivedAt: initial.archivedAt } : {}),
-      createdAt: initial?.createdAt || new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      ...(isEdit && initial?.baselineValue !== undefined ? { baselineValue: initial.baselineValue } : {}),
+      ...(isEdit && initial?.aiConclusion !== undefined ? { aiConclusion: initial.aiConclusion } : {}),
+      ...(isEdit && initial?.aiConclusions ? { aiConclusions: initial.aiConclusions } : {}),
+      ...(isEdit && initial?.completedAt ? { completedAt: initial.completedAt } : {}),
+      ...(isEdit && initial?.archivedAt ? { archivedAt: initial.archivedAt } : {}),
+      ...(bundleId ? { bundleId } : {}),
+      ...(bundleTitle ? { bundleTitle } : {}),
+      ...(seriesIdValue ? { seriesId: seriesIdValue } : {}),
+      ...(seriesTitleValue ? { seriesTitle: seriesTitleValue } : {}),
+      ...(repeatOfValue ? { repeatOf: repeatOfValue } : {}),
+      ...(attemptNumberValue !== undefined ? { attemptNumber: attemptNumberValue } : {}),
+      ...(changeNoteValue ? { changeNote: changeNoteValue } : {}),
+      ...(linkedCycleIdValue ? { linkedCycleId: linkedCycleIdValue } : {}),
+      createdAt: isEdit && initial?.createdAt ? initial.createdAt : nowIso,
+      updatedAt: nowIso,
     };
     setSaving(true);
     try {
@@ -549,9 +808,15 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
 
   return (
     <LabModal
-      title={initial ? 'Изменить исследование' : 'Новое исследование N=1'}
-      subtitle="Опишите гипотезу, выберите срок, результат и факторы. Всё можно изменить позже."
-      icon={<FlaskConical className="w-4 h-4 text-cyan-400" />}
+      title={wizardTitle}
+      subtitle={wizardSubtitle}
+      icon={
+        isRepeat ? (
+          <Repeat2 className="w-4 h-4 text-cyan-400" />
+        ) : (
+          <FlaskConical className="w-4 h-4 text-cyan-400" />
+        )
+      }
       onClose={onClose}
       maxWidthClass="max-w-2xl"
       footer={
@@ -578,17 +843,19 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
           >
             {saving
               ? 'Сохраняем…'
-              : initial
+              : isEdit
                 ? 'Сохранить изменения'
-                : form.status === 'active'
-                  ? 'Создать и начать'
-                  : 'Сохранить черновик'}
+                : isRepeat
+                  ? `Запустить попытку ${clampAttempt(form.attemptNumber)}`
+                  : form.status === 'active'
+                    ? 'Создать и начать'
+                    : 'Сохранить черновик'}
           </button>
         </div>
       }
     >
       <form id="lab-experiment-form" onSubmit={handleSubmit} className="space-y-4 text-xs">
-        {!initial && (
+        {effectiveMode === 'new' && (
           <div>
             <div className={labelCls}>Быстрый старт из шаблона (можно поправить)</div>
             <div className="flex flex-wrap gap-1.5">
@@ -609,6 +876,114 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
             </div>
           </div>
         )}
+
+        {isRepeat && repeatFrom && (
+          <div
+            data-repeat-block
+            className="p-3 rounded-xl bg-cyan-500/5 border border-cyan-500/25 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-cyan-200">
+              <Repeat2 className="w-3.5 h-3.5 shrink-0" />
+              Повтор серии
+              <span className="text-slate-400 font-normal truncate">
+                · исходное исследование: «{repeatFrom.title}»
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label className={labelCls} htmlFor="lab-wizard-series-title">
+                  Название серии
+                </label>
+                <input
+                  id="lab-wizard-series-title"
+                  type="text"
+                  value={form.seriesTitle}
+                  onChange={(event) => update({ seriesTitle: event.target.value })}
+                  maxLength={140}
+                  placeholder="Например: Сон и сила жима"
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className={labelCls} htmlFor="lab-wizard-attempt">
+                  Номер попытки
+                </label>
+                <input
+                  id="lab-wizard-attempt"
+                  type="number"
+                  min={1}
+                  max={99}
+                  value={form.attemptNumber}
+                  onChange={(event) => update({ attemptNumber: clampAttempt(event.target.value) })}
+                  className={inputCls}
+                />
+              </div>
+            </div>
+            <div>
+              <label className={labelCls} htmlFor="lab-wizard-change-note">
+                Что изменилось в протоколе (необязательно)
+              </label>
+              <textarea
+                id="lab-wizard-change-note"
+                value={form.changeNote}
+                onChange={(event) => update({ changeNote: event.target.value })}
+                rows={2}
+                maxLength={400}
+                placeholder="Например: увеличил длительность до 21 дня, добавил фактор «кофеин»…"
+                className={`${inputCls} resize-none`}
+              />
+            </div>
+            <p className="text-[10px] text-slate-400 leading-relaxed">
+              Новая попытка сохранится в той же серии; изменение протокола и комментарий попадут в
+              сравнение попыток. Прошлые замеры не копируются.
+            </p>
+          </div>
+        )}
+
+        {form.linkedCycleId && (
+          <div
+            data-linked-cycle-id={form.linkedCycleId}
+            className="p-3 rounded-xl bg-emerald-500/5 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-200"
+          >
+            <span className="flex items-center gap-1.5 min-w-0">
+              <Layers className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                Связано с циклом: <strong>{form.linkedCycleTitle || form.linkedCycleId}</strong>
+              </span>
+            </span>
+            {!isRepeat && (
+              <button
+                type="button"
+                onClick={() => update({ linkedCycleId: '', linkedCycleTitle: '' })}
+                className="text-[10px] font-semibold text-slate-400 hover:text-white px-2 py-1 rounded-lg hover:bg-slate-800"
+              >
+                Отвязать
+              </button>
+            )}
+          </div>
+        )}
+
+        {isEdit &&
+          initial &&
+          (initial.bundleTitle || initial.seriesTitle || initial.linkedCycleId) && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+              {initial.bundleTitle && (
+                <span className="px-2 py-0.5 rounded-full bg-slate-900 border border-slate-700">
+                  Пакет: {initial.bundleTitle}
+                </span>
+              )}
+              {initial.seriesTitle && (
+                <span className="px-2 py-0.5 rounded-full bg-slate-900 border border-slate-700">
+                  Серия: {initial.seriesTitle} · попытка {initial.attemptNumber || 1}
+                </span>
+              )}
+              {initial.linkedCycleId && (
+                <span className="px-2 py-0.5 rounded-full bg-slate-900 border border-slate-700">
+                  Цикл: {initial.linkedCycleId}
+                </span>
+              )}
+            </div>
+          )}
 
         <div>
           <label className={labelCls} htmlFor="lab-wizard-title">Название исследования</label>

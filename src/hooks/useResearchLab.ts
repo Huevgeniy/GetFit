@@ -9,7 +9,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CustomMetric, Experiment, ExperimentDailyLog } from '../types';
 import { apiFetch } from '../lib/api';
+import { localDayKey } from '../lib/date';
 import {
+  addDaysToKey,
   mergeLabCollections,
   newLabId,
   normalizeCustomMetric,
@@ -310,9 +312,135 @@ export function useResearchLab() {
         aiConclusions: [],
         completedAt: undefined,
         archivedAt: undefined,
+        bundleId: undefined,
+        bundleTitle: undefined,
+        seriesId: undefined,
+        seriesTitle: undefined,
+        repeatOf: undefined,
+        attemptNumber: undefined,
+        changeNote: undefined,
+        linkedCycleId: undefined,
         createdAt: now,
         updatedAt: now,
       });
+    },
+    [createExperiment],
+  );
+
+  const repeatExperiment = useCallback(
+    async (
+      sourceId: string,
+      options: {
+        changeNote?: string;
+        startDate?: string;
+        seriesTitle?: string;
+        linkedCycleId?: string;
+        durationDays?: number;
+        /** Изменённые в мастере повтора поля протокола (название, факторы, дизайн…). */
+        overrides?: Partial<Experiment>;
+      } = {},
+    ): Promise<Experiment | null> => {
+      const all = experimentsRef.current;
+      const source = all.find((item) => item.id === sourceId);
+      if (!source) return null;
+      const now = new Date().toISOString();
+      const overrides =
+        options.overrides && typeof options.overrides === 'object' ? options.overrides : {};
+      const rawStart = overrides.startDate ?? options.startDate;
+      const startDate = rawStart && /^\d{4}-\d{2}-\d{2}$/.test(rawStart) ? rawStart : localDayKey();
+      const seriesId = source.seriesId || newLabId('ser');
+      const seriesTitle =
+        String(options.seriesTitle ?? overrides.seriesTitle ?? source.seriesTitle ?? source.title ?? '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 140) || source.title;
+      const siblings = all.filter(
+        (item) =>
+          item.id === sourceId ||
+          item.repeatOf === sourceId ||
+          (item.seriesId && item.seriesId === seriesId) ||
+          (item.repeatOf && item.repeatOf === source.repeatOf && source.repeatOf),
+      );
+      const maxAttempt = siblings.reduce((max, item) => {
+        const value = Number(item.attemptNumber);
+        return Number.isFinite(value) && value > max ? value : max;
+      }, 1);
+      const nextAttempt = Math.max(2, Math.floor(maxAttempt) + 1);
+      // Исходник становится первой попыткой серии — сохраняем это в облаке.
+      if (!source.seriesId || !source.seriesTitle || !source.attemptNumber) {
+        const sourceAttempt = Number(source.attemptNumber);
+        await upsertExperiment({
+          ...source,
+          seriesId,
+          seriesTitle,
+          attemptNumber: Number.isFinite(sourceAttempt) && sourceAttempt >= 1 ? Math.floor(sourceAttempt) : 1,
+        });
+      }
+      const durationDays = Math.max(
+        1,
+        Math.min(
+          365,
+          Math.round(Number(overrides.durationDays ?? options.durationDays ?? source.durationDays) || 1),
+        ),
+      );
+      const baselineDays = Math.min(
+        durationDays,
+        Math.max(0, Number(overrides.baselineDays ?? source.baselineDays) || 0),
+      );
+      const overrideTitle = String(overrides.title ?? '').replace(/\s+/g, ' ').trim();
+      const changeNote = String(
+        options.changeNote ?? overrides.changeNote ?? '',
+      )
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 400);
+      return createExperiment({
+        ...source,
+        ...overrides,
+        id: newLabId('exp'),
+        title: (overrideTitle || `${source.title} · попытка ${nextAttempt}`).slice(0, 140),
+        status: 'active',
+        startDate,
+        endDate: addDaysToKey(startDate, durationDays - 1),
+        durationDays,
+        baselineDays,
+        phases: undefined,
+        dailyLogs: {},
+        aiConclusion: null,
+        aiConclusions: [],
+        completedAt: undefined,
+        archivedAt: undefined,
+        baselineValue: undefined,
+        bundleId: undefined,
+        bundleTitle: undefined,
+        repeatOf: source.id,
+        seriesId,
+        seriesTitle,
+        attemptNumber: nextAttempt,
+        changeNote: changeNote || undefined,
+        linkedCycleId: options.linkedCycleId ?? overrides.linkedCycleId ?? source.linkedCycleId,
+        createdAt: now,
+        updatedAt: now,
+      });
+    },
+    [createExperiment, upsertExperiment],
+  );
+
+  const createExperimentBatch = useCallback(
+    async (items: Array<Partial<Experiment>>, bundleTitle?: string): Promise<Experiment[]> => {
+      const bundleId = newLabId('bnd');
+      const cleanTitle = String(bundleTitle ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
+      const created: Experiment[] = [];
+      for (const raw of (Array.isArray(items) ? items : []).slice(0, 8)) {
+        if (!raw || typeof raw !== 'object') continue;
+        const saved = await createExperiment({
+          ...raw,
+          bundleId: raw.bundleId || bundleId,
+          bundleTitle: raw.bundleTitle || cleanTitle || undefined,
+        });
+        if (saved) created.push(saved);
+      }
+      return created;
     },
     [createExperiment],
   );
@@ -352,6 +480,11 @@ export function useResearchLab() {
         merged.dependentValue = base.dependentValue;
       }
       if (log.notes === undefined && base.notes !== undefined) merged.notes = base.notes;
+      // При merge:true отсутствие confounders в патче означает «не менять»,
+      // а явный массив (в т.ч. пустой) — заменить или очистить.
+      if (log.confounders === undefined) {
+        if (base.confounders !== undefined) merged.confounders = base.confounders;
+      }
       const normalizedLog = normalizeDailyLog(merged, date);
       if (!normalizedLog) return null;
       const dailyLogs = { ...(current.dailyLogs || {}), [date]: normalizedLog };
@@ -448,6 +581,8 @@ export function useResearchLab() {
     sync,
     refresh,
     createExperiment,
+    createExperimentBatch,
+    repeatExperiment,
     upsertExperiment,
     deleteExperiment,
     duplicateExperiment,

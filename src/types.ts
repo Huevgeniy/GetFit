@@ -957,6 +957,8 @@ export interface ExperimentDailyLog {
   loggedAt?: string;
   /** Происхождение значений по ключу метрики (id метрики). */
   sources?: Record<string, 'app' | 'manual' | 'ai'>;
+  /** Исказители дня (id из справочника): помечают день, но не исключают его из статистики. */
+  confounders?: string[];
 }
 
 export interface ExperimentPhase {
@@ -981,6 +983,8 @@ export interface ExperimentAiConclusion {
   /** Снимок детерминированной статистики на момент разбора. */
   stats?: any;
   warnings?: string[];
+  /** Разбор одной попытки или сравнительный разбор серии попыток. */
+  kind?: 'experiment' | 'series';
 }
 
 export interface Experiment {
@@ -1023,6 +1027,20 @@ export interface Experiment {
   archivedAt?: string;
   createdAt?: string;
   updatedAt?: string;
+  /** Пакет исследований, запущенных одним действием (например, из тем «Что проверить?»). */
+  bundleId?: string;
+  bundleTitle?: string;
+  /** Серия повторных попыток одного исследования. */
+  seriesId?: string;
+  seriesTitle?: string;
+  /** id исследования, которое повторяет эта попытка. */
+  repeatOf?: string;
+  /** Номер попытки в серии (1, 2, 3…). */
+  attemptNumber?: number;
+  /** Что изменилось в протоколе по сравнению с прошлой попыткой. */
+  changeNote?: string;
+  /** Связь исследования с циклом тренировок (TrainingBlock.id). */
+  linkedCycleId?: string;
 }
 
 // ГРУППИРОВКА ТРЕНИРОВОК В ЦИКЛЫ (Periodization Blocks)

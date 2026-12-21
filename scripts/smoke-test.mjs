@@ -559,6 +559,11 @@ const expPayload = {
   startDate: '2026-03-01',
   durationDays: 14,
   baselineDays: 7,
+  bundleId: 'bnd_smoke',
+  bundleTitle: '  Пакет smoke  ',
+  seriesId: 'ser_smoke',
+  seriesTitle: 'Серия smoke',
+  attemptNumber: 1,
   dependentMetric: {
     id: 'em_out',
     name: 'Жим лёжа',
@@ -578,7 +583,7 @@ const expPayload = {
     },
   ],
   dailyLogs: {
-    '2026-03-01': { date: '2026-03-01', outcomeValue: 80, factorValues: { em_f: 7.5 }, notes: 'ок' },
+    '2026-03-01': { date: '2026-03-01', outcomeValue: 80, factorValues: { em_f: 7.5 }, notes: 'ок', confounders: ['poor_sleep', 'bad'] },
     'not-a-date': { outcomeValue: 999 },
   },
 };
@@ -597,6 +602,15 @@ check(
     savedExp.phases.length > 0 &&
     Object.keys(savedExp.dailyLogs || {}).join(',') === '2026-03-01',
   JSON.stringify({ status: expCreated.status, title: savedExp.title, logs: Object.keys(savedExp.dailyLogs || {}), phases: savedExp.phases?.length }),
+);
+check(
+  'POST /api/experiments сохраняет пакет, серию и исказители дня',
+  savedExp.bundleId === 'bnd_smoke' &&
+    savedExp.bundleTitle === 'Пакет smoke' &&
+    savedExp.seriesId === 'ser_smoke' &&
+    savedExp.attemptNumber === 1 &&
+    savedExp.dailyLogs?.['2026-03-01']?.confounders?.join(',') === 'poor_sleep',
+  JSON.stringify({ b: savedExp.bundleTitle, s: savedExp.seriesId, a: savedExp.attemptNumber, c: savedExp.dailyLogs?.['2026-03-01']?.confounders }),
 );
 
 const expListA = await call('/api/experiments', { token: A });
@@ -691,6 +705,246 @@ check(
     /мало/i.test(analyzed.summary || '') &&
     !/8[,.]5\s*%|\+?4[,.]2\s*%/.test(analyzed.summary || ''),
   JSON.stringify({ status: analyzeEmpty.status, provider: analyzed.aiProvider, verdict: analyzed.verdict, summary: String(analyzed.summary || '').slice(0, 160) }),
+);
+
+// 14b. Серия попыток, исказители, темы «Что проверить?» и подсказки по исказителям
+const seriesAttempt1 = {
+  id: 'exp_smoke_s1',
+  title: 'Сон и сила · попытка 1',
+  hypothesis: 'Больше сна — выше сила',
+  design: 'continuous',
+  status: 'active',
+  startDate: '2026-03-01',
+  durationDays: 5,
+  seriesId: 'ser_smoke_test',
+  seriesTitle: 'Сон → сила',
+  attemptNumber: 1,
+  bundleId: 'bnd_smoke_test',
+  bundleTitle: 'Пакет сна',
+  dependentMetric: { id: 'em_out_s', name: 'Сила', unit: 'кг', valueType: 'number', type: 'performance' },
+  independentMetrics: [
+    { id: 'em_f_sleep', name: 'Сон', unit: 'ч', valueType: 'number', type: 'sleep' },
+    { id: 'em_f_stress', name: 'Стресс', unit: 'баллы (1–10)', valueType: 'scale', type: 'mental', lowerBetter: true },
+  ],
+  dailyLogs: {
+    '2026-03-01': { dependentValue: 10, independentValues: { em_f_sleep: 6, em_f_stress: 4 } },
+    '2026-03-02': { dependentValue: 11, independentValues: { em_f_sleep: 7, em_f_stress: 3 } },
+    '2026-03-03': { dependentValue: 12, independentValues: { em_f_sleep: 8, em_f_stress: 3 } },
+    '2026-03-04': { dependentValue: 13, independentValues: { em_f_sleep: 7, em_f_stress: 2 } },
+    '2026-03-05': { dependentValue: 14, independentValues: { em_f_sleep: 8, em_f_stress: 2 } },
+  },
+};
+const seriesAttempt2 = {
+  ...seriesAttempt1,
+  id: 'exp_smoke_s2',
+  title: 'Сон и сила · попытка 2',
+  startDate: '2026-03-08',
+  repeatOf: 'exp_smoke_s1',
+  attemptNumber: 2,
+  changeNote: 'Добавил вечернюю прогулку',
+  dailyLogs: {
+    '2026-03-08': {
+      dependentValue: 14,
+      independentValues: { em_f_sleep: 5.5, em_f_stress: 8 },
+      confounders: ['stress', 'poor_sleep'],
+    },
+    '2026-03-09': { dependentValue: 15, independentValues: { em_f_sleep: 5, em_f_stress: 9 } },
+    '2026-03-10': { dependentValue: 16, independentValues: { em_f_sleep: 8, em_f_stress: 2 } },
+    '2026-03-11': { dependentValue: 17, independentValues: { em_f_sleep: 7, em_f_stress: 2 } },
+    '2026-03-12': { dependentValue: 18, independentValues: { em_f_sleep: 8, em_f_stress: 1 } },
+  },
+};
+for (const payload of [seriesAttempt1, seriesAttempt2]) {
+  const savedSeries = await call('/api/experiments', { method: 'POST', token: A, body: { experiment: payload } });
+  check(
+    `POST /api/experiments сохраняет серию: ${payload.id}`,
+    savedSeries.status === 200 &&
+      savedSeries.json?.experiment?.seriesId === 'ser_smoke_test' &&
+      savedSeries.json?.experiment?.attemptNumber === payload.attemptNumber &&
+      savedSeries.json?.experiment?.bundleTitle === 'Пакет сна',
+    JSON.stringify({ status: savedSeries.status, sid: savedSeries.json?.experiment?.seriesId, an: savedSeries.json?.experiment?.attemptNumber }),
+  );
+}
+
+const analyzeRegular = await call('/api/ai/experiment-analyze', {
+  method: 'POST',
+  token: A,
+  body: { experiment: seriesAttempt2, today: '2026-03-13' },
+});
+check(
+  'обычный разбор попытки: kind=experiment без сравнения серии',
+  analyzeRegular.status === 200 &&
+    analyzeRegular.json?.kind === 'experiment' &&
+    analyzeRegular.json?.seriesComparison === undefined,
+  JSON.stringify({ status: analyzeRegular.status, kind: analyzeRegular.json?.kind, hasSeries: Boolean(analyzeRegular.json?.seriesComparison) }),
+);
+
+const analyzeSeries = await call('/api/ai/experiment-analyze', {
+  method: 'POST',
+  token: A,
+  body: {
+    experiment: seriesAttempt2,
+    kind: 'series',
+    seriesAttempts: [seriesAttempt1],
+    today: '2026-03-13',
+  },
+});
+const seriesJson = analyzeSeries.json || {};
+check(
+  'разбор серии: kind=series, сравнение попыток и дельта среднего',
+  analyzeSeries.status === 200 &&
+    seriesJson.kind === 'series' &&
+    seriesJson.aiAvailable === false &&
+    seriesJson.aiProvider === 'heuristic' &&
+    seriesJson.seriesComparison?.attempts?.length === 2 &&
+    seriesJson.seriesComparison?.deltas?.[0]?.outcomeMeanDelta === 4 &&
+    seriesJson.seriesComparison?.protocolChanges?.length === 1 &&
+    seriesJson.seriesComparison.protocolChanges[0].changeNote === 'Добавил вечернюю прогулку' &&
+    seriesJson.seriesComparison?.hypotheses?.some((text) => text.includes('изменилось на +4')) &&
+    seriesJson.verdict === 'unclear',
+  JSON.stringify({
+    status: analyzeSeries.status,
+    kind: seriesJson.kind,
+    delta: seriesJson.seriesComparison?.deltas?.[0]?.outcomeMeanDelta,
+    changes: seriesJson.seriesComparison?.protocolChanges?.length,
+    verdict: seriesJson.verdict,
+    summary: String(seriesJson.summary || '').slice(0, 200),
+  }),
+);
+check(
+  'разбор серии: исказители и расчёт без явных исказителей',
+  seriesJson.stats?.confounders?.days === 1 &&
+    seriesJson.stats?.confounders?.totalMarks === 2 &&
+    seriesJson.stats?.sensitivity?.excludedDays === 1 &&
+    seriesJson.stats?.sensitivity?.outcomeN === 4 &&
+    seriesJson.stats?.sensitivity?.insufficientData === true &&
+    seriesJson.stats?.flags?.includes('confounders_present') &&
+    seriesJson.stats?.flags?.includes('sensitivity_insufficient') &&
+    Array.isArray(seriesJson.warnings) &&
+    seriesJson.warnings.some((text) => /исказител/i.test(text)),
+  JSON.stringify({ conf: seriesJson.stats?.confounders, sens: seriesJson.stats?.sensitivity, flags: seriesJson.stats?.flags }),
+);
+
+const labAiNoKey = await call('/api/ai/lab', {
+  method: 'POST',
+  token: A,
+  body: { message: 'Хочу проверить сон и силу', bundleTitle: 'Пакет сна', ideas: ['idea_sauna_sleep'] },
+});
+check(
+  'POST /api/ai/lab без ключей ИИ = 503 ai_unavailable',
+  labAiNoKey.status === 503 && labAiNoKey.json?.error === 'ai_unavailable',
+  JSON.stringify({ status: labAiNoKey.status, error: labAiNoKey.json?.error }),
+);
+
+const ideasEmpty = await call('/api/ai/lab/ideas', { method: 'POST', token: A, body: { interests: '   ' } });
+check(
+  'POST /api/ai/lab/ideas без интересов = 400',
+  ideasEmpty.status === 400 && ideasEmpty.json?.error === 'interests_required',
+  JSON.stringify({ status: ideasEmpty.status, error: ideasEmpty.json?.error }),
+);
+const ideasLong = await call('/api/ai/lab/ideas', {
+  method: 'POST',
+  token: A,
+  body: { interests: 'сон и сила '.repeat(200) },
+});
+check(
+  'POST /api/ai/lab/ideas со слишком длинными интересами = 413',
+  ideasLong.status === 413 && ideasLong.json?.error === 'interests_too_long',
+  JSON.stringify({ status: ideasLong.status, error: ideasLong.json?.error }),
+);
+const ideasRes = await call('/api/ai/lab/ideas', {
+  method: 'POST',
+  token: A,
+  body: { interests: 'сауна и сон', limit: 4 },
+});
+const ideasJson = ideasRes.json || {};
+check(
+  'POST /api/ai/lab/ideas без ИИ отдаёт каталог (200, aiAvailable=false)',
+  ideasRes.status === 200 &&
+    ideasJson.aiAvailable === false &&
+    ideasJson.aiProvider === 'catalog' &&
+    ideasJson.count === 4 &&
+    ideasJson.ideas?.length === 4 &&
+    ideasJson.ideas[0]?.id === 'idea_sauna_sleep' &&
+    ideasJson.ideas[0]?.categoryLabel &&
+    ideasJson.note &&
+    ideasJson.disclaimer,
+  JSON.stringify({ status: ideasRes.status, count: ideasJson.count, first: ideasJson.ideas?.[0]?.id, provider: ideasJson.aiProvider }),
+);
+const ideasText = JSON.stringify(ideasJson.ideas || []);
+check(
+  'каталог тем без выдуманных процентов, ссылок и «доказано»',
+  !/доказано/i.test(ideasText) && !/pubmed|https?:\/\//i.test(ideasText) && !/\d+\s*%/.test(ideasText),
+  ideasText.match(/доказано|pubmed|https?:\/\/|\d+\s*%/i)?.[0] || 'чисто',
+);
+
+const confInvalidDate = await call('/api/ai/lab/confounders', {
+  method: 'POST',
+  token: A,
+  body: { date: '2026-13-45', notes: 'был стресс' },
+});
+check(
+  'POST /api/ai/lab/confounders с плохой датой = 400 invalid_date',
+  confInvalidDate.status === 400 && confInvalidDate.json?.error === 'invalid_date',
+  JSON.stringify({ status: confInvalidDate.status, error: confInvalidDate.json?.error }),
+);
+const confMissing = await call('/api/ai/lab/confounders', {
+  method: 'POST',
+  token: A,
+  body: { experimentId: 'exp_smoke_s2', date: '2026-03-20' },
+});
+check(
+  'POST /api/ai/lab/confounders без данных = 400 missing_data',
+  confMissing.status === 400 && confMissing.json?.error === 'missing_data',
+  JSON.stringify({ status: confMissing.status, error: confMissing.json?.error }),
+);
+
+const beforeConfounders = await call('/api/experiments', { token: A });
+const confNotes = await call('/api/ai/lab/confounders', {
+  method: 'POST',
+  token: A,
+  body: {
+    experimentId: 'exp_smoke_s2',
+    date: '2026-03-08',
+    notes: 'Простыл, не выспался, был сильный стресс',
+  },
+});
+const confNotesJson = confNotes.json || {};
+const confNotesIds = (confNotesJson.suggestions || []).map((item) => item.id);
+check(
+  'POST /api/ai/lab/confounders по заметке находит простуду, недосып и стресс',
+  confNotes.status === 200 &&
+    confNotesJson.aiAvailable === false &&
+    confNotesJson.aiProvider === 'heuristic' &&
+    confNotesJson.date === '2026-03-08' &&
+    ['cold', 'poor_sleep', 'stress'].every((id) => confNotesIds.includes(id)) &&
+    confNotesJson.suggestions.every((item) => item.id && item.label && item.shortLabel && item.hint && item.question) &&
+    confNotesJson.questions?.length === confNotesJson.suggestions?.length &&
+    confNotesJson.suggestions.find((item) => item.id === 'cold')?.question.includes('простуд') &&
+    /не сохраняется/.test(confNotesJson.note || '') &&
+    confNotesJson.disclaimer,
+  JSON.stringify({ status: confNotes.status, ids: confNotesIds, provider: confNotesJson.aiProvider }),
+);
+const confValues = await call('/api/ai/lab/confounders', {
+  method: 'POST',
+  token: A,
+  body: { experimentId: 'exp_smoke_s2', date: '2026-03-09' },
+});
+const confValuesIds = (confValues.json?.suggestions || []).map((item) => item.id);
+check(
+  'POST /api/ai/lab/confounders по значениям: сон 5 ч → недосып, стресс 9 → стресс',
+  confValues.status === 200 &&
+    confValuesIds.includes('poor_sleep') &&
+    confValuesIds.includes('stress') &&
+    !confValuesIds.includes('cold'),
+  JSON.stringify({ status: confValues.status, ids: confValuesIds }),
+);
+const afterConfounders = await call('/api/experiments', { token: A });
+check(
+  'POST /api/ai/lab/confounders ничего не сохраняет в исследования',
+  afterConfounders.status === 200 &&
+    JSON.stringify(beforeConfounders.json?.experiments) === JSON.stringify(afterConfounders.json?.experiments),
+  'изменились данные исследований',
 );
 
 console.log(`\n${failures === 0 ? 'ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ' : `ПРОВАЛОВ: ${failures}`}`);

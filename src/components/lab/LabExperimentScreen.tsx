@@ -11,17 +11,21 @@ import {
   ArrowUpRight,
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   Download,
   FlaskConical,
   History,
   Info,
+  Layers,
   LineChart,
   Pause,
   Pencil,
   Play,
   RefreshCw,
+  Repeat2,
   RotateCcw,
   Sparkles,
   Target,
@@ -45,6 +49,7 @@ import {
   buildHonestExperimentConclusion,
   coerceMetricValue,
   computeExperimentStats,
+  computeSeriesComparison,
   experimentExportBundle,
   experimentPhases,
   experimentToCsv,
@@ -56,7 +61,13 @@ import {
   type ExperimentFactorStat,
   type ExperimentNumericFactorStat,
   type ExperimentStats,
+  type SeriesComparison,
 } from '../../lib/labModel';
+import {
+  confounderLabel,
+  getLabConfounder,
+  normalizeConfounders,
+} from '../../lib/labCatalog';
 import {
   LabBadge,
   LabLineChart,
@@ -92,6 +103,14 @@ export interface LabExperimentScreenProps {
   onDelete: (experiment: Experiment) => void;
   onDeleteLog: (experimentId: string, date: string) => void;
   onAnalyze: (experiment: Experiment) => void;
+  /** Все попытки той же серии (включая текущее исследование). */
+  seriesAttempts?: Experiment[];
+  /** Открыть повтор: мастер новой попытки на основе этого исследования. */
+  onRepeat?: (experiment: Experiment) => void;
+  /** Перейти к другой попытке серии. */
+  onOpenAttempt?: (experimentId: string) => void;
+  /** Сравнительный ИИ-разбор серии попыток. */
+  onAnalyzeSeries?: (experiment: Experiment) => void;
   onOpenProgress?: (target: Omit<ProgressOpenTarget, 'nonce'>) => void;
   onNotify?: (text: string, tone?: 'ok' | 'error' | 'info') => void;
 }
@@ -308,17 +327,64 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
   onDelete,
   onDeleteLog,
   onAnalyze,
+  seriesAttempts,
+  onRepeat,
+  onOpenAttempt,
+  onAnalyzeSeries,
   onOpenProgress,
   onNotify,
 }) => {
   const [showAllHistory, setShowAllHistory] = useState(false);
   const [showAllLogs, setShowAllLogs] = useState(false);
+  const [showSeriesDetails, setShowSeriesDetails] = useState(true);
 
   const stats = useMemo(
     () => computeExperimentStats(experiment, { today }),
     [experiment, today],
   );
   const honest = useMemo(() => buildHonestExperimentConclusion(stats), [stats]);
+
+  const seriesList = useMemo<Experiment[]>(() => {
+    const byId = new Map<string, Experiment>();
+    byId.set(experiment.id, experiment);
+    for (const item of Array.isArray(seriesAttempts) ? seriesAttempts : []) {
+      if (item && typeof item === 'object' && item.id) byId.set(item.id, item);
+    }
+    return Array.from(byId.values());
+  }, [experiment, seriesAttempts]);
+  const hasSeries = Boolean(
+    experiment.seriesId ||
+      experiment.repeatOf ||
+      (Number(experiment.attemptNumber) || 0) > 1 ||
+      seriesList.length > 1,
+  );
+  const seriesComparison = useMemo<SeriesComparison | null>(() => {
+    if (!hasSeries) return null;
+    return computeSeriesComparison(seriesList, {
+      seriesId: experiment.seriesId,
+      today,
+      now: new Date(),
+    });
+  }, [hasSeries, seriesList, experiment.seriesId, today]);
+
+  const seriesConclusions = useMemo(() => {
+    if (!hasSeries) return [] as Array<{ conclusion: ExperimentAiConclusion; experimentId: string; experimentTitle: string }>;
+    const found: Array<{ conclusion: ExperimentAiConclusion; experimentId: string; experimentTitle: string }> = [];
+    for (const item of seriesList) {
+      for (const conclusion of item.aiConclusions || []) {
+        if (conclusion && conclusion.kind === 'series') {
+          found.push({ conclusion, experimentId: item.id, experimentTitle: item.title });
+        }
+      }
+    }
+    found.sort((a, b) => {
+      const ta = Date.parse(a.conclusion.calculatedAt || '');
+      const tb = Date.parse(b.conclusion.calculatedAt || '');
+      return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+    });
+    return found;
+  }, [hasSeries, seriesList]);
+  const latestSeriesConclusion = seriesConclusions[0] || null;
   const bands = useMemo(() => buildBands(stats), [stats]);
   const outcome = stats.outcome;
   const phases = useMemo(() => experimentPhases(experiment), [experiment]);
@@ -405,10 +471,22 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
     try {
       downloadTextFile(
         `${safeFilePart(experiment.title)}-${today}.json`,
-        JSON.stringify(experimentExportBundle(experiment, stats), null, 2),
+        JSON.stringify(
+          experimentExportBundle(experiment, stats, {
+            attempts: seriesList,
+            today,
+          }),
+          null,
+          2,
+        ),
         'application/json;charset=utf-8',
       );
-      onNotify?.('JSON с исследованием и статистикой скачан.', 'ok');
+      onNotify?.(
+        seriesList.length > 1
+          ? 'JSON с исследованием, статистикой и серией попыток скачан.'
+          : 'JSON с исследованием и статистикой скачан.',
+        'ok',
+      );
     } catch (err: any) {
       onNotify?.(err?.message || 'Не удалось выгрузить JSON.', 'error');
     }
@@ -460,6 +538,16 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => onRepeat?.(experiment)}
+              data-repeat-experiment
+              title="Запустить новую попытку с изменённым протоколом"
+              className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-violet-500/15 text-violet-200 border border-violet-500/30 hover:bg-violet-500/25 transition flex items-center gap-1"
+            >
+              <Repeat2 className="w-3 h-3" />
+              Повторить
+            </button>
+            <button
+              type="button"
               onClick={() => onDuplicate(experiment.id)}
               className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700 transition flex items-center gap-1"
             >
@@ -486,6 +574,25 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
           <LabBadge tone="violet">
             {EXPERIMENT_DESIGN_LABELS[experiment.design || 'continuous']}
           </LabBadge>
+          {experiment.bundleTitle && (
+            <LabBadge tone="slate">
+              <Layers className="w-2.5 h-2.5" />
+              Пакет: {experiment.bundleTitle}
+            </LabBadge>
+          )}
+          {(experiment.seriesTitle || experiment.seriesId || experiment.repeatOf) && (
+            <LabBadge tone="violet">
+              <Repeat2 className="w-2.5 h-2.5" />
+              {experiment.seriesTitle || 'Серия попыток'}
+              {experiment.attemptNumber ? ` · попытка ${experiment.attemptNumber}` : ''}
+            </LabBadge>
+          )}
+          {experiment.linkedCycleId && (
+            <LabBadge tone="emerald">
+              <Layers className="w-2.5 h-2.5" />
+              Цикл: {experiment.linkedCycleId}
+            </LabBadge>
+          )}
           {experiment.tags?.map((tag) => (
             <span
               key={tag}
@@ -511,6 +618,11 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
           {experiment.notes && (
             <p className="text-[11px] text-slate-400 mt-1.5 leading-relaxed whitespace-pre-line">
               Заметки к протоколу: {experiment.notes}
+            </p>
+          )}
+          {experiment.changeNote && (
+            <p className="text-[11px] text-violet-200/90 mt-1.5 leading-relaxed">
+              Что изменилось в протоколе: {experiment.changeNote}
             </p>
           )}
         </div>
@@ -655,6 +767,336 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
           </p>
         )}
       </div>
+
+      {/* Серия попыток: список, изменения протокола, сравнение и ИИ-разбор серии */}
+      {seriesComparison && (
+        <section
+          id="lab-series-section"
+          data-series-section
+          data-series-id={seriesComparison.seriesId}
+          className="rounded-2xl bg-[#0e141b] border border-violet-500/30 p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-violet-200 flex flex-wrap items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5" />
+                Серия попыток: {seriesComparison.seriesTitle}
+                {seriesComparison.insufficient && (
+                  <LabBadge tone="amber">данных пока мало</LabBadge>
+                )}
+              </h2>
+              <p className="text-[10px] text-slate-500 mt-0.5 leading-relaxed">
+                Попыток: {seriesComparison.attempts.length}. Прошлые попытки сохраняются; сравнение описательное —
+                это гипотезы и вопросы для проверки, а не утверждения о доказанности.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onAnalyzeSeries && (
+                <button
+                  type="button"
+                  data-analyze-series
+                  onClick={() => onAnalyzeSeries(experiment)}
+                  disabled={Boolean(analyzing)}
+                  className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-violet-500/15 text-violet-200 border border-violet-500/40 hover:bg-violet-500/25 disabled:opacity-50 transition flex items-center gap-1.5"
+                >
+                  {analyzing ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  {analyzing
+                    ? 'Сравниваем…'
+                    : latestSeriesConclusion
+                      ? 'Обновить ИИ-сравнение'
+                      : 'ИИ-сравнение попыток'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onRepeat?.(experiment)}
+                className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-violet-500/15 text-violet-200 border border-violet-500/40 hover:bg-violet-500/25 transition flex items-center gap-1.5"
+              >
+                <Repeat2 className="w-3.5 h-3.5" />
+                Повторить
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {seriesComparison.attempts.map((attempt) => {
+              const isCurrent = attempt.id === experiment.id;
+              return (
+                <div
+                  key={attempt.id}
+                  data-series-attempt={attempt.id}
+                  data-attempt-number={attempt.attemptNumber}
+                  className={`p-3 rounded-xl border space-y-1.5 ${
+                    isCurrent
+                      ? 'bg-violet-500/10 border-violet-500/40'
+                      : 'bg-slate-950/60 border-slate-800'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <LabBadge tone="violet">Попытка {attempt.attemptNumber}</LabBadge>
+                    <LabBadge tone={STATUS_TONES[attempt.status] || 'slate'}>
+                      {EXPERIMENT_STATUS_LABELS[attempt.status] || attempt.status}
+                    </LabBadge>
+                    {isCurrent && <LabBadge tone="cyan">текущая</LabBadge>}
+                    {attempt.insufficientData && <LabBadge tone="amber">данных пока мало</LabBadge>}
+                  </div>
+                  <div className="text-xs font-bold text-white leading-snug">{attempt.title}</div>
+                  <div className="text-[10px] text-slate-400">
+                    {formatShortDate(attempt.startDate)} — {formatShortDate(attempt.endDate, true)} ·{' '}
+                    {attempt.durationDays} дн · {EXPERIMENT_DESIGN_LABELS[attempt.design]}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                    <div className="p-1.5 rounded-lg bg-slate-900/70 border border-slate-800">
+                      <div className="text-slate-500">{attempt.outcomeName}</div>
+                      <div className="text-slate-100 font-bold">
+                        {attempt.outcomeMean === null
+                          ? '—'
+                          : `${formatRuNumber(attempt.outcomeMean, 2)} ${attempt.outcomeUnit}`.trim()}
+                      </div>
+                      <div className="text-slate-500">среднее · n={attempt.outcomeN}</div>
+                    </div>
+                    <div className="p-1.5 rounded-lg bg-slate-900/70 border border-slate-800">
+                      <div className="text-slate-500">Изменение к базе</div>
+                      <div className="text-slate-100 font-bold">
+                        {attempt.changeAbs === null
+                          ? '—'
+                          : `${formatSignedNumber(attempt.changeAbs, 2)} ${attempt.outcomeUnit}`.trim()}
+                      </div>
+                      <div className="text-slate-500">
+                        {attempt.changePercent === null
+                          ? 'процент не рассчитан'
+                          : `${formatSignedNumber(attempt.changePercent, 1)}%`}
+                      </div>
+                    </div>
+                  </div>
+                  {attempt.changeNote && (
+                    <div className="text-[10px] text-violet-200/90 leading-relaxed">
+                      Изменение протокола: {attempt.changeNote}
+                    </div>
+                  )}
+                  {attempt.confoundersDays > 0 && (
+                    <div className="flex flex-wrap items-center gap-1 text-[10px] text-amber-200/90">
+                      <span className="font-semibold">Исказители:</span>
+                      {attempt.confounders.map((item) => (
+                        <span
+                          key={item.id}
+                          className="px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30"
+                        >
+                          {item.label} — {item.days} дн.
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {attempt.linkedCycleId && (
+                    <div className="text-[10px] text-emerald-300/90">
+                      Цикл тренировок: {attempt.linkedCycleId}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {!isCurrent && onOpenAttempt && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenAttempt(attempt.id)}
+                        data-open-attempt={attempt.id}
+                        className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/25 transition"
+                      >
+                        Открыть попытку
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onRepeat?.(experiment)}
+                      className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700 transition"
+                    >
+                      Повторить
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+              Сравнение попыток
+            </h3>
+            <button
+              type="button"
+              data-toggle-series-comparison
+              onClick={() => setShowSeriesDetails((prev) => !prev)}
+              aria-expanded={showSeriesDetails}
+              className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-slate-900 text-slate-300 border border-slate-700 hover:bg-slate-800 transition flex items-center gap-1"
+            >
+              {showSeriesDetails ? (
+                <>
+                  Свернуть <ChevronUp className="w-3 h-3" />
+                </>
+              ) : (
+                <>
+                  Показать сравнение <ChevronDown className="w-3 h-3" />
+                </>
+              )}
+            </button>
+          </div>
+
+          {showSeriesDetails && (
+            <div className="space-y-2" data-series-comparison>
+              {seriesComparison.warnings.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1">
+                  {seriesComparison.warnings.map((warning, index) => (
+                    <p
+                      key={index}
+                      className="text-[11px] text-amber-200 flex items-start gap-1.5 leading-relaxed"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      {warning}
+                    </p>
+                  ))}
+                </div>
+              )}
+
+              {seriesComparison.deltas.length > 0 && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-[10px] border-collapse">
+                    <thead>
+                      <tr className="text-slate-500 text-left">
+                        <th className="py-1 pr-2 font-semibold">Попытки</th>
+                        <th className="py-1 pr-2 font-semibold">Δ среднего</th>
+                        <th className="py-1 pr-2 font-semibold">Δ замеров</th>
+                        <th className="py-1 pr-2 font-semibold">Δ дней</th>
+                        <th className="py-1 pr-2 font-semibold">Δ фазы B</th>
+                        <th className="py-1 font-semibold">Протокол</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {seriesComparison.deltas.map((delta) => (
+                        <tr
+                          key={`${delta.fromId}-${delta.toId}`}
+                          className="border-t border-slate-800 text-slate-300"
+                        >
+                          <td className="py-1 pr-2 whitespace-nowrap">
+                            {delta.fromAttemptNumber} → {delta.toAttemptNumber}
+                          </td>
+                          <td className="py-1 pr-2 whitespace-nowrap">
+                            {delta.outcomeMeanDelta === null
+                              ? '—'
+                              : formatSignedNumber(delta.outcomeMeanDelta, 2)}
+                          </td>
+                          <td className="py-1 pr-2 whitespace-nowrap">
+                            {delta.outcomeNDelta >= 0 ? '+' : ''}
+                            {delta.outcomeNDelta}
+                          </td>
+                          <td className="py-1 pr-2 whitespace-nowrap">
+                            {delta.durationDaysDelta >= 0 ? '+' : ''}
+                            {delta.durationDaysDelta}
+                          </td>
+                          <td className="py-1 pr-2 whitespace-nowrap">
+                            {delta.interventionDaysDelta >= 0 ? '+' : ''}
+                            {delta.interventionDaysDelta}
+                          </td>
+                          <td className="py-1 whitespace-nowrap">
+                            {delta.protocolChanged ? (
+                              <span className="text-amber-300">менялся</span>
+                            ) : (
+                              <span className="text-slate-500">без изменений</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {seriesComparison.protocolChanges.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-violet-500/5 border border-violet-500/25 space-y-1">
+                  <div className="text-[10px] uppercase font-bold text-violet-300">
+                    Изменения протокола между попытками
+                  </div>
+                  {seriesComparison.protocolChanges.map((change, index) => (
+                    <p key={index} className="text-[11px] text-slate-300 leading-relaxed">
+                      • {change.summary}
+                    </p>
+                  ))}
+                </div>
+              )}
+
+              {seriesComparison.hypotheses.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-1">
+                  <div className="text-[10px] uppercase font-bold text-slate-400">
+                    Гипотезы и вопросы для проверки
+                  </div>
+                  {seriesComparison.hypotheses.map((hypothesis, index) => (
+                    <p key={index} className="text-[11px] text-slate-300 leading-relaxed">
+                      • {hypothesis}
+                    </p>
+                  ))}
+                </div>
+              )}
+
+              <p className="text-[10px] text-slate-500 leading-relaxed flex items-start gap-1.5">
+                <Info className="w-3 h-3 shrink-0 mt-0.5" />
+                {seriesComparison.disclaimer}
+              </p>
+            </div>
+          )}
+
+          {latestSeriesConclusion && (
+            <div
+              data-series-ai-conclusion
+              className="p-3.5 rounded-xl bg-gradient-to-br from-violet-950/30 to-slate-950/60 border border-violet-500/30 space-y-2.5"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <LabBadge tone="violet">сравнение попыток</LabBadge>
+                <LabBadge tone={verdictTone(conclusionVerdict(latestSeriesConclusion.conclusion))}>
+                  {verdictLabel(conclusionVerdict(latestSeriesConclusion.conclusion))}
+                </LabBadge>
+                <LabBadge tone="violet">
+                  {latestSeriesConclusion.conclusion.provider &&
+                  latestSeriesConclusion.conclusion.provider !== 'heuristic'
+                    ? `ИИ · ${latestSeriesConclusion.conclusion.provider}`
+                    : 'без ИИ (статистика)'}
+                </LabBadge>
+                <span className="text-[10px] text-slate-500">
+                  {formatDateTime(latestSeriesConclusion.conclusion.calculatedAt)}
+                </span>
+              </div>
+              <p className="text-xs text-slate-100 leading-relaxed">
+                {latestSeriesConclusion.conclusion.summary}
+              </p>
+              {latestSeriesConclusion.conclusion.statsText && (
+                <div className="text-[10px] text-cyan-200/90 font-mono bg-cyan-950/30 p-2 rounded-lg border border-cyan-800/40 leading-relaxed">
+                  📊 Что показали попытки: {latestSeriesConclusion.conclusion.statsText}
+                </div>
+              )}
+              {latestSeriesConclusion.conclusion.recommendations && (
+                <div className="text-[11px] text-slate-300 leading-relaxed">
+                  <strong className="text-white block mb-0.5">Что можно проверить дальше:</strong>
+                  {latestSeriesConclusion.conclusion.recommendations}
+                </div>
+              )}
+              {Array.isArray(latestSeriesConclusion.conclusion.warnings) &&
+                latestSeriesConclusion.conclusion.warnings.length > 0 && (
+                  <ul className="space-y-0.5">
+                    {latestSeriesConclusion.conclusion.warnings.map((warning, index) => (
+                      <li key={index} className="text-[10px] text-amber-200/90 leading-relaxed">
+                        • {warning}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              <p className="text-[10px] text-slate-500 leading-relaxed">
+                Сохранено в «{latestSeriesConclusion.experimentTitle}». Вывод сравнительный и
+                описательный: он не доказывает причинность и не гарантирует повторение эффекта.
+              </p>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Протокол: результат и факторы с источниками */}
       <section className="rounded-2xl bg-[#0e141b] border border-slate-800 p-4 space-y-3">
@@ -832,11 +1274,14 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
             <span className="inline-flex items-center gap-1">
               <span className="w-2.5 h-2.5 rounded-sm border border-amber-500/60 inline-block" /> пропуск
             </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" /> исказители
+            </span>
           </div>
         </div>
         <p className="text-[10px] text-slate-500">
           Нажмите на день до {formatShortDate(today, true)}, чтобы внести или поправить замер. Будущие дни
-          недоступны; пустые поля не сохраняются.
+          недоступны; пустые поля не сохраняются. Янтарная точка — в этот день отмечены исказители.
         </p>
         <div className="max-h-72 overflow-y-auto pr-1">
           <div className="grid grid-cols-7 sm:grid-cols-10 md:grid-cols-12 gap-1">
@@ -851,7 +1296,13 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
                 (experiment.independentMetrics || []).some(
                   (metric) => coerceMetricValue(metric, metricRawValue(log!, metric)) !== null,
                 );
-              const hasAny = Boolean(log) && (hasOutcome || hasFactor || Boolean(log?.notes));
+              const dayConfounders = normalizeConfounders(log?.confounders);
+              const hasConfounders = dayConfounders.length > 0;
+              const confoundersText = hasConfounders
+                ? dayConfounders.map((id) => confounderLabel(id)).join(', ')
+                : '';
+              const hasAny =
+                Boolean(log) && (hasOutcome || hasFactor || Boolean(log?.notes) || hasConfounders);
               const isFuture = date > today;
               const isToday = date === today;
               const isMissed = !isFuture && !hasAny && date < today;
@@ -872,7 +1323,7 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
                       : isMissed
                         ? ' · пропуск'
                         : ''
-              }`;
+              }${hasConfounders ? ` · исказители: ${confoundersText}` : ''}`;
               return (
                 <button
                   key={date}
@@ -880,6 +1331,8 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
                   disabled={isFuture}
                   onClick={() => onCheckin(experiment.id, date)}
                   title={title}
+                  data-date={date}
+                  data-confounders={hasConfounders ? dayConfounders.join(',') : undefined}
                   aria-label={`${formatShortDate(date, true)}: ${
                     hasOutcome
                       ? formatMetricValue(coercedOutcome, experiment.dependentMetric)
@@ -888,7 +1341,7 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
                         : isFuture
                           ? 'будущий день'
                           : 'нет замера — отметить'
-                  }`}
+                  }${hasConfounders ? ` · исказители: ${confoundersText}` : ''}`}
                   className={`relative p-1 rounded-lg border text-center transition min-h-[46px] flex flex-col items-center justify-center gap-0.5 ${
                     isFuture
                       ? 'bg-slate-950/30 border-slate-800/70 text-slate-600 cursor-not-allowed'
@@ -908,6 +1361,13 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
                   <span className="text-[8px] leading-none font-semibold max-w-full truncate px-0.5">
                     {valuePreview}
                   </span>
+                  {hasConfounders && (
+                    <span
+                      data-confounder-marker
+                      title={`Исказители: ${confoundersText}`}
+                      className="absolute bottom-0.5 left-0.5 w-1.5 h-1.5 rounded-full bg-amber-400"
+                    />
+                  )}
                   {phase && (
                     <span
                       className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full"
@@ -1043,6 +1503,79 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
           </div>
         )}
 
+        <div
+          data-confounders-block
+          className="p-3.5 rounded-xl bg-amber-500/5 border border-amber-500/25 space-y-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-[11px] font-bold text-amber-200 uppercase tracking-wider">
+              Исказители
+            </h3>
+            <span className="text-[10px] text-slate-400">
+              дней с исказителями: {stats.confounders.days} · отметок: {stats.confounders.totalMarks}
+            </span>
+          </div>
+          {stats.confounders.items.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {stats.confounders.items.map((item) => (
+                <span
+                  key={item.id}
+                  data-confounder-stat={item.id}
+                  title={getLabConfounder(item.id)?.hint || item.label}
+                  className="px-2 py-1 rounded-lg bg-slate-950/70 border border-amber-500/25 text-[10px] text-amber-100"
+                >
+                  <strong>{item.label}</strong> · {item.days} дн.
+                  {item.outcomeMean !== null && (
+                    <span className="text-slate-400">
+                      {' '}
+                      · среднее результата {formatRuNumber(item.outcomeMean, 2)} {outcome.unit}
+                    </span>
+                  )}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Исказители пока не отмечены. В чек-ине можно отметить стресс, недосып, простуду, боль, алкоголь
+              и другие события — они помогают увидеть контекст дня.
+            </p>
+          )}
+          <p className="text-[10px] text-slate-400 leading-relaxed">
+            Исказители не исключаются из основной статистики: дни остаются в расчёте, а ниже показан
+            дополнительный расчёт без явных исказителей.
+          </p>
+          <div
+            data-sensitivity-block
+            className="p-2.5 rounded-lg bg-slate-950/60 border border-slate-800 space-y-1"
+          >
+            <div className="text-[11px] font-bold text-slate-200">Без явных исказителей</div>
+            {stats.sensitivity.insufficientData || stats.sensitivity.excludedDays === 0 ? (
+              <p className="text-[11px] text-amber-200/90 leading-relaxed">
+                {stats.sensitivity.insufficientData
+                  ? stats.sensitivity.note || 'Данных пока мало.'
+                  : stats.sensitivity.note || 'Исказители не отмечены.'}
+              </p>
+            ) : (
+              <div className="text-[11px] text-slate-300 leading-relaxed space-y-0.5">
+                <div>
+                  Исключено дней: {stats.sensitivity.excludedDays} · замеров результата:{' '}
+                  {stats.sensitivity.outcomeN}
+                  {stats.sensitivity.overall
+                    ? ` · среднее ${formatRuNumber(stats.sensitivity.overall.mean, 2)} ${outcome.unit}`.trimEnd()
+                    : ''}
+                  {stats.sensitivity.changeAbs !== null
+                    ? ` · изменение к базе ${formatSignedNumber(stats.sensitivity.changeAbs, 2)} ${outcome.unit}`.trimEnd()
+                    : ''}
+                  {stats.sensitivity.changePercent !== null
+                    ? ` (${formatSignedNumber(stats.sensitivity.changePercent, 1)}%)`
+                    : ''}
+                </div>
+                <div className="text-[10px] text-slate-500">{stats.sensitivity.note}</div>
+              </div>
+            )}
+          </div>
+        </div>
+
         {stats.factors.length > 0 && (
           <div className="space-y-2">
             <h3 className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
@@ -1141,7 +1674,11 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
         )}
 
         {latest && (
-          <div className="p-3.5 rounded-xl bg-gradient-to-br from-violet-950/30 to-slate-950/60 border border-violet-500/30 space-y-2.5">
+          <div
+            data-ai-conclusion
+            data-ai-conclusion-kind={latest.kind || 'experiment'}
+            className="p-3.5 rounded-xl bg-gradient-to-br from-violet-950/30 to-slate-950/60 border border-violet-500/30 space-y-2.5"
+          >
             <div className="flex flex-wrap items-center gap-1.5">
               <LabBadge tone={verdictTone(conclusionVerdict(latest))}>
                 {verdictLabel(conclusionVerdict(latest))}
@@ -1151,6 +1688,7 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
                   ? `ИИ · ${latest.provider}`
                   : 'без ИИ (статистика)'}
               </LabBadge>
+              {latest.kind === 'series' && <LabBadge tone="violet">сравнение попыток</LabBadge>}
               <span className="text-[10px] text-slate-500">{formatDateTime(latest.calculatedAt)}</span>
               {latestStale && (
                 <LabBadge tone="amber">
@@ -1223,6 +1761,9 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
                       <LabBadge tone={verdictTone(conclusionVerdict(conclusion))}>
                         {verdictLabel(conclusionVerdict(conclusion))}
                       </LabBadge>
+                      {conclusion.kind === 'series' && (
+                        <LabBadge tone="violet">сравнение попыток</LabBadge>
+                      )}
                       {stale && <LabBadge tone="amber">устарел</LabBadge>}
                     </summary>
                     <div className="mt-2 space-y-1.5 text-[11px] text-slate-300 leading-relaxed">
@@ -1282,6 +1823,7 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
               );
               const inPeriod = date >= experiment.startDate && date <= experiment.endDate;
               const phase = phaseForDate(stats.phases, date);
+              const dayConfounders = normalizeConfounders(log.confounders);
               const factorParts = (experiment.independentMetrics || [])
                 .map((metric) => {
                   const raw = metricRawValue(log, metric);
@@ -1330,6 +1872,26 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
                         </div>
                       ) : (
                         <div className="text-[10px] text-slate-500 mt-0.5">Факторы не заполнены</div>
+                      )}
+                      {dayConfounders.length > 0 && (
+                        <div
+                          className="flex flex-wrap items-center gap-1 mt-1.5"
+                          data-log-confounders={dayConfounders.join(',')}
+                        >
+                          <span className="text-[10px] font-semibold text-amber-300/90">Исказители:</span>
+                          {dayConfounders.map((id) => {
+                            const info = getLabConfounder(id);
+                            return (
+                              <span
+                                key={id}
+                                title={info?.hint || info?.label || id}
+                                className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500/15 text-amber-200 border border-amber-500/30"
+                              >
+                                {info?.shortLabel || confounderLabel(id)}
+                              </span>
+                            );
+                          })}
+                        </div>
                       )}
                       {log.notes && (
                         <div className="text-[11px] text-slate-300 mt-1 italic">«{log.notes}»</div>

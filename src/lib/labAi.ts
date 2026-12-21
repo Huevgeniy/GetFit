@@ -26,6 +26,7 @@ import {
   normalizeExperimentMetric,
   roundNumber,
 } from './labModel';
+import { LAB_CONFOUNDERS, confounderLabel, normalizeConfounders } from './labCatalog';
 import { isKnownLabSourceId } from './labSources';
 import { localDayKey } from './date';
 
@@ -69,6 +70,15 @@ export interface LabAiExperimentDraft {
   status?: 'draft' | 'active';
   dependentMetric: LabAiMetricDraft;
   independentMetrics?: LabAiMetricDraft[];
+  /** Пакет исследований, серия/повтор и связь с циклом. */
+  bundleId?: string;
+  bundleTitle?: string;
+  seriesId?: string;
+  seriesTitle?: string;
+  repeatOf?: string;
+  attemptNumber?: number;
+  changeNote?: string;
+  linkedCycleId?: string;
 }
 
 export interface LabAiExperimentPatch {
@@ -108,6 +118,8 @@ export interface LabAiLogCheckinAction {
   dependentValue?: number | boolean | string;
   independentValues?: Record<string, number | boolean | string>;
   notes?: string;
+  /** Исказители дня (id из справочника). */
+  confounders?: string[];
   rationale?: string;
 }
 
@@ -296,6 +308,25 @@ function experimentDraftToExperiment(
     const metric = metricDraftToRaw((draft.independentMetrics || [])[i], 'factor', i);
     if (metric) factors.push(metric);
   }
+  const bundleId = cleanId(draft.bundleId);
+  const bundleTitle = cleanText(draft.bundleTitle, 140);
+  const seriesId = cleanId(draft.seriesId);
+  const seriesTitle = cleanText(draft.seriesTitle, 140);
+  const rawRepeatOf = cleanId(draft.repeatOf);
+  const repeatOf = rawRepeatOf && (context.experiments || []).some((item) => item.id === rawRepeatOf)
+    ? rawRepeatOf
+    : '';
+  const rawAttempt = Number(draft.attemptNumber);
+  const attemptNumber =
+    draft.attemptNumber !== undefined &&
+    Number.isFinite(rawAttempt) &&
+    Math.round(rawAttempt) === rawAttempt &&
+    rawAttempt >= 1 &&
+    rawAttempt <= 99
+      ? rawAttempt
+      : undefined;
+  const changeNote = cleanMultiline(draft.changeNote, 400);
+  const linkedCycleId = cleanId(draft.linkedCycleId);
   return normalizeExperiment(
     {
       id: newLabId('exp'),
@@ -312,6 +343,14 @@ function experimentDraftToExperiment(
       status: draft.status === 'active' ? 'active' : 'draft',
       dependentMetric: dependentRaw,
       independentMetrics: factors,
+      ...(bundleId ? { bundleId } : {}),
+      ...(bundleTitle ? { bundleTitle } : {}),
+      ...(seriesId ? { seriesId } : {}),
+      ...(seriesTitle ? { seriesTitle } : {}),
+      ...(repeatOf ? { repeatOf } : {}),
+      ...(attemptNumber !== undefined ? { attemptNumber } : {}),
+      ...(changeNote ? { changeNote } : {}),
+      ...(linkedCycleId ? { linkedCycleId } : {}),
       dailyLogs: {},
       reminders: { enabled: true, time: '20:00' },
       createdAt: (context.now || new Date()).toISOString(),
@@ -344,6 +383,14 @@ function sanitizeCreateExperiment(
       status: experiment.status === 'active' ? 'active' : 'draft',
       dependentMetric: experiment.dependentMetric,
       independentMetrics: experiment.independentMetrics,
+      ...(experiment.bundleId ? { bundleId: experiment.bundleId } : {}),
+      ...(experiment.bundleTitle ? { bundleTitle: experiment.bundleTitle } : {}),
+      ...(experiment.seriesId ? { seriesId: experiment.seriesId } : {}),
+      ...(experiment.seriesTitle ? { seriesTitle: experiment.seriesTitle } : {}),
+      ...(experiment.repeatOf ? { repeatOf: experiment.repeatOf } : {}),
+      ...(experiment.attemptNumber !== undefined ? { attemptNumber: experiment.attemptNumber } : {}),
+      ...(experiment.changeNote ? { changeNote: experiment.changeNote } : {}),
+      ...(experiment.linkedCycleId ? { linkedCycleId: experiment.linkedCycleId } : {}),
     } as any,
     rationale: cleanText(raw?.rationale, 400) || undefined,
   };
@@ -433,7 +480,10 @@ function sanitizeLogCheckin(raw: any, context: LabAiContext): LabAiLogCheckinAct
     if (coerced !== null) dependentValue = coerced;
   }
   const notes = cleanMultiline(raw?.notes, 500);
-  if (dependentValue === undefined && !Object.keys(independentValues).length && !notes) return null;
+  const confounders = normalizeConfounders(raw?.confounders);
+  if (dependentValue === undefined && !Object.keys(independentValues).length && !notes && !confounders.length) {
+    return null;
+  }
   return {
     id: cleanId(raw?.id) || newLabId('act'),
     type: 'log_checkin',
@@ -442,6 +492,7 @@ function sanitizeLogCheckin(raw: any, context: LabAiContext): LabAiLogCheckinAct
     ...(dependentValue !== undefined ? { dependentValue } : {}),
     ...(Object.keys(independentValues).length ? { independentValues } : {}),
     ...(notes ? { notes } : {}),
+    ...(confounders.length ? { confounders } : {}),
     rationale: cleanText(raw?.rationale, 400) || undefined,
   };
 }
@@ -496,12 +547,12 @@ function sanitizeCreateMetric(raw: any, context: LabAiContext): LabAiCreateMetri
  */
 export function sanitizeLabAiActions(rawActions: any, context: LabAiContext = {}): LabAiAction[] {
   // Сначала отсеиваем невалидные/запрещённые действия, и только потом
-  // ограничиваем итог пятью: иначе удаление или мусор в начале ответа
+  // ограничиваем итог восемью: иначе удаление или мусор в начале ответа
   // «съедали» бы лимит и валидные действия терялись.
   const list = Array.isArray(rawActions) ? rawActions.slice(0, 40) : [];
   const result: LabAiAction[] = [];
   for (const raw of list) {
-    if (result.length >= 5) break;
+    if (result.length >= 8) break;
     if (!raw || typeof raw !== 'object') continue;
     const type = String(raw.type || '');
     let action: LabAiAction | null = null;
@@ -579,15 +630,26 @@ export function describeLabAiAction(
   if (action.type === 'create_experiment') {
     const draft = action.experiment;
     const factors = (draft.independentMetrics || []).map((metric) => metric.name).join(', ');
+    const lines = [
+      `Гипотеза: ${draft.hypothesis || 'не указана'}`,
+      `Дизайн: ${draft.design || 'continuous'}, ${draft.startDate || 'сегодня'} — ${draft.endDate || '—'}`,
+      `Результат: ${draft.dependentMetric?.name || '—'}${draft.dependentMetric?.unit ? ` (${draft.dependentMetric.unit})` : ''}`,
+      `Факторы: ${factors || 'нет'}`,
+      `Статус: ${draft.status === 'active' ? 'активный' : 'черновик'}`,
+    ];
+    if (draft.bundleTitle || draft.bundleId) {
+      lines.push(`Пакет: ${draft.bundleTitle || draft.bundleId}`);
+    }
+    if (draft.seriesTitle || draft.seriesId || draft.attemptNumber !== undefined) {
+      const attempt = draft.attemptNumber !== undefined ? ` · попытка ${draft.attemptNumber}` : '';
+      lines.push(`Серия: ${draft.seriesTitle || draft.seriesId || 'без названия'}${attempt}`);
+    }
+    if (draft.repeatOf) lines.push(`Повтор исследования: ${draft.repeatOf}`);
+    if (draft.changeNote) lines.push(`Изменение протокола: ${draft.changeNote}`);
+    if (draft.linkedCycleId) lines.push(`Связано с циклом: ${draft.linkedCycleId}`);
     return {
       title: `Создать исследование «${draft.title}»`,
-      lines: [
-        `Гипотеза: ${draft.hypothesis || 'не указана'}`,
-        `Дизайн: ${draft.design || 'continuous'}, ${draft.startDate || 'сегодня'} — ${draft.endDate || '—'}`,
-        `Результат: ${draft.dependentMetric?.name || '—'}${draft.dependentMetric?.unit ? ` (${draft.dependentMetric.unit})` : ''}`,
-        `Факторы: ${factors || 'нет'}`,
-        `Статус: ${draft.status === 'active' ? 'активный' : 'черновик'}`,
-      ],
+      lines,
       changesData: true,
       tone: 'create',
     };
@@ -626,6 +688,9 @@ export function describeLabAiAction(
       lines.push(`${metric?.name || key}: ${formatValue(value)} ${metric?.unit || ''}`.trim());
     }
     if (action.notes) lines.push(`Заметка: ${action.notes}`);
+    if (action.confounders?.length) {
+      lines.push(`Исказители: ${action.confounders.map((id) => confounderLabel(id)).join(', ')}`);
+    }
     return {
       title: `Замер «${experiment?.title || action.experimentId}»`,
       lines,
@@ -664,7 +729,7 @@ export function describeLabAiAction(
 export const LAB_AI_SYSTEM_INSTRUCTION = `Ты — ИИ-исследователь внутри приложения GetFit. Помогаешь пользователю вести личные N=1-исследования: сон, вода, питание, добавки, тренировки, восстановление и свои показатели.
 
 ГЛАВНЫЕ ПРАВИЛА:
-1. Не выдумывай цифры, проценты, даты, источники и «доказанность». Если данных нет — честно скажи «данных пока мало».
+1. Не выдумывай цифры, проценты, даты, источники, исказители и «доказанность». Если данных нет — честно скажи «данных пока мало».
 2. Не ставь диагнозы и не давай медицинских назначений. Красные флаги — повод обратиться к врачу.
 3. Ты не меняешь данные сам. Ты возвращаешь действия, пользователь подтвердит их в предпросмотре.
 4. Удаление запрещено. Не предлагай действий удаления.
@@ -672,8 +737,13 @@ export const LAB_AI_SYSTEM_INSTRUCTION = `Ты — ИИ-исследовател
 6. Используй реальные источники приложения: sourceId из списка доступных источников. Если подходящего источника нет — оставь sourceId пустым (ручной ввод).
 7. Для одного исследования — не больше 3 факторов. Даты в формате YYYY-MM-DD. Сегодняшняя дата передана в контексте.
 8. Если пользователь не указал результат, срок или хотя бы один фактор — задай один короткий уточняющий вопрос (ask_clarification), не придумывай за него.
-9. Замер (log_checkin) можно предложить только для существующего эксперимента и только с теми значениями, которые пользователь назвал или которые явно есть в переданных данных. Ничего не додумывай.
-10. Отвечай по-русски, коротко и по делу. В reply — 1–3 предложения.
+9. Замер (log_checkin) можно предложить только для существующего эксперимента и только с теми значениями, которые пользователь назвал или которые явно есть в переданных данных. Ничего не додумывай. Исказители (confounders) указывай только если пользователь сам назвал их или они явно следуют из его слов/заметки, и только id из справочника ниже.
+10. За один ответ можно вернуть не больше 8 действий. Если пользователь просит проверить несколько тем или запустить пакет, верни до 8 действий create_experiment с общим названием пакета в bundleTitle (остальные параметры у каждого свои). Не дублируй одну и ту же тему.
+11. Повтор исследования: укажи repeatOf (id исходного исследования из контекста), attemptNumber (следующий номер попытки), seriesTitle (название серии), changeNote (что меняется в протоколе, если меняется) и при необходимости linkedCycleId из контекста. Не придумывай несуществующие id.
+12. Отвечай по-русски, коротко и по делу. В reply — 1–3 предложения.
+
+СПРАВОЧНИК ИСКАЗИТЕЛЕЙ (только эти id для confounders):
+${LAB_CONFOUNDERS.map((item) => `${item.id} — ${item.label}`).join('; ')}.
 
 ФОРМАТ ОТВЕТА — СТРОГО JSON:
 {
@@ -691,6 +761,11 @@ export const LAB_AI_SYSTEM_INSTRUCTION = `Ты — ИИ-исследовател
         "status": "draft|active",
         "expectedEffect": "что ожидаем",
         "tags": ["сон"],
+        "bundleTitle": "необязательно: общий пакет",
+        "seriesTitle": "необязательно: название серии",
+        "attemptNumber": 2,
+        "changeNote": "необязательно: что изменилось в протоколе",
+        "linkedCycleId": "необязательно: id цикла из контекста",
         "dependentMetric": {"name": "Результат", "unit": "кг", "valueType": "number", "type": "performance", "sourceId": "exercise.one_rep_max", "exercise": "Жим лёжа"},
         "independentMetrics": [
           {"name": "Сон", "unit": "ч", "valueType": "number", "type": "sleep", "sourceId": "sleep.duration"}
@@ -711,6 +786,7 @@ export const LAB_AI_SYSTEM_INSTRUCTION = `Ты — ИИ-исследовател
       "dependentValue": 100,
       "independentValues": {"id_или_название_фактора": 7.5},
       "notes": "...",
+      "confounders": ["stress"],
       "rationale": "..."
     },
     {

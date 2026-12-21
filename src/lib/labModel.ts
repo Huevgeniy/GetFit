@@ -19,6 +19,8 @@ import type {
   ExperimentStatus,
 } from '../types';
 import { localDayKey } from './date';
+import { getLabConfounder, normalizeConfounders } from './labCatalog';
+import type { LabResearchIdea } from './labCatalog';
 
 export const EXPERIMENT_STATUSES: ExperimentStatus[] = ['draft', 'active', 'paused', 'completed', 'archived'];
 export const EXPERIMENT_DESIGNS: ExperimentDesign[] = ['continuous', 'ab', 'aba'];
@@ -180,6 +182,7 @@ export function labDataVersion(experiment: Experiment): string {
         ...Object.keys(log?.independentValues || {})
           .sort()
           .map((key) => `${key}=${String(log.independentValues[key])}`),
+        ...normalizeConfounders(log?.confounders),
       ].join('|');
     })
     .join(';');
@@ -352,8 +355,9 @@ export function normalizeDailyLog(raw: any, date: string): ExperimentDailyLog | 
     dependentValue = roundNumber((input as any).dependent, 4);
   }
   const notes = cleanMultiline(input.notes, 500);
+  const confounders = normalizeConfounders(input.confounders);
   const hasValues = Object.keys(independentValues).length > 0;
-  if (dependentValue === undefined && !hasValues && !notes) return null;
+  if (dependentValue === undefined && !hasValues && !notes && !confounders.length) return null;
 
   const log: ExperimentDailyLog = {
     date,
@@ -361,6 +365,7 @@ export function normalizeDailyLog(raw: any, date: string): ExperimentDailyLog | 
   };
   if (dependentValue !== undefined) log.dependentValue = dependentValue;
   if (notes) log.notes = notes;
+  if (confounders.length) log.confounders = confounders;
   const loggedAt = input.loggedAt && isIsoLike(input.loggedAt) ? new Date(input.loggedAt).toISOString() : undefined;
   if (loggedAt) log.loggedAt = loggedAt;
   if (input.sources && typeof input.sources === 'object') {
@@ -543,6 +548,7 @@ function normalizeAiConclusions(rawList: any, fallback: any): ExperimentAiConclu
     if (Array.isArray(item.warnings)) {
       conclusion.warnings = item.warnings.map((text: any) => cleanText(text, 300)).filter(Boolean).slice(0, 10);
     }
+    if (item.kind === 'experiment' || item.kind === 'series') conclusion.kind = item.kind;
     list.push(conclusion);
   };
   if (Array.isArray(rawList)) rawList.slice(0, 20).forEach(push);
@@ -683,6 +689,27 @@ export function normalizeExperiment(raw: any, options: NormalizeExperimentOption
   if (completedAt) experiment.completedAt = completedAt;
   const archivedAt = raw.archivedAt && isIsoLike(raw.archivedAt) ? new Date(raw.archivedAt).toISOString() : undefined;
   if (archivedAt) experiment.archivedAt = archivedAt;
+
+  const bundleId = cleanId(raw.bundleId, SAFE_ID_RE, 80);
+  if (bundleId) experiment.bundleId = bundleId;
+  const bundleTitle = cleanText(raw.bundleTitle, 140);
+  if (bundleTitle) experiment.bundleTitle = bundleTitle;
+  const seriesId = cleanId(raw.seriesId, SAFE_ID_RE, 80);
+  if (seriesId) experiment.seriesId = seriesId;
+  const seriesTitle = cleanText(raw.seriesTitle, 140);
+  if (seriesTitle) experiment.seriesTitle = seriesTitle;
+  const repeatOf = cleanId(raw.repeatOf, SAFE_ID_RE, 80);
+  if (repeatOf) experiment.repeatOf = repeatOf;
+  if (raw.attemptNumber !== undefined && raw.attemptNumber !== null && raw.attemptNumber !== '') {
+    const attempt = Number(raw.attemptNumber);
+    if (Number.isFinite(attempt) && Math.round(attempt) === attempt && attempt >= 1 && attempt <= 99) {
+      experiment.attemptNumber = attempt;
+    }
+  }
+  const changeNote = cleanMultiline(raw.changeNote, 400);
+  if (changeNote) experiment.changeNote = changeNote;
+  const linkedCycleId = cleanId(raw.linkedCycleId, SAFE_ID_RE, 100);
+  if (linkedCycleId) experiment.linkedCycleId = linkedCycleId;
 
   const conclusions = normalizeAiConclusions(raw.aiConclusions, raw.aiConclusion);
   if (conclusions.length) {
@@ -876,7 +903,40 @@ export type ExperimentStatsFlag =
   | 'no_baseline'
   | 'many_factors'
   | 'no_factors'
-  | 'factor_insufficient';
+  | 'factor_insufficient'
+  | 'confounders_present'
+  | 'sensitivity_insufficient';
+
+export interface ExperimentConfounderStat {
+  id: string;
+  label: string;
+  shortLabel: string;
+  /** Сколько дней отмечено этим исказителем. */
+  days: number;
+  /** Сколько из них дней с замером результата. */
+  outcomeDays: number;
+  outcomeMean: number | null;
+}
+
+export interface ExperimentConfoundersStat {
+  /** Число дней периода, где отмечен хотя бы один исказитель. */
+  days: number;
+  totalMarks: number;
+  items: ExperimentConfounderStat[];
+}
+
+/** Дополнительный расчёт «без явных исказителей» (дни не удаляются из основного). */
+export interface ExperimentSensitivityStat {
+  excludedDays: number;
+  outcomeN: number;
+  overall: NumericSummary | null;
+  baseline: NumericSummary | null;
+  current: NumericSummary | null;
+  changeAbs: number | null;
+  changePercent: number | null;
+  insufficientData: boolean;
+  note: string;
+}
 
 export interface ExperimentStats {
   experimentId: string;
@@ -902,6 +962,8 @@ export interface ExperimentStats {
   phases: ExperimentPhaseStat[];
   flags: ExperimentStatsFlag[];
   warnings: string[];
+  confounders: ExperimentConfoundersStat;
+  sensitivity: ExperimentSensitivityStat;
   dataVersion: string;
   disclaimer: string;
 }
@@ -998,7 +1060,11 @@ export interface ComputeStatsOptions {
  * Детерминированная статистика эксперимента. Никаких «магических» чисел:
  * если данных мало, поля остаются null, а в warnings пишется причина.
  */
-export function computeExperimentStats(experiment: Experiment, options: ComputeStatsOptions = {}): ExperimentStats {
+function computeExperimentStatsInternal(
+  experiment: Experiment,
+  options: ComputeStatsOptions,
+  includeSensitivity: boolean,
+): ExperimentStats {
   const now = options.now || new Date();
   const today = isDayKey(options.today) ? String(options.today) : localDayKey(now);
   const minPairs = Math.max(3, Math.round(Number(options.minPairs) || EXPERIMENT_MIN_PAIRS));
@@ -1246,6 +1312,96 @@ export function computeExperimentStats(experiment: Experiment, options: ComputeS
     return base;
   });
 
+  const confounderDays = new Map<string, string[]>();
+  const confounderCounts = new Map<string, { days: number; outcomeDays: number; outcomeValues: number[] }>();
+  for (const date of Object.keys(logs).sort()) {
+    if (date < startDate || date > endDate) continue;
+    const log = logs[date];
+    if (!log) continue;
+    const marks = normalizeConfounders(log.confounders);
+    if (!marks.length) continue;
+    confounderDays.set(date, marks);
+    for (const id of marks) {
+      if (!confounderCounts.has(id)) {
+        confounderCounts.set(id, { days: 0, outcomeDays: 0, outcomeValues: [] });
+      }
+      const entry = confounderCounts.get(id)!;
+      entry.days += 1;
+      const outcome = outcomeByDate.get(date);
+      if (outcome !== undefined) {
+        entry.outcomeDays += 1;
+        entry.outcomeValues.push(outcome);
+      }
+    }
+  }
+  const confounderItems: ExperimentConfounderStat[] = Array.from(confounderCounts.entries())
+    .map(([id, entry]) => {
+      const info = getLabConfounder(id);
+      return {
+        id,
+        label: info?.label || id,
+        shortLabel: info?.shortLabel || id,
+        days: entry.days,
+        outcomeDays: entry.outcomeDays,
+        outcomeMean: summarizeNumbers(entry.outcomeValues)?.mean ?? null,
+      };
+    })
+    .sort((a, b) => b.days - a.days || a.label.localeCompare(b.label, 'ru'));
+  const confounders: ExperimentConfoundersStat = {
+    days: confounderDays.size,
+    totalMarks: Array.from(confounderDays.values()).reduce((sum, marks) => sum + marks.length, 0),
+    items: confounderItems,
+  };
+
+  let sensitivity: ExperimentSensitivityStat;
+  if (includeSensitivity) {
+    const filteredLogs: Record<string, ExperimentDailyLog> = {};
+    for (const [date, log] of Object.entries(logs)) {
+      if (!log) continue;
+      if (normalizeConfounders(log.confounders).length) continue;
+      filteredLogs[date] = log;
+    }
+    const cleanStats = computeExperimentStatsInternal(
+      { ...experiment, dailyLogs: filteredLogs },
+      options,
+      false,
+    );
+    const cleanOutcome = cleanStats.outcome;
+    const sensitivityInsufficient = cleanOutcome.n < minPairs;
+    const fmtMean = (value: number | null | undefined) =>
+      value === null || value === undefined || !Number.isFinite(value) ? '—' : String(value).replace('.', ',');
+    sensitivity = {
+      excludedDays: confounderDays.size,
+      outcomeN: cleanOutcome.n,
+      overall: cleanOutcome.overall,
+      baseline: cleanOutcome.baseline,
+      current: cleanOutcome.current,
+      changeAbs: cleanOutcome.changeAbs,
+      changePercent: cleanOutcome.changePercent,
+      insufficientData: sensitivityInsufficient,
+      note:
+        confounderDays.size === 0
+          ? 'Исказители не отмечены: расчёт без них совпадает с основным.'
+          : cleanOutcome.n === 0
+            ? `Данных пока мало: без явных исказителей нет ни одного замера результата (исключено дней: ${confounderDays.size}).`
+            : sensitivityInsufficient
+              ? `Данных пока мало: без явных исказителей ${cleanOutcome.n} из ${minPairs} замеров результата (исключено дней: ${confounderDays.size}).`
+              : `Без явных исказителей: замеров ${cleanOutcome.n}, среднее ${fmtMean(cleanOutcome.overall?.mean)} ${cleanOutcome.unit}; исключено дней: ${confounderDays.size}.`,
+    };
+  } else {
+    sensitivity = {
+      excludedDays: 0,
+      outcomeN: 0,
+      overall: null,
+      baseline: null,
+      current: null,
+      changeAbs: null,
+      changePercent: null,
+      insufficientData: true,
+      note: '',
+    };
+  }
+
   const flags: ExperimentStatsFlag[] = [];
   const warnings: string[] = [];
   const outcomeN = overallSummary?.n || 0;
@@ -1276,6 +1432,22 @@ export function computeExperimentStats(experiment: Experiment, options: ComputeS
     return factor && factor.n > 0 && (factor.numeric ? !factor.numeric.meetsMinimum : !factor.boolean?.meetsMinimum);
   })) {
     flags.push('factor_insufficient');
+  }
+  if (confounders.days > 0) {
+    flags.push('confounders_present');
+    warnings.push(
+      `Отмечены исказители в ${confounders.days} дн.: ${confounders.items
+        .map((item) => `${item.label} — ${item.days}`)
+        .join(', ')}. Дни не исключены из основной статистики; смотрите расчёт «без явных исказителей».`,
+    );
+    if (sensitivity.insufficientData) {
+      flags.push('sensitivity_insufficient');
+      warnings.push(
+        outcomeN === 0
+          ? 'Данных пока мало: без явных исказителей замеров результата нет.'
+          : `Данных пока мало: без явных исказителей ${sensitivity.outcomeN} из ${minPairs} замеров результата.`,
+      );
+    }
   }
 
   const insufficientData = outcomeN < minPairs;
@@ -1322,9 +1494,16 @@ export function computeExperimentStats(experiment: Experiment, options: ComputeS
     phases: phaseStats,
     flags,
     warnings,
+    confounders,
+    sensitivity,
     dataVersion: labDataVersion(experiment),
     disclaimer: EXPERIMENT_AI_DISCLAIMER,
   };
+}
+
+/** Детерминированная статистика эксперимента (с чувствительностью без исказителей). */
+export function computeExperimentStats(experiment: Experiment, options: ComputeStatsOptions = {}): ExperimentStats {
+  return computeExperimentStatsInternal(experiment, options, true);
 }
 
 export interface HonestConclusion {
@@ -1354,13 +1533,28 @@ export function buildHonestExperimentConclusion(stats: ExperimentStats): HonestC
     stats.outcome.changePercent !== null
       ? `Изменение к базе: ${stats.outcome.changeAbs! > 0 ? '+' : ''}${formatStatNumber(stats.outcome.changeAbs)} ${unit} (${stats.outcome.changePercent > 0 ? '+' : ''}${formatStatNumber(stats.outcome.changePercent)}%).`
       : '';
+  const confoundersStat = stats.confounders;
+  const sensitivity = stats.sensitivity;
+  const confoundersItems = confoundersStat?.items || [];
+  const confoundersText =
+    confoundersStat && confoundersStat.days > 0
+      ? ` Исказители отмечены в ${confoundersStat.days} дн. (${confoundersItems
+          .map((item) => `${item.label} — ${item.days}`)
+          .join(', ')}); дни не исключены из основной статистики. Расчёт без явных исказителей: n=${sensitivity?.outcomeN ?? 0}${
+          sensitivity?.insufficientData
+            ? ' — данных пока мало'
+            : sensitivity?.overall
+              ? `, среднее ${formatStatNumber(sensitivity.overall.mean)} ${unit}, изменение ${formatStatNumber(sensitivity.changeAbs)} ${unit}${sensitivity.changePercent !== null && sensitivity.changePercent !== undefined ? ` (${formatStatNumber(sensitivity.changePercent)}%)` : ''}`
+              : ''
+        }.`
+      : '';
   const statsText = [
     `Замеров: ${outcome.n}; пройдено дней: ${stats.elapsedDays}; соблюдение протокола: ${formatStatNumber(stats.adherencePercent)}%.`,
     baseText,
     changeText,
   ]
     .filter(Boolean)
-    .join(' ');
+    .join(' ') + confoundersText;
 
   const sufficient = !stats.insufficientData;
   const usableFactors = stats.factors.filter((factor) =>
@@ -1432,6 +1626,16 @@ export function describeStatsForAi(stats: ExperimentStats): string {
   const phases = stats.phases
     .map((phase) => `${phase.label} (${phase.startDate}..${phase.endDate}): n=${phase.outcome?.n || 0}, среднее=${fmt(phase.outcome?.mean)}`)
     .join('; ');
+  const confounders = stats.confounders;
+  const sensitivity = stats.sensitivity;
+  const confounderLine = confounders?.days
+    ? `исказители: дней=${confounders.days}, отметок=${confounders.totalMarks}, ${confounders.items
+        .map((item) => `${item.label} (${item.id})=${item.days} дн., с результатом=${item.outcomeDays}, среднее=${fmt(item.outcomeMean)}`)
+        .join('; ')}`
+    : 'исказители: нет';
+  const sensitivityLine = sensitivity
+    ? `без явных исказителей: исключено дней=${sensitivity.excludedDays}, n=${sensitivity.outcomeN}, среднее=${fmt(sensitivity.overall?.mean)}, изменение=${fmt(sensitivity.changeAbs)} (${fmt(sensitivity.changePercent)}%), данных пока мало=${sensitivity.insufficientData ? 'да' : 'нет'}`
+    : 'без явных исказителей: нет данных';
   return [
     `design=${stats.design}; status=${stats.status}; период ${stats.startDate}..${stats.endDate}; прошло дней=${stats.elapsedDays}/${stats.durationDays}`,
     `результат="${outcome.name}" (${outcome.unit}), n=${outcome.n}, среднее=${fmt(outcome.overall?.mean)}, медиана=${fmt(outcome.overall?.median)}, мин=${fmt(outcome.overall?.min)}, макс=${fmt(outcome.overall?.max)}`,
@@ -1439,9 +1643,367 @@ export function describeStatsForAi(stats: ExperimentStats): string {
     `пропуски: замеров результата ${outcome.n}, дней с любым замером ${stats.loggedDays}, пропущено дней без результата ${stats.missingOutcomeDays}; соблюдение ${fmt(stats.adherencePercent)}%`,
     `фазы: ${phases || 'нет'}`,
     `факторы: ${factors}`,
+    confounderLine,
+    sensitivityLine,
     `предупреждения: ${stats.warnings.join(' ') || 'нет'}`,
     `dataVersion=${stats.dataVersion}`,
   ].join('\n');
+}
+
+/* ------------------------------------------------------------------ */
+/* Серии попыток: детерминированное сравнение и гипотезы               */
+/* ------------------------------------------------------------------ */
+
+export interface SeriesAttemptSummary {
+  id: string;
+  title: string;
+  status: ExperimentStatus;
+  attemptNumber: number;
+  startDate: string;
+  endDate: string;
+  durationDays: number;
+  design: ExperimentDesign;
+  repeatOf?: string;
+  changeNote?: string;
+  linkedCycleId?: string;
+  outcomeName: string;
+  outcomeUnit: string;
+  outcomeN: number;
+  outcomeMean: number | null;
+  outcomeBaselineMean: number | null;
+  outcomeCurrentMean: number | null;
+  changeAbs: number | null;
+  changePercent: number | null;
+  interventionDays: number;
+  confoundersCount: number;
+  confoundersDays: number;
+  confounders: Array<{ id: string; label: string; days: number }>;
+  insufficientData: boolean;
+}
+
+export interface SeriesAttemptDelta {
+  fromId: string;
+  toId: string;
+  fromAttemptNumber: number;
+  toAttemptNumber: number;
+  outcomeMeanDelta: number | null;
+  outcomeNDelta: number;
+  durationDaysDelta: number;
+  interventionDaysDelta: number;
+  changeAbsDelta: number | null;
+  protocolChanged: boolean;
+}
+
+export interface SeriesProtocolChange {
+  fromId: string;
+  toId: string;
+  fromAttemptNumber: number;
+  toAttemptNumber: number;
+  fields: string[];
+  changeNote?: string;
+  summary: string;
+}
+
+export interface SeriesComparison {
+  seriesId: string;
+  seriesTitle: string;
+  attempts: SeriesAttemptSummary[];
+  deltas: SeriesAttemptDelta[];
+  protocolChanges: SeriesProtocolChange[];
+  hypotheses: string[];
+  warnings: string[];
+  insufficient: boolean;
+  disclaimer: string;
+}
+
+export interface ComputeSeriesOptions {
+  seriesId?: string;
+  today?: string;
+  now?: Date;
+  minPairs?: number;
+  minGroup?: number;
+}
+
+function metricSignature(metric: ExperimentMetric | null | undefined): string {
+  if (!metric) return '';
+  const source = metric.source?.kind === 'app'
+    ? [metric.source.sourceId || '', metric.source.exercise || '', metric.source.variantId || '', metric.source.performanceMetric || '', metric.source.bodyKey || '', metric.source.customMetricId || '', metric.source.labMetricId || ''].join(':')
+    : 'manual';
+  return [metric.name, metric.unit, metric.valueType || '', metric.type || '', source].join('|').toLowerCase();
+}
+
+function protocolFieldDiff(previous: Experiment, next: Experiment): string[] {
+  const fields: string[] = [];
+  if (metricSignature(previous.dependentMetric) !== metricSignature(next.dependentMetric)) {
+    fields.push('результат');
+  }
+  const prevFactors = (previous.independentMetrics || []).map(metricSignature).sort().join(';');
+  const nextFactors = (next.independentMetrics || []).map(metricSignature).sort().join(';');
+  if (prevFactors !== nextFactors) fields.push('факторы');
+  if ((previous.design || 'continuous') !== (next.design || 'continuous')) fields.push('дизайн');
+  if (Number(previous.durationDays) !== Number(next.durationDays)) fields.push('длительность');
+  if (Number(previous.baselineDays || 0) !== Number(next.baselineDays || 0)) fields.push('базовая фаза');
+  return fields;
+}
+
+/**
+ * Сравнивает попытки одной серии. Никаких утверждений о доказанности:
+ * только реальные сводки, разницы и список гипотез-вопросов для проверки.
+ */
+export function computeSeriesComparison(
+  experiments: Experiment[],
+  options: ComputeSeriesOptions = {},
+): SeriesComparison {
+  const now = options.now || new Date();
+  const today = isDayKey(options.today) ? String(options.today) : localDayKey(now);
+  const fmt = (value: number | null | undefined): string =>
+    value === null || value === undefined || !Number.isFinite(value)
+      ? '—'
+      : String(value).replace('.', ',');
+
+  let selected = (Array.isArray(experiments) ? experiments : []).filter(
+    (item): item is Experiment => Boolean(item && typeof item === 'object' && item.id),
+  );
+  if (options.seriesId) {
+    const direct = selected.filter((item) => item.seriesId === options.seriesId);
+    if (direct.length) {
+      const ids = new Set(direct.map((item) => item.id));
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const item of selected) {
+          if (ids.has(item.id)) continue;
+          const parentOfKnown = Array.from(ids).some((knownId) => {
+            const known = selected.find((candidate) => candidate.id === knownId);
+            return Boolean(known && known.repeatOf === item.id);
+          });
+          if (
+            (item.seriesId && item.seriesId === options.seriesId) ||
+            (item.repeatOf && ids.has(item.repeatOf)) ||
+            parentOfKnown
+          ) {
+            ids.add(item.id);
+            changed = true;
+          }
+        }
+      }
+      selected = selected.filter((item) => ids.has(item.id));
+    }
+  }
+
+  const prepared = selected.map((experiment, index) => {
+    const rawAttempt = Number(experiment.attemptNumber);
+    const attemptNumber =
+      Number.isFinite(rawAttempt) && Math.round(rawAttempt) === rawAttempt && rawAttempt >= 1
+        ? rawAttempt
+        : index + 1;
+    return { experiment, attemptNumber };
+  });
+  prepared.sort(
+    (a, b) =>
+      a.attemptNumber - b.attemptNumber ||
+      String(a.experiment.startDate || '').localeCompare(String(b.experiment.startDate || '')) ||
+      String(a.experiment.createdAt || '').localeCompare(String(b.experiment.createdAt || '')) ||
+      a.experiment.id.localeCompare(b.experiment.id),
+  );
+
+  const attempts: SeriesAttemptSummary[] = prepared.map(({ experiment, attemptNumber }) => {
+    const stats = computeExperimentStats(experiment, {
+      today,
+      now,
+      minPairs: options.minPairs,
+      minGroup: options.minGroup,
+    });
+    const interventionPhase = stats.phases.find((phase) => phase.role === 'intervention');
+    const interventionDays = interventionPhase
+      ? daysBetweenKeys(interventionPhase.startDate, interventionPhase.endDate) + 1
+      : 0;
+    return {
+      id: experiment.id,
+      title: experiment.title,
+      status: experiment.status,
+      attemptNumber,
+      startDate: experiment.startDate,
+      endDate: experiment.endDate,
+      durationDays: stats.durationDays,
+      design: stats.design,
+      ...(experiment.repeatOf ? { repeatOf: experiment.repeatOf } : {}),
+      ...(experiment.changeNote ? { changeNote: experiment.changeNote } : {}),
+      ...(experiment.linkedCycleId ? { linkedCycleId: experiment.linkedCycleId } : {}),
+      outcomeName: stats.outcome.name,
+      outcomeUnit: stats.outcome.unit,
+      outcomeN: stats.outcome.n,
+      outcomeMean: stats.outcome.overall?.mean ?? null,
+      outcomeBaselineMean: stats.outcome.baseline?.mean ?? null,
+      outcomeCurrentMean: stats.outcome.current?.mean ?? null,
+      changeAbs: stats.outcome.changeAbs,
+      changePercent: stats.outcome.changePercent,
+      interventionDays,
+      confoundersCount: stats.confounders.totalMarks,
+      confoundersDays: stats.confounders.days,
+      confounders: stats.confounders.items.map((item) => ({
+        id: item.id,
+        label: item.label,
+        days: item.days,
+      })),
+      insufficientData: stats.insufficientData,
+    };
+  });
+
+  const deltas: SeriesAttemptDelta[] = [];
+  const protocolChanges: SeriesProtocolChange[] = [];
+  for (let i = 1; i < prepared.length; i += 1) {
+    const previous = prepared[i - 1];
+    const current = prepared[i];
+    const prev = attempts[i - 1];
+    const cur = attempts[i];
+    const fields = protocolFieldDiff(previous.experiment, current.experiment);
+    const changeNote = cur.changeNote?.trim() || '';
+    const protocolChanged = fields.length > 0 || Boolean(changeNote);
+    deltas.push({
+      fromId: prev.id,
+      toId: cur.id,
+      fromAttemptNumber: prev.attemptNumber,
+      toAttemptNumber: cur.attemptNumber,
+      outcomeMeanDelta:
+        prev.outcomeMean !== null && cur.outcomeMean !== null
+          ? roundNumber(cur.outcomeMean - prev.outcomeMean, 2)
+          : null,
+      outcomeNDelta: cur.outcomeN - prev.outcomeN,
+      durationDaysDelta: cur.durationDays - prev.durationDays,
+      interventionDaysDelta: cur.interventionDays - prev.interventionDays,
+      changeAbsDelta:
+        prev.changeAbs !== null && cur.changeAbs !== null
+          ? roundNumber(cur.changeAbs - prev.changeAbs, 2)
+          : null,
+      protocolChanged,
+    });
+    if (protocolChanged) {
+      const parts: string[] = [];
+      if (fields.length) parts.push(`изменились: ${fields.join(', ')}`);
+      if (changeNote) parts.push(`комментарий: ${changeNote}`);
+      protocolChanges.push({
+        fromId: prev.id,
+        toId: cur.id,
+        fromAttemptNumber: prev.attemptNumber,
+        toAttemptNumber: cur.attemptNumber,
+        fields,
+        ...(changeNote ? { changeNote } : {}),
+        summary: `Попытка ${cur.attemptNumber} против ${prev.attemptNumber}: ${parts.join('; ')}.`,
+      });
+    }
+  }
+
+  const hypotheses: string[] = [];
+  const warnings: string[] = [];
+  if (attempts.length < 2) {
+    warnings.push('Для сравнения попыток нужно минимум две попытки серии.');
+  }
+  for (let i = 0; i < attempts.length; i += 1) {
+    const attempt = attempts[i];
+    if (attempt.insufficientData) {
+      warnings.push(
+        `Попытка ${attempt.attemptNumber}: данных пока мало (${attempt.outcomeN} замеров результата).`,
+      );
+    }
+  }
+  for (const delta of deltas) {
+    const to = attempts.find((item) => item.id === delta.toId);
+    const unit = to?.outcomeUnit || '';
+    if (delta.outcomeMeanDelta !== null) {
+      if (Math.abs(delta.outcomeMeanDelta) >= 0.01) {
+        hypotheses.push(
+          `Попытка ${delta.toAttemptNumber}: среднее результата изменилось на ${delta.outcomeMeanDelta > 0 ? '+' : ''}${fmt(delta.outcomeMeanDelta)} ${unit} относительно попытки ${delta.fromAttemptNumber}. Это может быть связано с вмешательством, адаптацией, изменением протокола или контекстом — это гипотеза для проверки, а не вывод.`,
+        );
+      } else {
+        hypotheses.push(
+          `Попытка ${delta.toAttemptNumber}: среднее результата почти не отличается от попытки ${delta.fromAttemptNumber}. Проверьте, хватает ли чувствительности показателя и не мешают ли исказители.`,
+        );
+      }
+    }
+  }
+  for (const change of protocolChanges) {
+    hypotheses.push(
+      `${change.summary} Учитывайте изменение протокола при сравнении: различия могут объясняться не только самим вмешательством.`,
+    );
+  }
+  for (const attempt of attempts) {
+    if (attempt.confoundersDays > 0) {
+      hypotheses.push(
+        `Попытка ${attempt.attemptNumber}: отмечены исказители (${attempt.confounders
+          .map((item) => `${item.label} — ${item.days} дн.`)
+          .join(', ')}). Сравните вывод с расчётом без явных исказителей.`,
+      );
+    }
+  }
+  const cycleIds = new Set(attempts.map((item) => item.linkedCycleId || ''));
+  if (attempts.length >= 2 && (cycleIds.size > 1 || cycleIds.has(''))) {
+    hypotheses.push(
+      'Попытки привязаны к разным циклам тренировок или частично без цикла — учитывайте контекст нагрузки и периода.',
+    );
+  }
+  const unchangedProtocol =
+    attempts.length >= 2 &&
+    deltas.length > 0 &&
+    deltas.every((delta) => !delta.protocolChanged) &&
+    protocolChanges.length === 0;
+  if (unchangedProtocol) {
+    hypotheses.push(
+      'Протокол между попытками не менялся: различия могут отражать адаптацию, сезонность или накопление тренированности. Это гипотеза, а не установленная причина.',
+    );
+  }
+  if (attempts.length >= 2 && hypotheses.length === 0) {
+    hypotheses.push(
+      'Сравните средние и число замеров между попытками: для содержательного вывода может не хватать данных.',
+    );
+  }
+
+  const first = prepared[0]?.experiment;
+  const seriesTitle =
+    first?.seriesTitle ||
+    prepared.find((item) => item.experiment.seriesTitle)?.experiment.seriesTitle ||
+    first?.title ||
+    'Серия попыток';
+  const seriesId =
+    options.seriesId ||
+    prepared.find((item) => item.experiment.seriesId)?.experiment.seriesId ||
+    first?.id ||
+    '';
+  const insufficient =
+    attempts.length < 2 || attempts.every((attempt) => attempt.insufficientData);
+
+  return {
+    seriesId,
+    seriesTitle,
+    attempts,
+    deltas,
+    protocolChanges,
+    hypotheses,
+    warnings,
+    insufficient,
+    disclaimer: EXPERIMENT_AI_DISCLAIMER,
+  };
+}
+
+/** Компактный бриф сравнения попыток для ИИ. */
+export function describeSeriesForAi(comparison: SeriesComparison): string {
+  const fmt = (value: number | null | undefined): string =>
+    value === null || value === undefined || !Number.isFinite(value) ? '—' : String(value).replace('.', ',');
+  const lines = [
+    `серия="${comparison.seriesTitle}" (${comparison.seriesId}), попыток=${comparison.attempts.length}, данных пока мало=${comparison.insufficient ? 'да' : 'нет'}`,
+    ...comparison.attempts.map(
+      (attempt) =>
+        `попытка ${attempt.attemptNumber} (${attempt.id}): "${attempt.title}", статус=${attempt.status}, период ${attempt.startDate}..${attempt.endDate} (${attempt.durationDays} дн., фаза вмешательства ${attempt.interventionDays} дн.), дизайн=${attempt.design}, n=${attempt.outcomeN}, среднее=${fmt(attempt.outcomeMean)} ${attempt.outcomeUnit}, изменение=${fmt(attempt.changeAbs)} (${fmt(attempt.changePercent)}%), исказителей=${attempt.confoundersCount} (дней=${attempt.confoundersDays}), данных пока мало=${attempt.insufficientData ? 'да' : 'нет'}${attempt.changeNote ? `, комментарий к протоколу: ${attempt.changeNote}` : ''}${attempt.linkedCycleId ? `, цикл=${attempt.linkedCycleId}` : ''}`,
+    ),
+    ...comparison.deltas.map(
+      (delta) =>
+        `разница ${delta.fromAttemptNumber}→${delta.toAttemptNumber}: среднее=${fmt(delta.outcomeMeanDelta)}, n=${delta.outcomeNDelta >= 0 ? '+' : ''}${delta.outcomeNDelta}, длительность=${delta.durationDaysDelta >= 0 ? '+' : ''}${delta.durationDaysDelta} дн., фаза B=${delta.interventionDaysDelta >= 0 ? '+' : ''}${delta.interventionDaysDelta} дн., протокол менялся=${delta.protocolChanged ? 'да' : 'нет'}`,
+    ),
+    ...comparison.protocolChanges.map((change) => `изменение протокола: ${change.summary}`),
+    `гипотезы-вопросы: ${comparison.hypotheses.join(' | ') || 'нет'}`,
+    `предупреждения: ${comparison.warnings.join(' ') || 'нет'}`,
+  ];
+  return lines.join('\n');
 }
 
 /* ------------------------------------------------------------------ */
@@ -1512,7 +2074,7 @@ function csvEscape(value: unknown): string {
   return /[",;]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-/** CSV по дням: дата, фаза, результат, факторы, заметка. */
+/** CSV по дням: дата, фаза, результат, факторы, исказители, заметка. */
 export function experimentToCsv(experiment: Experiment): string {
   const phases = experimentPhases(experiment);
   const factors = experiment.independentMetrics || [];
@@ -1522,6 +2084,7 @@ export function experimentToCsv(experiment: Experiment): string {
     'phase',
     `outcome:${outcome.name}${outcome.unit ? ` (${outcome.unit})` : ''}`,
     ...factors.map((metric) => `factor:${metric.name}${metric.unit ? ` (${metric.unit})` : ''}`),
+    'confounders',
     'notes',
   ];
   const rows = [header.map(csvEscape).join(';')];
@@ -1546,6 +2109,7 @@ export function experimentToCsv(experiment: Experiment): string {
         phase?.label || '',
         outcomeValue === null ? '' : typeof outcomeValue === 'boolean' ? (outcomeValue ? 'да' : 'нет') : outcomeValue,
         ...factorValues,
+        normalizeConfounders(log?.confounders).join(','),
         log?.notes || '',
       ]
         .map(csvEscape)
@@ -1555,12 +2119,36 @@ export function experimentToCsv(experiment: Experiment): string {
   return rows.join('\n');
 }
 
-export function experimentExportBundle(experiment: Experiment, stats: ExperimentStats) {
+export interface ExperimentExportSeriesOptions {
+  attempts?: Experiment[];
+  today?: string;
+  now?: Date;
+}
+
+export function experimentExportBundle(
+  experiment: Experiment,
+  stats: ExperimentStats,
+  seriesInput?: Experiment[] | ExperimentExportSeriesOptions,
+) {
+  const attempts = Array.isArray(seriesInput)
+    ? seriesInput
+    : Array.isArray(seriesInput?.attempts)
+      ? seriesInput.attempts
+      : [];
+  const today = Array.isArray(seriesInput) ? undefined : seriesInput?.today;
+  const now = Array.isArray(seriesInput) ? undefined : seriesInput?.now;
+  const series =
+    attempts.length > 1 || (attempts.length === 1 && (attempts[0].seriesId || attempts[0].repeatOf))
+      ? computeSeriesComparison(attempts, { seriesId: experiment.seriesId, today, now })
+      : undefined;
   return {
     exportedAt: new Date().toISOString(),
     format: 'getfit-lab-experiment-v1',
     experiment,
     stats,
+    confounders: stats.confounders,
+    sensitivity: stats.sensitivity,
+    ...(series ? { series } : {}),
     disclaimer: EXPERIMENT_AI_DISCLAIMER,
   };
 }
@@ -1580,6 +2168,10 @@ export interface ExperimentTemplate {
   dependentMetric: ExperimentMetric;
   independentMetrics: ExperimentMetric[];
   tags: string[];
+  /** Категория темы для группировки в мастере. */
+  category?: string;
+  /** Предлагаемое название серии при повторе. */
+  suggestedSeriesTitle?: string;
 }
 
 export const EXPERIMENT_TEMPLATES: ExperimentTemplate[] = [
@@ -1693,6 +2285,105 @@ export const EXPERIMENT_TEMPLATES: ExperimentTemplate[] = [
     ],
     tags: ['вода', 'активность'],
   },
+  {
+    id: 'tpl_sauna_recovery',
+    title: 'Сауна или хамам → сон и восстановление',
+    hypothesis: 'Если посещать сауну или хамам, качество сна и утреннее восстановление могут измениться — проверяем на своих данных.',
+    design: 'continuous',
+    durationDays: 21,
+    expectedEffect: 'Изменение качества сна и самочувствия в дни после процедуры',
+    dependentMetric: {
+      id: 'em_out_sleep_quality_sauna',
+      name: 'Качество сна',
+      unit: 'баллы (1–10)',
+      type: 'sleep',
+      valueType: 'scale',
+      source: { kind: 'app', sourceId: 'sleep.quality' },
+    },
+    independentMetrics: [
+      {
+        id: 'em_f_sauna',
+        name: 'Сауна или хамам',
+        unit: 'да/нет',
+        type: 'recovery',
+        valueType: 'boolean',
+        source: { kind: 'manual' },
+      },
+      {
+        id: 'em_f_water_sauna',
+        name: 'Вода',
+        unit: 'л',
+        type: 'hydration',
+        valueType: 'number',
+        source: { kind: 'app', sourceId: 'nutrition.water' },
+      },
+    ],
+    tags: ['восстановление', 'сон', 'сауна'],
+    category: 'recovery',
+    suggestedSeriesTitle: 'Сауна или хамам → сон и восстановление',
+  },
+  {
+    id: 'tpl_training_cycle',
+    title: 'Цикл тренировок → сила и восстановление',
+    hypothesis: 'В течение тренировочного цикла сон, питание и самочувствие могут быть связаны с прогрессом силы — проверяем без предположений о причине.',
+    design: 'continuous',
+    durationDays: 28,
+    expectedEffect: 'Динамика силы в базовом упражнении и восстановления по дням цикла',
+    dependentMetric: {
+      id: 'em_out_cycle_bench',
+      name: 'Жим лёжа · 1ПМ',
+      unit: 'кг',
+      type: 'performance',
+      valueType: 'number',
+      source: { kind: 'app', sourceId: 'exercise.one_rep_max', exercise: 'Жим лёжа' },
+    },
+    independentMetrics: [
+      {
+        id: 'em_f_cycle_sleep',
+        name: 'Сон',
+        unit: 'ч',
+        type: 'sleep',
+        valueType: 'number',
+        source: { kind: 'app', sourceId: 'sleep.duration' },
+      },
+      {
+        id: 'em_f_cycle_protein',
+        name: 'Белок',
+        unit: 'г',
+        type: 'nutrition',
+        valueType: 'number',
+        source: { kind: 'app', sourceId: 'nutrition.protein' },
+      },
+      {
+        id: 'em_f_cycle_water',
+        name: 'Вода',
+        unit: 'л',
+        type: 'hydration',
+        valueType: 'number',
+        source: { kind: 'app', sourceId: 'nutrition.water' },
+      },
+      {
+        id: 'em_f_cycle_wellbeing',
+        name: 'Самочувствие',
+        unit: 'баллы (1–10)',
+        type: 'mental',
+        valueType: 'scale',
+        source: { kind: 'manual' },
+      },
+      {
+        id: 'em_f_cycle_soreness',
+        name: 'Крепатура',
+        unit: 'баллы (1–10)',
+        type: 'recovery',
+        valueType: 'scale',
+        source: { kind: 'manual' },
+        lowerBetter: true,
+      },
+    ],
+    tags: ['цикл', 'сила', 'восстановление'],
+    category: 'cycle',
+    suggestedSeriesTitle: 'Цикл тренировок → сила и восстановление',
+  },
 ];
 
 export function createExperimentFromTemplate(template: ExperimentTemplate, options: { today?: string; now?: Date } = {}): Experiment {
@@ -1718,7 +2409,101 @@ export function createExperimentFromTemplate(template: ExperimentTemplate, optio
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
   };
+  if (template.suggestedSeriesTitle) {
+    base.seriesTitle = template.suggestedSeriesTitle;
+    base.attemptNumber = 1;
+  }
   return normalizeExperiment(base, { today, now })!;
+}
+
+function metricFromIdeaSpec(
+  spec: LabResearchIdea['suggestedOutcome'],
+  role: 'outcome' | 'factor',
+  index: number,
+): ExperimentMetric | null {
+  const source: ExperimentMetricSource = spec.sourceId
+    ? {
+        kind: 'app',
+        sourceId: spec.sourceId,
+        ...(spec.exercise ? { exercise: spec.exercise } : {}),
+      }
+    : { kind: 'manual' };
+  const raw: any = {
+    name: spec.name,
+    unit: spec.unit,
+    type: spec.type,
+    valueType: spec.valueType,
+    source,
+  };
+  if (spec.targetValue !== undefined) raw.targetValue = spec.targetValue;
+  if (spec.lowerBetter !== undefined) raw.lowerBetter = spec.lowerBetter;
+  return normalizeExperimentMetric(raw, index, role);
+}
+
+export interface CreateExperimentFromIdeaOptions {
+  today?: string;
+  now?: Date;
+  linkedCycleId?: string;
+  prefill?: {
+    title?: string;
+    startDate?: string;
+    durationDays?: number;
+    design?: ExperimentDesign;
+    baselineDays?: number;
+    hypothesis?: string;
+    expectedEffect?: string;
+    notes?: string;
+    tags?: string[];
+    seriesTitle?: string;
+  };
+}
+
+/** Создаёт черновик/активное исследование из карточки каталога тем. */
+export function createExperimentFromIdea(
+  idea: LabResearchIdea,
+  options: CreateExperimentFromIdeaOptions = {},
+): Experiment | null {
+  if (!idea || typeof idea !== 'object') return null;
+  const now = options.now || new Date();
+  const today = isDayKey(options.today) ? String(options.today) : localDayKey(now);
+  const prefill = options.prefill || {};
+  const startDate = isDayKey(prefill.startDate) ? String(prefill.startDate) : today;
+  const durationDays = Number.isFinite(Number(prefill.durationDays))
+    ? clampNumber(Math.round(Number(prefill.durationDays)), 1, 365)
+    : clampNumber(Math.round(Number(idea.durationDays) || 21), 1, 365);
+  const design: ExperimentDesign = prefill.design && EXPERIMENT_DESIGNS.includes(prefill.design)
+    ? prefill.design
+    : idea.suggestedDesign;
+  const dependentMetric = metricFromIdeaSpec(idea.suggestedOutcome, 'outcome', 0);
+  if (!dependentMetric) return null;
+  const independentMetrics = (idea.suggestedFactors || [])
+    .map((spec, index) => metricFromIdeaSpec(spec, 'factor', index))
+    .filter((metric): metric is ExperimentMetric => Boolean(metric))
+    .slice(0, 10);
+  const nowIso = now.toISOString();
+  const base: any = {
+    id: newLabId('exp'),
+    title: cleanText(prefill.title, 140) || idea.title,
+    hypothesis: cleanMultiline(prefill.hypothesis, 800) || cleanMultiline(idea.summary, 800),
+    startDate,
+    endDate: addDaysToKey(startDate, durationDays - 1),
+    durationDays,
+    design,
+    ...(prefill.baselineDays !== undefined ? { baselineDays: prefill.baselineDays } : idea.baselineDays !== undefined ? { baselineDays: idea.baselineDays } : {}),
+    dependentMetric,
+    independentMetrics,
+    expectedEffect: cleanText(prefill.expectedEffect, 300) || cleanText(idea.whatToMeasure, 300),
+    tags: prefill.tags || idea.keywords.slice(0, 4),
+    ...(prefill.notes ? { notes: prefill.notes } : {}),
+    ...(prefill.seriesTitle ? { seriesTitle: prefill.seriesTitle, attemptNumber: 1 } : {}),
+    ...(options.linkedCycleId ? { linkedCycleId: options.linkedCycleId } : {}),
+    dailyLogs: {},
+    status: 'active',
+    reminders: { enabled: true, time: '20:00' },
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  return normalizeExperiment(base, { today, now });
 }
 
 export { DAY_MS };

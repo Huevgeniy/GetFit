@@ -21,6 +21,7 @@ import type { CustomMetric, Experiment, UserProfile } from '../../types';
 import type { LabAppData } from '../../lib/labSources';
 import { buildLabSourceSummary } from '../../lib/labSources';
 import { apiFetch } from '../../lib/api';
+import { newLabId } from '../../lib/labModel';
 import {
   LAB_AI_DISCLAIMER,
   describeLabAiAction,
@@ -66,8 +67,11 @@ interface ComposerReply {
 
 const QUICK_PROMPTS = [
   'Помоги оформить исследование: влияет ли сон на силу в жиме лёжа',
-  'Добавь свой показатель «Боль в плече» по шкале 1–10',
+  'Запусти пакет: проверю сон, кофеин и шаги',
+  'Повтори исследование сна с изменённым протоколом',
+  'Какие исказители отметить за сегодня?',
   'Что можно проверить по моим реальным данным?',
+  'Добавь свой показатель «Боль в плече» по шкале 1–10',
 ];
 
 const ACTION_LABELS: Record<LabAiAction['type'], string> = {
@@ -172,6 +176,24 @@ export const LabAiComposer: React.FC<LabAiComposerProps> = ({
         customMetrics,
         today,
       });
+      // Если ИИ вернул несколько исследований одним ответом без общего пакета —
+      // связываем их одним bundleId/bundleTitle, чтобы они были пакетом.
+      const createActions = safeActions.filter(
+        (action): action is Extract<LabAiAction, { type: 'create_experiment' }> =>
+          action.type === 'create_experiment',
+      );
+      if (createActions.length > 1) {
+        const sharedTitle =
+          createActions.map((action) => action.experiment.bundleTitle || '').find(Boolean) ||
+          'Пакет исследований';
+        const sharedId =
+          createActions.map((action) => action.experiment.bundleId || '').find(Boolean) ||
+          newLabId('bnd');
+        for (const action of createActions) {
+          if (!action.experiment.bundleId) action.experiment.bundleId = sharedId;
+          if (!action.experiment.bundleTitle) action.experiment.bundleTitle = sharedTitle;
+        }
+      }
       const context = { experiments, customMetrics, today };
       const nextActions: ActionState[] = safeActions.map((action) => ({
         action,

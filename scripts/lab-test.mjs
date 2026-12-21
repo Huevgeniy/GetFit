@@ -35,6 +35,7 @@ execFileSync(
     '--lib', 'es2022,dom',
     '--rootDir', 'src',
     'src/lib/labModel.ts',
+    'src/lib/labCatalog.ts',
     'src/lib/labSources.ts',
     'src/lib/labAi.ts',
     'src/components/lab/LabOverview.tsx',
@@ -44,6 +45,9 @@ execFileSync(
     'src/components/lab/LabLinks.tsx',
     'src/components/lab/LabCheckinModal.tsx',
     'src/components/lab/LabExperimentWizard.tsx',
+    'src/components/lab/LabIdeasPanel.tsx',
+    'src/components/ResearchLabView.tsx',
+    'src/components/PeriodizationView.tsx',
   ],
   { stdio: 'inherit' },
 );
@@ -87,6 +91,7 @@ const { renderToString } = require_(path.join(root, 'node_modules', 'react-dom',
 /** SSR вставляет <!-- --> между текстом и выражениями — убираем для проверок. */
 const htmlText = (html) => String(html).replace(/<!-- -->/g, '');
 const lab = require_(path.join(outDir, 'lib', 'labModel.js'));
+const catalog = require_(path.join(outDir, 'lib', 'labCatalog.js'));
 const sources = require_(path.join(outDir, 'lib', 'labSources.js'));
 const labAi = require_(path.join(outDir, 'lib', 'labAi.js'));
 const labUi = require_(path.join(outDir, 'components', 'lab', 'labUi.js'));
@@ -487,6 +492,150 @@ const factorSeries = lab.buildFactorSeries(abExperiment, abExperiment.independen
 check('buildFactorSeries возвращает реальные значения boolean-фактора', factorSeries.length === 8 && factorSeries[0].date === '2026-03-01' && factorSeries[0].value === true && factorSeries[4].value === false);
 
 /* ------------------------------------------------------------------ */
+/* 5b. Исказители, чувствительность, серия попыток и каталог тем       */
+/* ------------------------------------------------------------------ */
+check('справочник исказителей: не меньше 10 уникальных id с подсказками', catalog.LAB_CONFOUNDERS.length >= 10 && new Set(catalog.LAB_CONFOUNDERS.map((item) => item.id)).size === catalog.LAB_CONFOUNDERS.length && catalog.LAB_CONFOUNDERS.every((item) => item.id && item.label && item.shortLabel && item.hint && item.groupLabel));
+check('normalizeConfounders: только известные, нижний регистр, без дублей', JSON.stringify(catalog.normalizeConfounders([' Stress ', 'cold', 'cold', 'unknown', 42, 'POOR_SLEEP'])) === JSON.stringify(['stress', 'cold', 'poor_sleep']), JSON.stringify(catalog.normalizeConfounders([' Stress ', 'cold', 'cold', 'unknown', 42, 'POOR_SLEEP'])));
+check('normalizeConfounders: лимит 12 и пустой вход', catalog.normalizeConfounders(Array.from({ length: 16 }, (_, index) => catalog.LAB_CONFOUNDERS[index % catalog.LAB_CONFOUNDERS.length].id)).length === 12 && catalog.normalizeConfounders(null).length === 0 && catalog.normalizeConfounders('stress,cold').join(',') === 'stress,cold');
+check('findConfoundersInText: находит простуду и недосып по заметке', catalog.findConfoundersInText('Простыл, не выспался и был сильный стресс').map((item) => item.id).includes('cold') && catalog.findConfoundersInText('Простыл, не выспался и был сильный стресс').map((item) => item.id).includes('poor_sleep') && catalog.findConfoundersInText('Простыл, не выспался и был сильный стресс').map((item) => item.id).includes('stress'));
+
+const confounderLog = lab.normalizeDailyLog({ confounders: ['stress', 'bad', 'STRESS', 'poor_sleep'] }, '2026-03-05');
+check('лог только с исказителями сохраняется и нормализуется', confounderLog && confounderLog.confounders.join(',') === 'stress,poor_sleep' && Object.keys(confounderLog.independentValues).length === 0);
+const confoundedExperiment = lab.normalizeExperiment({
+  ...JSON.parse(JSON.stringify(abExperiment)),
+  bundleId: 'bnd_test',
+  bundleTitle: '  Пакет сна и силы  ',
+  seriesId: 'ser_test',
+  seriesTitle: 'Серия теста',
+  repeatOf: 'exp_prev',
+  attemptNumber: 2,
+  changeNote: '  Увеличил белок до 180 г  ',
+  linkedCycleId: 'blk_cycle1',
+  dailyLogs: {
+    ...abExperiment.dailyLogs,
+    '2026-03-04': { ...abExperiment.dailyLogs['2026-03-04'], confounders: ['cold', 'poor_sleep', 'bad'] },
+    '2026-03-08': { ...abExperiment.dailyLogs['2026-03-08'], confounders: ['alcohol'] },
+  },
+}, { today: TODAY, now: FIXED_NOW });
+check('normalizeExperiment сохраняет пакет, серию, повтор, цикл и исказители', confoundedExperiment.bundleId === 'bnd_test' && confoundedExperiment.bundleTitle === 'Пакет сна и силы' && confoundedExperiment.seriesId === 'ser_test' && confoundedExperiment.repeatOf === 'exp_prev' && confoundedExperiment.attemptNumber === 2 && confoundedExperiment.changeNote === 'Увеличил белок до 180 г' && confoundedExperiment.linkedCycleId === 'blk_cycle1' && confoundedExperiment.dailyLogs['2026-03-04'].confounders.join(',') === 'cold,poor_sleep' && confoundedExperiment.dailyLogs['2026-03-08'].confounders.join(',') === 'alcohol');
+const badAttempt = lab.normalizeExperiment({ ...abExperiment, attemptNumber: 150, bundleId: 'плохой id', linkedCycleId: 'тоже плохой', seriesTitle: 'x'.repeat(200) }, { today: TODAY, now: FIXED_NOW });
+check('невалидные поля серии/пакета/цикла отбрасываются, длинные подписи обрезаются', badAttempt.attemptNumber === undefined && badAttempt.bundleId === undefined && badAttempt.linkedCycleId === undefined && badAttempt.seriesTitle.length === 140, JSON.stringify({ a: badAttempt.attemptNumber, b: badAttempt.bundleId, s: (badAttempt.seriesTitle || '').length }));
+check('dataVersion меняется при добавлении исказителей', lab.labDataVersion(confoundedExperiment) !== lab.labDataVersion(abExperiment));
+
+const confoundedStats = lab.computeExperimentStats(confoundedExperiment, { today: TODAY, now: FIXED_NOW });
+check('статистика исказителей: дни, отметки и разбивка по id', confoundedStats.confounders.days === 2 && confoundedStats.confounders.totalMarks === 3 && confoundedStats.confounders.items.length === 3 && confoundedStats.confounders.items.find((item) => item.id === 'cold')?.days === 1 && confoundedStats.confounders.items.find((item) => item.id === 'poor_sleep')?.outcomeMean === 14 && confoundedStats.confounders.items.find((item) => item.id === 'alcohol')?.outcomeMean === 18, JSON.stringify(confoundedStats.confounders));
+check('основная статистика не исключает дни с исказителями', confoundedStats.outcome.n === 8 && confoundedStats.outcome.overall.mean === 14.13);
+check('чувствительность «без явных исказителей»: n=6, среднее 13,5, изменение 5 (45,5%)', confoundedStats.sensitivity.excludedDays === 2 && confoundedStats.sensitivity.outcomeN === 6 && confoundedStats.sensitivity.overall.mean === 13.5 && confoundedStats.sensitivity.baseline.mean === 11 && confoundedStats.sensitivity.current.mean === 16 && confoundedStats.sensitivity.changeAbs === 5 && confoundedStats.sensitivity.changePercent === 45.5 && confoundedStats.sensitivity.insufficientData === false, JSON.stringify(confoundedStats.sensitivity));
+check('флаг confounders_present и предупреждение только при исказителях', confoundedStats.flags.includes('confounders_present') && !confoundedStats.flags.includes('sensitivity_insufficient') && confoundedStats.warnings.some((text) => text.includes('исказител')) && !stats.flags.includes('confounders_present') && stats.warnings.length === 0, JSON.stringify({ f: confoundedStats.flags, w: confoundedStats.warnings }));
+const confoundedHonest = lab.buildHonestExperimentConclusion(confoundedStats);
+check('честный вывод упоминает исказители и расчёт без них', confoundedHonest.statsText.includes('Исказители отмечены в 2 дн.') && confoundedHonest.statsText.includes('без явных исказителей') && confoundedHonest.statsText.includes('n=6'), confoundedHonest.statsText);
+check('бриф для ИИ передаёт исказителей и чувствительность', lab.describeStatsForAi(confoundedStats).includes('исказители: дней=2') && lab.describeStatsForAi(confoundedStats).includes('без явных исказителей: исключено дней=2, n=6, среднее=13.5'), lab.describeStatsForAi(confoundedStats).split('\n').slice(6, 8).join(' | '));
+const lowCleanExperiment = lab.normalizeExperiment({
+  ...JSON.parse(JSON.stringify(abExperiment)),
+  dailyLogs: {
+    '2026-03-01': { dependentValue: 10, confounders: ['cold'] },
+    '2026-03-02': { dependentValue: 11, confounders: ['stress'] },
+    '2026-03-03': { dependentValue: 12, confounders: ['poor_sleep'] },
+    '2026-03-04': { dependentValue: 14, confounders: ['cold'] },
+  },
+}, { today: TODAY, now: FIXED_NOW });
+const lowCleanStats = lab.computeExperimentStats(lowCleanExperiment, { today: TODAY, now: FIXED_NOW });
+check('без исказителей мало данных → sensitivity.insufficientData и «данных пока мало»', lowCleanStats.sensitivity.excludedDays === 4 && lowCleanStats.sensitivity.outcomeN === 0 && lowCleanStats.sensitivity.insufficientData === true && lowCleanStats.flags.includes('confounders_present') && lowCleanStats.flags.includes('sensitivity_insufficient') && /данных пока мало/i.test(lowCleanStats.sensitivity.note) && /данных пока мало/i.test(lab.buildHonestExperimentConclusion(lowCleanStats).statsText), JSON.stringify(lowCleanStats.sensitivity));
+
+const seriesA1 = lab.normalizeExperiment({
+  id: 'exp_a1',
+  title: 'Сон и сила',
+  hypothesis: 'Больше сна — больше сила',
+  design: 'continuous',
+  startDate: '2026-03-01',
+  endDate: '2026-03-05',
+  status: 'completed',
+  dependentMetric: { id: 'm_out', name: 'Сила', unit: 'кг', type: 'performance', valueType: 'number' },
+  independentMetrics: [{ id: 'f_sleep', name: 'Сон', unit: 'ч', type: 'sleep', valueType: 'number' }],
+  seriesId: 'ser_sleep_strength',
+  seriesTitle: 'Сон → сила',
+  attemptNumber: 1,
+  linkedCycleId: 'blk_1',
+  dailyLogs: {
+    '2026-03-01': { dependentValue: 10, independentValues: { f_sleep: 6 } },
+    '2026-03-02': { dependentValue: 11, independentValues: { f_sleep: 7 } },
+    '2026-03-03': { dependentValue: 12, independentValues: { f_sleep: 8 } },
+    '2026-03-04': { dependentValue: 13, independentValues: { f_sleep: 7 } },
+    '2026-03-05': { dependentValue: 14, independentValues: { f_sleep: 8 } },
+  },
+}, { today: TODAY, now: FIXED_NOW });
+const seriesA2 = lab.normalizeExperiment({
+  id: 'exp_a2',
+  title: 'Сон и сила · попытка 2',
+  hypothesis: 'Больше сна — больше сила',
+  design: 'continuous',
+  startDate: '2026-03-08',
+  endDate: '2026-03-12',
+  status: 'completed',
+  dependentMetric: { id: 'm_out', name: 'Сила', unit: 'кг', type: 'performance', valueType: 'number' },
+  independentMetrics: [
+    { id: 'f_sleep', name: 'Сон', unit: 'ч', type: 'sleep', valueType: 'number' },
+    { id: 'f_coffee', name: 'Кофеин', unit: 'да/нет', type: 'supplement', valueType: 'boolean' },
+  ],
+  seriesId: 'ser_sleep_strength',
+  seriesTitle: 'Сон → сила',
+  repeatOf: 'exp_a1',
+  attemptNumber: 2,
+  changeNote: 'Добавил кофеин',
+  linkedCycleId: 'blk_2',
+  dailyLogs: {
+    '2026-03-08': { dependentValue: 14, independentValues: { f_sleep: 6, f_coffee: true }, confounders: ['stress'] },
+    '2026-03-09': { dependentValue: 15, independentValues: { f_sleep: 7, f_coffee: true } },
+    '2026-03-10': { dependentValue: 16, independentValues: { f_sleep: 8, f_coffee: false } },
+    '2026-03-11': { dependentValue: 17, independentValues: { f_sleep: 7, f_coffee: false } },
+    '2026-03-12': { dependentValue: 18, independentValues: { f_sleep: 8, f_coffee: true } },
+  },
+}, { today: TODAY, now: FIXED_NOW });
+const seriesComparison = lab.computeSeriesComparison([seriesA2, seriesA1], { today: TODAY, now: FIXED_NOW });
+check('серия: попытки сортируются по номеру и содержат сводки', seriesComparison.attempts.length === 2 && seriesComparison.attempts[0].id === 'exp_a1' && seriesComparison.attempts[0].attemptNumber === 1 && seriesComparison.attempts[0].outcomeMean === 12 && seriesComparison.attempts[1].id === 'exp_a2' && seriesComparison.attempts[1].outcomeMean === 16 && seriesComparison.attempts[1].confoundersCount === 1 && seriesComparison.attempts[1].changeNote === 'Добавил кофеин', JSON.stringify(seriesComparison.attempts));
+const seriesDelta = seriesComparison.deltas[0];
+check('серия: дельты среднего, n, длительности и фазы B', seriesDelta.outcomeMeanDelta === 4 && seriesDelta.outcomeNDelta === 0 && seriesDelta.durationDaysDelta === 0 && seriesDelta.interventionDaysDelta === 0 && seriesDelta.protocolChanged === true, JSON.stringify(seriesDelta));
+check('серия: изменение протокола зафиксировано по факторам и комментарию', seriesComparison.protocolChanges.length === 1 && seriesComparison.protocolChanges[0].fields.includes('факторы') && seriesComparison.protocolChanges[0].changeNote === 'Добавил кофеин' && seriesComparison.protocolChanges[0].summary.includes('Попытка 2 против 1'), JSON.stringify(seriesComparison.protocolChanges));
+check('серия: гипотезы-вопросы без утверждений о доказанности', seriesComparison.hypotheses.some((text) => text.includes('изменилось на +4')) && seriesComparison.hypotheses.some((text) => text.includes('изменение протокола')) && seriesComparison.hypotheses.some((text) => text.includes('исказители')) && seriesComparison.hypotheses.some((text) => text.includes('разным циклам')) && seriesComparison.insufficient === false && seriesComparison.warnings.length === 0 && !/доказано/i.test(seriesComparison.hypotheses.join(' ')), JSON.stringify(seriesComparison.hypotheses));
+const oneAttemptComparison = lab.computeSeriesComparison([seriesA1], { today: TODAY, now: FIXED_NOW });
+check('серия из одной попытки: insufficient и предупреждение', oneAttemptComparison.insufficient === true && oneAttemptComparison.warnings.some((text) => text.includes('минимум две попытки')));
+const parentUntaggedSeries = lab.computeSeriesComparison(
+  [
+    { ...seriesA2, id: 'exp_child2', repeatOf: 'exp_parent_untagged', seriesId: 'ser_new', seriesTitle: 'Серия по repeatOf', attemptNumber: 2 },
+    { ...seriesA1, id: 'exp_parent_untagged', seriesId: undefined, seriesTitle: undefined, repeatOf: undefined, attemptNumber: 1 },
+  ],
+  { seriesId: 'ser_new', today: TODAY, now: FIXED_NOW },
+);
+check(
+  'серия: исходная попытка без seriesId подтягивается по repeatOf',
+  parentUntaggedSeries.attempts.length === 2 &&
+    parentUntaggedSeries.attempts[0].id === 'exp_parent_untagged' &&
+    parentUntaggedSeries.attempts[1].id === 'exp_child2',
+  JSON.stringify(parentUntaggedSeries.attempts.map((item) => item.id)),
+);
+check('бриф серии для ИИ содержит попытки, дельты и гипотезы', lab.describeSeriesForAi(seriesComparison).includes('попыток=2') && lab.describeSeriesForAi(seriesComparison).includes('разница 1→2') && lab.describeSeriesForAi(seriesComparison).includes('гипотезы-вопросы'));
+
+const seriesConclusions = lab.normalizeExperiment({
+  ...JSON.parse(JSON.stringify(seriesA1)),
+  aiConclusions: [
+    { summary: 'Сравнение попыток', statsText: 'Сравнение попыток', kind: 'series', calculatedAt: '2026-03-10T12:00:00.000Z', provider: 'deepseek' },
+    { summary: 'Обычный разбор', statsText: 'Обычный разбор', kind: 'bad-kind', calculatedAt: '2026-03-09T12:00:00.000Z', provider: 'deepseek' },
+  ],
+}, { today: TODAY, now: FIXED_NOW });
+check('normalizeAiConclusions: kind только experiment/series', seriesConclusions.aiConclusions[0].kind === 'series' && seriesConclusions.aiConclusions[1].kind === undefined);
+
+const catalogJson = JSON.stringify(catalog.LAB_RESEARCH_IDEAS);
+check('каталог тем: не меньше 10 идей, уникальные id, валидные источники', catalog.LAB_RESEARCH_IDEAS.length >= 10 && new Set(catalog.LAB_RESEARCH_IDEAS.map((item) => item.id)).size === catalog.LAB_RESEARCH_IDEAS.length && catalog.LAB_RESEARCH_IDEAS.every((item) => item.title && item.summary && item.why && item.whatToMeasure && item.predictabilityLabel && item.suggestedOutcome?.name && item.suggestedFactors?.length >= 1));
+check('каталог тем: только честные формулировки без процентов, ссылок и «доказано»', !/доказано/i.test(catalogJson) && !/pubmed|https?:\/\//i.test(catalogJson) && !/\d+\s*%/i.test(catalogJson) && !/доказано/i.test(catalog.LAB_IDEAS_NOTE), catalogJson.match(/доказано|pubmed|https?:\/\/|\d+\s*%/i)?.[0] || 'чисто');
+check('каталог тем: источники идей существуют в labSources', catalog.LAB_RESEARCH_IDEAS.every((idea) => [idea.suggestedOutcome, ...idea.suggestedFactors].every((metric) => !metric.sourceId || sources.isKnownLabSourceId(metric.sourceId))));
+const saunaIdeas = catalog.suggestIdeasByInterests('сауна и сон', 8);
+check('подбор тем по интересам: сауна и сон в приоритете', saunaIdeas.length > 0 && saunaIdeas.length <= 8 && saunaIdeas[0].id === 'idea_sauna_sleep' && saunaIdeas[0].predictability === 'mixed', saunaIdeas.map((item) => item.id).join(','));
+const fallbackIdeas = catalog.suggestIdeasByInterests('нечто совсем неизвестное', 5);
+check('подбор тем без совпадений: fallback на популярные, лимит соблюдается', fallbackIdeas.length === 5 && fallbackIdeas[0].id === catalog.LAB_RESEARCH_IDEAS[0].id);
+const ideaExperiment = lab.createExperimentFromIdea(catalog.findLabResearchIdea('idea_sauna_sleep'), { today: '2026-03-01', now: FIXED_NOW, linkedCycleId: 'blk_cycle' });
+check('createExperimentFromIdea: даты, источники, факторы и связь с циклом', ideaExperiment && ideaExperiment.startDate === '2026-03-01' && ideaExperiment.endDate === '2026-03-21' && ideaExperiment.durationDays === 21 && ideaExperiment.status === 'active' && ideaExperiment.dependentMetric.source.sourceId === 'sleep.quality' && ideaExperiment.independentMetrics.length === 2 && ideaExperiment.independentMetrics[0].source.kind === 'manual' && ideaExperiment.independentMetrics[1].source.sourceId === 'nutrition.water' && ideaExperiment.linkedCycleId === 'blk_cycle' && Object.keys(ideaExperiment.dailyLogs).length === 0, JSON.stringify({ d: ideaExperiment?.durationDays, m: ideaExperiment?.dependentMetric?.source }));
+
+/* ------------------------------------------------------------------ */
 /* 6. Слияние облака и локального кэша                                  */
 /* ------------------------------------------------------------------ */
 const cloudExp = {
@@ -535,16 +684,21 @@ check('merge: старые свои показатели нормализуют�
 /* ------------------------------------------------------------------ */
 const csv = lab.experimentToCsv(abExperiment);
 const csvLines = csv.split('\n');
-check('CSV: заголовок с датой, фазой, результатом и факторами', csvLines[0] === 'date;phase;outcome:Отжимания (раз);factor:Белок (г);factor:Креатин (да/нет);factor:Стресс (баллы (1–10));notes', csvLines[0]);
+check('CSV: заголовок с датой, фазой, результатом, факторами, исказителями и заметкой', csvLines[0] === 'date;phase;outcome:Отжимания (раз);factor:Белок (г);factor:Креатин (да/нет);factor:Стресс (баллы (1–10));confounders;notes', csvLines[0]);
 check('CSV: 10 строк по дням периода', csvLines.length === 11, String(csvLines.length));
-check('CSV: строка дня с фазой, значениями и boolean «да»', csvLines[1] === '2026-03-01;A · базовый;10;100;да;;', csvLines[1]);
+check('CSV: строка дня с фазой, значениями и boolean «да»', csvLines[1] === '2026-03-01;A · базовый;10;100;да;;;', csvLines[1]);
 check('CSV: кавычки и точка с запятой экранируются', csvLines[8].includes('"Стало ""легче""; без кофе"'), csvLines[8]);
-check('CSV: пропущенные дни остаются пустыми строками', csvLines[9] === '2026-03-09;B · вмешательство;;;;;', csvLines[9]);
+check('CSV: пропущенные дни остаются пустыми строками', csvLines[9] === '2026-03-09;B · вмешательство;;;;;;', csvLines[9]);
+const confoundedCsvLines = lab.experimentToCsv(confoundedExperiment).split('\n');
+check('CSV: исказители дней выгружаются колонкой', confoundedCsvLines[0].includes(';confounders;notes') && confoundedCsvLines[4].includes('"cold,poor_sleep"') && confoundedCsvLines[8].includes('alcohol'), confoundedCsvLines[4]);
 
 const bundle = lab.experimentExportBundle(abExperiment, stats);
-check('JSON-бандл содержит формат, исследование, статистику и дисклеймер', bundle.format === 'getfit-lab-experiment-v1' && bundle.experiment.id === 'exp_ab' && bundle.stats.outcome.n === 8 && /не доказывает причинност/.test(bundle.disclaimer));
+check('JSON-бандл содержит формат, исследование, статистику и дисклеймер', bundle.format === 'getfit-lab-experiment-v1' && bundle.experiment.id === 'exp_ab' && bundle.stats.outcome.n === 8 && /не доказывает причинност/.test(bundle.disclaimer) && bundle.confounders && bundle.sensitivity);
+const seriesBundle = lab.experimentExportBundle(seriesA2, lab.computeExperimentStats(seriesA2, { today: TODAY, now: FIXED_NOW }), [seriesA1, seriesA2]);
+check('JSON-бандл серии содержит сравнение попыток и исказители', seriesBundle.format === 'getfit-lab-experiment-v1' && seriesBundle.series && seriesBundle.series.attempts.length === 2 && seriesBundle.series.deltas[0].outcomeMeanDelta === 4 && seriesBundle.confounders.days === 1 && seriesBundle.experiment.seriesId === 'ser_sleep_strength', JSON.stringify(seriesBundle.series?.deltas));
 
 check('шаблонов быстрого старта не меньше 4', lab.EXPERIMENT_TEMPLATES.length >= 4);
+check('есть шаблоны восстановления/сауны и цикла тренировок', lab.EXPERIMENT_TEMPLATES.some((template) => template.id === 'tpl_sauna_recovery' && template.category === 'recovery') && lab.EXPERIMENT_TEMPLATES.some((template) => template.id === 'tpl_training_cycle' && template.category === 'cycle' && template.suggestedSeriesTitle));
 check('все шаблоны имеют валидные источники', lab.EXPERIMENT_TEMPLATES.every((template) => {
   const all = [template.dependentMetric, ...template.independentMetrics];
   return template.dependentMetric.source?.kind === 'app' &&
@@ -777,6 +931,75 @@ const badCheckins = labAi.sanitizeLabAiActions(
 );
 check('sanitize log_checkin: вне периода/без значений отсеиваются, заметка остаётся', badCheckins.length === 1 && badCheckins[0].notes === 'Без значений' && badCheckins[0].date === '2026-03-05', JSON.stringify(badCheckins));
 
+const confoundedCheckin = labAi.sanitizeLabAiActions(
+  [
+    {
+      type: 'log_checkin',
+      experimentId: 'exp_ab',
+      date: '2026-03-05',
+      notes: 'Простыл, был стресс',
+      confounders: ['cold', 'bad', 'STRESS', 'cold'],
+    },
+  ],
+  aiCtx,
+)[0];
+check('sanitize log_checkin: исказители только известные и без дублей', confoundedCheckin?.type === 'log_checkin' && confoundedCheckin.confounders?.join(',') === 'cold,stress' && confoundedCheckin.notes === 'Простыл, был стресс', JSON.stringify(confoundedCheckin));
+const confounderOnlyCheckin = labAi.sanitizeLabAiActions(
+  [{ type: 'log_checkin', experimentId: 'exp_ab', date: '2026-03-05', confounders: ['poor_sleep'] }],
+  aiCtx,
+)[0];
+check('sanitize log_checkin: только исказители без значений допустимы', confounderOnlyCheckin?.type === 'log_checkin' && confounderOnlyCheckin.confounders?.join(',') === 'poor_sleep' && !confounderOnlyCheckin.notes, JSON.stringify(confounderOnlyCheckin));
+check('sanitize log_checkin: только неизвестные исказители отсеиваются', labAi.sanitizeLabAiActions([{ type: 'log_checkin', experimentId: 'exp_ab', date: '2026-03-05', confounders: ['bad', 'unknown'] }], aiCtx).length === 0);
+const previewConfounded = labAi.describeLabAiAction(confoundedCheckin, aiCtx);
+check('предпросмотр log_checkin: исказители выводятся по-русски', previewConfounded.lines.some((line) => line.includes('Исказители: Простуда или болезнь, Сильный стресс')), JSON.stringify(previewConfounded.lines));
+
+const batchCreated = labAi.sanitizeLabAiActions(
+  [
+    {
+      type: 'create_experiment',
+      experiment: {
+        title: 'Сауна и сон',
+        design: 'continuous',
+        startDate: '2026-03-10',
+        durationDays: 21,
+        status: 'active',
+        bundleId: 'bnd_x',
+        bundleTitle: '  Пакет сна  ',
+        seriesId: 'ser_x',
+        seriesTitle: '  Серия сауны ',
+        repeatOf: 'missing_id',
+        attemptNumber: 200,
+        changeNote: '  Добавил воду  ',
+        linkedCycleId: 'blk_cycle',
+        dependentMetric: { name: 'Качество сна', unit: 'баллы (1–10)', valueType: 'scale', type: 'sleep', sourceId: 'sleep.quality' },
+        independentMetrics: [{ name: 'Сауна', unit: 'да/нет', valueType: 'boolean', type: 'recovery' }],
+      },
+    },
+    {
+      type: 'create_experiment',
+      experiment: {
+        title: 'Сон и сила',
+        seriesId: 'ser_sleep',
+        seriesTitle: 'Сон → сила',
+        repeatOf: 'exp_ab',
+        attemptNumber: 2,
+        changeNote: 'Увеличил сон',
+        linkedCycleId: 'blk_cycle_1',
+        dependentMetric: { name: 'Сила', unit: 'кг', valueType: 'number', type: 'performance' },
+        independentMetrics: [{ name: 'Сон', unit: 'ч', valueType: 'number', type: 'sleep', sourceId: 'sleep.duration' }],
+      },
+    },
+  ],
+  aiCtx,
+);
+const batchDraft = batchCreated[0]?.experiment;
+const repeatDraft = batchCreated[1]?.experiment;
+check('sanitize create_experiment: пакет, серия, изменение и цикл', batchCreated.length === 2 && batchDraft.bundleId === 'bnd_x' && batchDraft.bundleTitle === 'Пакет сна' && batchDraft.seriesId === 'ser_x' && batchDraft.seriesTitle === 'Серия сауны' && batchDraft.changeNote === 'Добавил воду' && batchDraft.linkedCycleId === 'blk_cycle' && batchDraft.repeatOf === undefined && batchDraft.attemptNumber === undefined, JSON.stringify({ b: batchDraft?.bundleTitle, s: batchDraft?.seriesTitle, r: batchDraft?.repeatOf, a: batchDraft?.attemptNumber }));
+check('sanitize create_experiment: repeatOf только из контекста, attemptNumber 2', repeatDraft.repeatOf === 'exp_ab' && repeatDraft.attemptNumber === 2 && repeatDraft.changeNote === 'Увеличил сон' && repeatDraft.linkedCycleId === 'blk_cycle_1', JSON.stringify({ r: repeatDraft?.repeatOf, a: repeatDraft?.attemptNumber }));
+const previewBatch = labAi.describeLabAiAction(batchCreated[0], aiCtx);
+const previewRepeat = labAi.describeLabAiAction(batchCreated[1], aiCtx);
+check('предпросмотр create_experiment: пакет, серия, повтор и изменение протокола', previewBatch.lines.some((line) => line.includes('Пакет: Пакет сна')) && previewBatch.lines.some((line) => line.includes('Серия: Серия сауны')) && previewRepeat.lines.some((line) => line.includes('Повтор исследования: exp_ab')) && previewRepeat.lines.some((line) => line.includes('Изменение протокола: Увеличил сон')) && previewRepeat.lines.some((line) => line.includes('Связано с циклом: blk_cycle_1')), JSON.stringify(previewRepeat.lines));
+
 const metricAction = sanitized.find((action) => action.type === 'create_metric');
 check('sanitize create_metric: категория, шкала и единица по умолчанию', metricAction.metric.name === 'Настроение' && metricAction.metric.trackingType === 'scale_1_10' && metricAction.metric.unit === 'баллы (1–10)');
 const dupMetric = labAi.sanitizeLabAiActions([{ type: 'create_metric', metric: { name: 'боль в плече' } }, { type: 'create_metric', metric: { name: '  ' } }], aiCtx);
@@ -790,10 +1013,14 @@ const moreActions = labAi.sanitizeLabAiActions(
     { type: 'advice', text: '4' },
     { type: 'advice', text: '5' },
     { type: 'advice', text: '6' },
+    { type: 'advice', text: '7' },
+    { type: 'advice', text: '8' },
+    { type: 'advice', text: '9' },
+    { type: 'advice', text: '10' },
   ],
   aiCtx,
 );
-check('sanitize: не больше 5 действий', moreActions.length === 5);
+check('sanitize: не больше 8 действий', moreActions.length === 8, String(moreActions.length));
 check('sanitize analyze_experiment: только существующий id', labAi.sanitizeLabAiActions([{ type: 'analyze_experiment', experimentId: 'exp_ab' }, { type: 'analyze_experiment', experimentId: 'nope' }], aiCtx).length === 1);
 check('sanitize: пустой вопрос и пустой совет отсеиваются', labAi.sanitizeLabAiActions([{ type: 'ask_clarification', question: '  ' }, { type: 'advice', text: '' }], aiCtx).length === 0);
 
@@ -807,6 +1034,7 @@ const previewAdvice = labAi.describeLabAiAction({ id: 'a', type: 'advice', text:
 const previewAnalyze = labAi.describeLabAiAction({ id: 'a', type: 'analyze_experiment', experimentId: 'exp_ab' }, aiCtx);
 check('предпросмотр analyze/advice: changesData и тон', previewAnalyze.changesData === true && previewAnalyze.tone === 'analyze' && previewAdvice.changesData === false && previewAdvice.tone === 'info');
 check('системная инструкция запрещает выдумки и удаление', labAi.LAB_AI_SYSTEM_INSTRUCTION.includes('Не выдумывай') && labAi.LAB_AI_SYSTEM_INSTRUCTION.includes('Удаление запрещено') && labAi.LAB_AI_SYSTEM_INSTRUCTION.includes('"type": "create_experiment"'));
+check('системная инструкция: исказители, пакет, серия и лимит 8 действий', labAi.LAB_AI_SYSTEM_INSTRUCTION.includes('не больше 8 действий') && labAi.LAB_AI_SYSTEM_INSTRUCTION.includes('bundleTitle') && labAi.LAB_AI_SYSTEM_INSTRUCTION.includes('repeatOf') && labAi.LAB_AI_SYSTEM_INSTRUCTION.includes('confounders') && labAi.LAB_AI_SYSTEM_INSTRUCTION.includes('stress — Сильный стресс') && labAi.LAB_AI_SYSTEM_INSTRUCTION.includes('poor_sleep — Недосып'), labAi.LAB_AI_SYSTEM_INSTRUCTION.slice(0, 200));
 check('дисклеймер ИИ не пустой', labAi.LAB_AI_DISCLAIMER.length > 20 && lab.LAB_AI_SYSTEM_INSTRUCTION === undefined);
 
 /* ------------------------------------------------------------------ */
@@ -819,6 +1047,8 @@ const metricsMod = require_(path.join(outDir, 'components', 'lab', 'LabMetrics.j
 const linksMod = require_(path.join(outDir, 'components', 'lab', 'LabLinks.js'));
 const checkinMod = require_(path.join(outDir, 'components', 'lab', 'LabCheckinModal.js'));
 const wizardMod = require_(path.join(outDir, 'components', 'lab', 'LabExperimentWizard.js'));
+const ideasMod = require_(path.join(outDir, 'components', 'lab', 'LabIdeasPanel.js'));
+const labViewMod = require_(path.join(outDir, 'components', 'ResearchLabView.js'));
 
 const userStub = {
   name: 'Тест',
@@ -870,6 +1100,7 @@ const screenHtml = renderToString(
 check('Экран исследования рендерится с протоколом, графиком и статистикой', screenHtml.includes('Креатин и отжимания') && screenHtml.includes('Жим') === false || screenHtml.includes('Креатин и отжимания'));
 check('Экран исследования показывает посчитанные цифры и экспорт', screenHtml.includes('45,5') && screenHtml.includes('0,995') && screenHtml.includes('CSV') && screenHtml.includes('JSON'), screenHtml.slice(0, 180));
 check('Экран исследования содержит честную оговорку и фазы', screenHtml.includes('A · базовый') && screenHtml.includes('B · вмешательство') && screenHtml.includes('не доказывает причинность'));
+check('Экран исследования без серии не показывает блок серии попыток', !screenHtml.includes('data-series-section') && screenHtml.includes('data-confounders-block'));
 
 const smallScreenHtml = renderToString(
   React.createElement(screenMod.LabExperimentScreen, {
@@ -1085,6 +1316,480 @@ const checkinEmptyHtml = renderToString(
   }),
 );
 check('Чек-ин без данных не выдумывает значения', checkinEmptyHtml.includes('value="4"') && !checkinEmptyHtml.includes('value="8000"') && !checkinEmptyHtml.includes('value="7.5"'));
+
+/* ------------------------------------------------------------------ */
+/* 11. SSR этапа «пакет, исказители, темы, серии, циклы»                */
+/* ------------------------------------------------------------------ */
+
+// 11.1 Чек-ин: чипсы исказителей, подсказки и честная оговорка
+const checkinConfoundedHtml = renderToString(
+  React.createElement(checkinMod.LabCheckinModal, {
+    experiments: [confoundedExperiment],
+    initialDate: '2026-03-04',
+    today: TODAY,
+    labData,
+    onClose: noop,
+    onSave: noop,
+    onDeleteLog: noop,
+    onSaved: noop,
+  }),
+);
+const checkinConfoundedText = htmlText(checkinConfoundedHtml);
+check(
+  'Чек-ин: чипсы исказителей и выбранные исказители дня',
+  checkinConfoundedHtml.includes('data-confounder-id="cold"') &&
+    checkinConfoundedHtml.includes('data-confounder-id="poor_sleep"') &&
+    checkinConfoundedHtml.includes('data-confounder-id="other"') &&
+    /data-confounder-id="cold"[^>]*aria-pressed="true"/.test(checkinConfoundedHtml) &&
+    /data-confounder-id="stress"[^>]*aria-pressed="false"/.test(checkinConfoundedHtml),
+  checkinConfoundedHtml.match(/data-confounder-id="[^"]+"[^>]*aria-pressed="[^"]+"/g)?.slice(0, 4).join(' | ') || 'нет чипсов',
+);
+check(
+  'Чек-ин: оговорка «не исключаются из основной статистики» и подсказка выбранного исказителя',
+  checkinConfoundedText.includes('не исключаются из основной статистики') &&
+    checkinConfoundedText.includes('Что могло повлиять (исказители)') &&
+    checkinConfoundedText.includes(catalog.getLabConfounder('cold').hint) &&
+    checkinConfoundedText.includes(catalog.getLabConfounder('poor_sleep').hint),
+  checkinConfoundedText.slice(0, 200),
+);
+check(
+  'Чек-ин: подсказка по исказителям без ИИ не выдумывает цифр',
+  !/доказано/i.test(checkinConfoundedText) && !/pubmed|doi\.org/i.test(checkinConfoundedText),
+);
+
+// 11.2 Экран исследования: серия попыток, сравнение, ИИ-сравнение и исказители
+const seriesScreenHtml = renderToString(
+  React.createElement(screenMod.LabExperimentScreen, {
+    experiment: seriesA2,
+    labData,
+    today: TODAY,
+    aiAvailable: true,
+    onBack: noop,
+    onCheckin: noop,
+    onEdit: noop,
+    onDuplicate: noop,
+    onSetStatus: noop,
+    onDelete: noop,
+    onDeleteLog: noop,
+    onAnalyze: noop,
+    seriesAttempts: [seriesConclusions, seriesA2],
+    onRepeat: noop,
+    onOpenAttempt: noop,
+    onAnalyzeSeries: noop,
+    onOpenProgress: noop,
+    onNotify: noop,
+  }),
+);
+const seriesScreenText = htmlText(seriesScreenHtml);
+check(
+  'Экран исследования: серия попыток и обе попытки в списке',
+  seriesScreenHtml.includes('data-series-section') &&
+    seriesScreenHtml.includes('data-series-id="ser_sleep_strength"') &&
+    seriesScreenHtml.includes('data-series-attempt="exp_a1"') &&
+    seriesScreenHtml.includes('data-series-attempt="exp_a2"') &&
+    seriesScreenText.includes('Серия попыток: Сон → сила') &&
+    seriesScreenText.includes('Попытка 1') &&
+    seriesScreenText.includes('Попытка 2'),
+  seriesScreenText.slice(0, 200),
+);
+check(
+  'Экран исследования: изменение протокола, дельты и гипотезы сравнения',
+  seriesScreenText.includes('Добавил кофеин') &&
+    seriesScreenText.includes('Изменение протокола: Добавил кофеин') &&
+    seriesScreenText.includes('изменились: факторы') &&
+    seriesScreenText.includes('изменилось на +4 кг') &&
+    seriesScreenText.includes('Гипотезы и вопросы для проверки') &&
+    seriesScreenHtml.includes('data-series-comparison') &&
+    !/доказано/i.test(seriesScreenText),
+  seriesScreenText.slice(0, 220),
+);
+check(
+  'Экран исследования: кнопки повтора и ИИ-сравнения попыток',
+  seriesScreenHtml.includes('data-repeat-experiment') &&
+    seriesScreenHtml.includes('data-analyze-series') &&
+    seriesScreenText.includes('Обновить ИИ-сравнение') &&
+    seriesScreenText.includes('Открыть попытку'),
+);
+check(
+  'Экран исследования: сохранённое ИИ-сравнение попыток из серии',
+  seriesScreenHtml.includes('data-series-ai-conclusion') &&
+    seriesScreenText.includes('сравнение попыток') &&
+    seriesScreenText.includes('Что показали попытки: Сравнение попыток'),
+  seriesScreenText.slice(0, 220),
+);
+check(
+  'Экран исследования: исказители дня — маркер в календаре, чипсы в дневнике и блок статистики',
+  seriesScreenHtml.includes('data-date="2026-03-08"') &&
+    /data-date="2026-03-08"[^>]*data-confounders="stress"/.test(seriesScreenHtml) &&
+    seriesScreenHtml.includes('data-confounder-marker') &&
+    seriesScreenHtml.includes('data-log-confounders="stress"') &&
+    seriesScreenHtml.includes('data-confounders-block') &&
+    seriesScreenHtml.includes('data-confounder-stat="stress"') &&
+    seriesScreenText.includes('Сильный стресс') &&
+    seriesScreenText.includes('Без явных исказителей') &&
+    seriesScreenText.includes('не исключаются из основной статистики'),
+  seriesScreenHtml.match(/data-date="2026-03-0[78]"[^>]*/g)?.join(' | ') || 'нет дат',
+);
+check(
+  'Экран исследования: при малых чистых данных пишет «Данных пока мало»',
+  seriesScreenHtml.includes('data-sensitivity-block') && /Данных пока мало/i.test(seriesScreenText),
+);
+
+const confoundedScreenHtml = renderToString(
+  React.createElement(screenMod.LabExperimentScreen, {
+    experiment: confoundedExperiment,
+    labData,
+    today: TODAY,
+    aiAvailable: false,
+    onBack: noop,
+    onCheckin: noop,
+    onEdit: noop,
+    onDuplicate: noop,
+    onSetStatus: noop,
+    onDelete: noop,
+    onDeleteLog: noop,
+    onAnalyze: noop,
+    seriesAttempts: [confoundedExperiment],
+    onRepeat: noop,
+    onOpenAttempt: noop,
+    onAnalyzeSeries: noop,
+    onOpenProgress: noop,
+    onNotify: noop,
+  }),
+);
+const confoundedScreenText = htmlText(confoundedScreenHtml);
+check(
+  'Экран исследования: бейджи пакета, серии и цикла, комментарий изменения протокола',
+  confoundedScreenText.includes('Пакет: Пакет сна и силы') &&
+    confoundedScreenText.includes('Серия теста · попытка 2') &&
+    confoundedScreenText.includes('Цикл: blk_cycle1') &&
+    confoundedScreenText.includes('Что изменилось в протоколе: Увеличил белок до 180 г'),
+  confoundedScreenText.slice(0, 260),
+);
+check(
+  'Экран исследования: расчёт «без явных исказителей» показывает реальные цифры',
+  confoundedScreenHtml.includes('data-confounder-stat="cold"') &&
+    confoundedScreenHtml.includes('data-confounder-stat="alcohol"') &&
+    confoundedScreenText.includes('Исключено дней: 2') &&
+    confoundedScreenText.includes('замеров результата: 6') &&
+    confoundedScreenText.includes('13,5') &&
+    confoundedScreenText.includes('+5 раз'),
+  confoundedScreenText.match(/Исключено дней[^<]*/)?.[0] || 'нет строки',
+);
+
+// 11.3 Панель «Что проверить?»
+const ideasPanelHtml = renderToString(
+  React.createElement(ideasMod.LabIdeasPanel, {
+    user: userStub,
+    labData,
+    today: TODAY,
+    aiAvailable: false,
+    onLaunchSelected: noop,
+    onConfigureIdea: noop,
+    onNotify: noop,
+  }),
+);
+const ideasPanelText = htmlText(ideasPanelHtml);
+check(
+  'Панель тем: поле интересов, кнопка подбора и оговорка каталога',
+  ideasPanelHtml.includes('data-lab-ideas-panel') &&
+    ideasPanelHtml.includes('id="lab-ideas-interests"') &&
+    ideasPanelHtml.includes('id="lab-ideas-find"') &&
+    ideasPanelText.includes('Подобрать темы') &&
+    ideasPanelText.includes('каталог без ИИ') &&
+    ideasPanelText.includes(catalog.LAB_IDEAS_NOTE),
+  ideasPanelText.slice(0, 220),
+);
+check(
+  'Панель тем: каталог работает без ИИ и сразу показывает популярные темы',
+  catalog.LAB_RESEARCH_IDEAS.slice(0, 4).every((idea) => ideasPanelHtml.includes(`data-idea-id="${idea.id}"`)) &&
+    ideasPanelText.includes('Популярные темы из каталога') &&
+    ideasPanelHtml.includes('data-batch-launch') &&
+    ideasPanelText.includes('Запустить выбранные (0)') &&
+    ideasPanelText.includes('Настроить в мастере'),
+  ideasPanelText.slice(0, 220),
+);
+const firstIdea = catalog.LAB_RESEARCH_IDEAS[0];
+const ideasPanelPlain = ideasPanelText.replace(/<[^>]*>/g, ' ');
+const ideasForbiddenMatch = ideasPanelPlain.match(/доказано|pubmed|doi\.org|https?:\/\//i);
+const ideasFirstLabel = catalog.LAB_PREDICTABILITY_LABELS[firstIdea.predictability] || firstIdea.predictabilityLabel;
+check(
+  'Панель тем: карточки честные — без процентов, ссылок и «доказано»',
+  !ideasForbiddenMatch && ideasPanelText.includes(ideasFirstLabel),
+  JSON.stringify({
+    forbidden: ideasForbiddenMatch ? ideasForbiddenMatch[0] : null,
+    label: ideasFirstLabel,
+    hasLabel: ideasPanelText.includes(ideasFirstLabel),
+  }),
+);
+const ideasPanelReadyHtml = renderToString(
+  React.createElement(ideasMod.LabIdeasPanel, {
+    user: userStub,
+    labData,
+    today: TODAY,
+    aiAvailable: true,
+    onLaunchSelected: noop,
+    onConfigureIdea: noop,
+    onNotify: noop,
+  }),
+);
+check(
+  'Панель тем: при доступном ИИ подсказка про каталог остаётся, карточки из каталога',
+  htmlText(ideasPanelReadyHtml).includes('Популярные темы из каталога') &&
+    ideasPanelReadyHtml.includes('data-idea-id="idea_sauna_sleep"') &&
+    !ideasPanelReadyHtml.includes('ИИ-провайдер не настроен'),
+);
+
+// 11.4 Мастер: повтор, тема и цикл
+const wizardRepeatHtml = renderToString(
+  React.createElement(wizardMod.LabExperimentWizard, {
+    initial: null,
+    repeatFrom: seriesA1,
+    repeatContext: { seriesId: 'ser_sleep_strength', seriesTitle: 'Сон → сила', attemptNumber: 2 },
+    linkedCycle: { id: 'blk_1', title: 'Силовой блок' },
+    mode: 'repeat',
+    today: TODAY,
+    labData,
+    onClose: noop,
+    onSubmit: noop,
+  }),
+);
+const wizardRepeatText = htmlText(wizardRepeatHtml);
+check(
+  'Мастер повтора: заголовок, поля серии и номер следующей попытки',
+  wizardRepeatText.includes('Повторить исследование') &&
+    wizardRepeatHtml.includes('data-repeat-block') &&
+    wizardRepeatHtml.includes('id="lab-wizard-change-note"') &&
+    wizardRepeatHtml.includes('id="lab-wizard-series-title"') &&
+    wizardRepeatHtml.includes('value="Сон → сила"') &&
+    wizardRepeatHtml.includes('id="lab-wizard-attempt"') &&
+    wizardRepeatHtml.includes('value="2"') &&
+    wizardRepeatText.includes('Запустить попытку 2') &&
+    !wizardRepeatText.includes('Быстрый старт из шаблона'),
+  wizardRepeatText.slice(0, 240),
+);
+check(
+  'Мастер повтора: исходное исследование, протокол и привязка к циклу',
+  wizardRepeatText.includes('Сон и сила') &&
+    wizardRepeatText.includes('Сон') &&
+    wizardRepeatHtml.includes('data-linked-cycle-id="blk_1"') &&
+    wizardRepeatText.includes('Силовой блок') &&
+    wizardRepeatText.includes('Прошлые замеры не копируются') &&
+    wizardRepeatText.includes('Прошлые замеры останутся в исходном исследовании') &&
+    wizardRepeatHtml.includes('value="Сон и сила"'),
+  wizardRepeatText.slice(0, 240),
+);
+
+const wizardNewCycleHtml = renderToString(
+  React.createElement(wizardMod.LabExperimentWizard, {
+    initial: null,
+    repeatFrom: seriesA1,
+    repeatContext: { seriesId: 'ser_sleep_strength', seriesTitle: 'Сон → сила', attemptNumber: 2 },
+    linkedCycle: { id: 'blk_2', title: 'Новый силовой цикл' },
+    mode: 'repeat',
+    today: TODAY,
+    labData,
+    onClose: noop,
+    onSubmit: noop,
+  }),
+);
+const wizardNewCycleText = htmlText(wizardNewCycleHtml);
+check(
+  'Мастер повтора для нового цикла: заголовок цикла, привязка и заметка об изменении',
+  wizardNewCycleHtml.includes('data-linked-cycle-id="blk_2"') &&
+    wizardNewCycleText.includes('Новый силовой цикл') &&
+    wizardNewCycleHtml.includes('value="Цикл «Новый силовой цикл» → сила и восстановление"') &&
+    wizardNewCycleText.includes('Новый цикл тренировок: «Новый силовой цикл».'),
+  wizardNewCycleText.slice(0, 240),
+);
+
+const ideaForWizard = catalog.findLabResearchIdea('idea_sauna_sleep');
+const ideaPrefill = lab.createExperimentFromIdea(ideaForWizard, { today: TODAY });
+const wizardIdeaHtml = renderToString(
+  React.createElement(wizardMod.LabExperimentWizard, {
+    initial: null,
+    prefill: ideaPrefill,
+    mode: 'idea',
+    today: TODAY,
+    labData,
+    onClose: noop,
+    onSubmit: noop,
+  }),
+);
+const wizardIdeaText = htmlText(wizardIdeaHtml);
+check(
+  'Мастер из темы: предзаполнен протокол карточки каталога',
+  wizardIdeaText.includes('Исследование из темы') &&
+    wizardIdeaText.includes('Сауна или хамам') &&
+    wizardIdeaHtml.includes(`value="${ideaPrefill.title.replace(/"/g, '&quot;')}"`) &&
+    wizardIdeaText.includes('Создать и начать') &&
+    !wizardIdeaText.includes('Быстрый старт из шаблона'),
+  wizardIdeaText.slice(0, 240),
+);
+
+const wizardCycleHtml = renderToString(
+  React.createElement(wizardMod.LabExperimentWizard, {
+    initial: null,
+    initialTemplateId: 'tpl_training_cycle',
+    linkedCycle: {
+      id: 'blk_cycle1',
+      title: 'Силовой пик',
+      type: 'strength',
+      startDate: '2026-03-08',
+      endDate: '2026-04-04',
+      goals: ['+5 кг к жиму'],
+    },
+    mode: 'cycle',
+    today: TODAY,
+    labData,
+    onClose: noop,
+    onSubmit: noop,
+  }),
+);
+const wizardCycleText = htmlText(wizardCycleHtml);
+check(
+  'Мастер цикла: заголовок, даты цикла, привязка и заметка о цикле',
+  wizardCycleText.includes('Исследование цикла тренировок') &&
+    wizardCycleText.includes('Цикл «Силовой пик» → сила и восстановление') &&
+    wizardCycleHtml.includes('data-linked-cycle-id="blk_cycle1"') &&
+    wizardCycleText.includes('Связано с циклом тренировок «Силовой пик»') &&
+    wizardCycleText.includes('+5 кг к жиму') &&
+    wizardCycleHtml.includes('value="2026-03-10"') &&
+    wizardCycleHtml.includes('value="26"'),
+  wizardCycleText.slice(0, 280),
+);
+
+// 11.5 Контейнер Лаборатории: обзор с панелью тем, запрос цикла и новые подсказки ИИ
+const labViewHtml = renderToString(
+  React.createElement(labViewMod.ResearchLabView, {
+    user: userStub,
+    pastWorkouts: [],
+    trainingSessions: [],
+    performanceEntries: [],
+    progressVariants: [],
+    sleepRecords: [],
+    dailyNutritionRecords: [],
+    aiAvailable: false,
+    onUpdateUser: noop,
+    onOpenProgress: noop,
+    cycleRequest: {
+      cycle: {
+        id: 'blk_cycle1',
+        title: 'Силовой пик',
+        type: 'strength',
+        startDate: '2026-03-10',
+        endDate: '2026-04-06',
+        goals: ['+5 кг к жиму'],
+      },
+      nonce: 1,
+    },
+  }),
+);
+const labViewText = htmlText(labViewHtml);
+check(
+  'Контейнер Лаборатории: обзор с панелью «Что проверить?» и ИИ-исследователем',
+  labViewText.includes('Лаборатория N=1') &&
+    labViewHtml.includes('data-lab-ideas-panel') &&
+    labViewText.includes('Что проверить?') &&
+    labViewHtml.includes('lab-ai-composer'),
+  labViewText.slice(0, 240),
+);
+check(
+  'Контейнер Лаборатории: запрос исследования цикла не ломает SSR-рендер',
+  labViewHtml.includes('tour-lab-tab-overview') &&
+    labViewHtml.includes('tour-lab-banner') &&
+    !labViewHtml.includes('data-repeat-block'),
+  labViewHtml.slice(0, 200),
+);
+check(
+  'ИИ-исследователь: новые подсказки про пакет, повтор и исказители',
+  composerReady.includes('Запусти пакет') &&
+    composerReady.includes('Повтори исследование') &&
+    composerReady.includes('исказители'),
+);
+
+const periodMod = require_(path.join(outDir, 'components', 'PeriodizationView.js'));
+storage.set(
+  'getfit_training_blocks',
+  JSON.stringify([
+    {
+      id: 'blk_curr',
+      title: 'Силовой пик',
+      type: 'strength',
+      startDate: '2026-03-01',
+      endDate: '2026-03-28',
+      isCurrent: true,
+      goals: ['+5 кг к жиму'],
+    },
+  ]),
+);
+let periodHtml = '';
+let periodError = '';
+try {
+  periodHtml = renderToString(
+    React.createElement(periodMod.PeriodizationView, {
+      user: userStub,
+      pastWorkouts: [],
+      onUpdateUser: noop,
+      onLogWorkout: noop,
+      onResearchCycle: noop,
+    }),
+  );
+} catch (err) {
+  periodError = err?.message || String(err);
+}
+const periodText = htmlText(periodHtml);
+let periodNoHandlerHtml = '';
+try {
+  periodNoHandlerHtml = renderToString(
+    React.createElement(periodMod.PeriodizationView, {
+      user: userStub,
+      pastWorkouts: [],
+      onUpdateUser: noop,
+      onLogWorkout: noop,
+    }),
+  );
+} catch {
+  periodNoHandlerHtml = '';
+}
+storage.delete('getfit_training_blocks');
+check(
+  'Циклы: кнопка «Исследовать цикл в Лаборатории» с id и привязкой к блоку',
+  !periodError &&
+    periodHtml.includes('id="tour-periodization-research-cycle"') &&
+    /data-block-id="blk_curr"/.test(periodHtml) &&
+    periodText.includes('Исследовать цикл в Лаборатории'),
+  periodError || periodText.slice(0, 200),
+);
+check(
+  'Циклы: без подключённой Лаборатории кнопка исследования цикла не показывается',
+  !periodNoHandlerHtml.includes('tour-periodization-research-cycle') &&
+    periodNoHandlerHtml.includes('Силовой пик'),
+);
+check(
+  'ИИ-исследователь: предпросмотр пакета и серии не содержит удаления',
+  labAi.describeLabAiAction(
+    {
+      id: 'act_bundle_preview',
+      type: 'create_experiment',
+      experiment: {
+        title: 'Сон и кофеин',
+        hypothesis: '',
+        design: 'continuous',
+        startDate: TODAY,
+        endDate: '2026-03-30',
+        durationDays: 21,
+        baselineDays: 0,
+        tags: [],
+        status: 'draft',
+        dependentMetric: { name: 'Сила', unit: 'кг', type: 'performance', valueType: 'number', source: { kind: 'manual' } },
+        independentMetrics: [],
+        bundleTitle: 'Пакет: сон и кофеин',
+      },
+    },
+    { experiments: [], customMetrics: [], today: TODAY },
+  ).lines.join(' | ').includes('Пакет: сон и кофеин'),
+);
 
 const linkedMetricData = {
   customMetrics: [{ ...customCatalogMetric, alsoInBodyProgress: true }],

@@ -21,7 +21,8 @@ import {
   Zap,
   AlertCircle,
   Sparkles,
-  BrainCircuit
+  BrainCircuit,
+  FlaskConical
 } from 'lucide-react';
 import { TrainingBlock, WorkoutRecord, UserProfile } from '../types';
 import { CycleLibrary } from './CycleLibrary';
@@ -33,6 +34,8 @@ interface PeriodizationViewProps {
   pastWorkouts: WorkoutRecord[];
   onUpdateUser?: (updated: Partial<UserProfile>) => void;
   onLogWorkout: (record: WorkoutRecord) => void;
+  /** Открыть в Лаборатории мастер исследования для выбранного цикла. */
+  onResearchCycle?: (block: TrainingBlock) => void;
 }
 
 const BLOCK_TYPES = [
@@ -49,6 +52,7 @@ export const PeriodizationView: React.FC<PeriodizationViewProps> = ({
   pastWorkouts,
   onUpdateUser,
   onLogWorkout,
+  onResearchCycle,
 }) => {
   const [blocks, setBlocks] = useState<TrainingBlock[]>(() => {
     try {
@@ -343,6 +347,7 @@ export const PeriodizationView: React.FC<PeriodizationViewProps> = ({
               onEdit={() => openEditBlock(currentBlock)}
               onDelete={() => handleDeleteBlock(currentBlock.id)}
               onSetCurrent={() => handleSetCurrent(currentBlock.id)}
+              onResearchCycle={onResearchCycle}
               isCurrent
             />
           </section>
@@ -363,6 +368,7 @@ export const PeriodizationView: React.FC<PeriodizationViewProps> = ({
                   onEdit={() => openEditBlock(block)}
                   onDelete={() => handleDeleteBlock(block.id)}
                   onSetCurrent={() => handleSetCurrent(block.id)}
+                  onResearchCycle={onResearchCycle}
                 />
               ))}
             </div>
@@ -384,6 +390,7 @@ export const PeriodizationView: React.FC<PeriodizationViewProps> = ({
                   onEdit={() => openEditBlock(block)}
                   onDelete={() => handleDeleteBlock(block.id)}
                   onSetCurrent={() => handleSetCurrent(block.id)}
+                  onResearchCycle={onResearchCycle}
                   isPast
                 />
               ))}
@@ -574,9 +581,10 @@ const BlockCard: React.FC<{
   onEdit?: () => void;
   onDelete?: () => void;
   onSetCurrent?: () => void;
+  onResearchCycle?: (block: TrainingBlock) => void;
   isCurrent?: boolean;
   isPast?: boolean;
-}> = ({ block, stats, onEdit, onDelete, onSetCurrent, isCurrent, isPast }) => {
+}> = ({ block, stats, onEdit, onDelete, onSetCurrent, onResearchCycle, isCurrent, isPast }) => {
   const blockType = BLOCK_TYPES.find(t => t.id === block.type) || BLOCK_TYPES[5];
   const daysLeft = Math.ceil((new Date(block.endDate).getTime() - new Date().getTime()) / 86400000);
 
@@ -628,6 +636,20 @@ const BlockCard: React.FC<{
           <div className="text-[10px] text-slate-500 uppercase">Средняя тяжесть</div>
         </div>
       </div>
+
+      {onResearchCycle && (
+        <button
+          type="button"
+          id={isCurrent ? 'tour-periodization-research-cycle' : undefined}
+          data-block-id={block.id}
+          onClick={() => onResearchCycle(block)}
+          title="Открыть в Лаборатории N=1 исследование этого цикла: сон, питание, добавки, процедуры, самочувствие, боль и прогресс"
+          className="mb-3 w-full flex items-center justify-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/20 transition-colors"
+        >
+          <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+          Исследовать цикл в Лаборатории
+        </button>
+      )}
 
       {block.goals && block.goals.length > 0 && (
         <div className="mb-3">

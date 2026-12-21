@@ -4,17 +4,25 @@
  * видит их, может поправить вручную или оставить пустыми. Сохраняется
  * только подтверждённое; удаление логов — только вручную.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, ClipboardCheck, RefreshCw, Trash2 } from 'lucide-react';
 import type { Experiment, ExperimentMetric, ExperimentMetricValueType } from '../../types';
 import type { LabAppData } from '../../lib/labSources';
 import { autofillExperimentForDate } from '../../lib/labSources';
+import { apiFetch } from '../../lib/api';
 import {
   EXPERIMENT_STATUS_LABELS,
   coerceMetricValue,
   isExperimentDay,
   metricRawValue,
 } from '../../lib/labModel';
+import {
+  LAB_CONFOUNDERS,
+  LAB_CONFOUNDER_GROUPS,
+  getLabConfounder,
+  normalizeConfounders,
+  type LabConfounderGroup,
+} from '../../lib/labCatalog';
 import { formatLongDate } from './labUi';
 import { LabModal } from './labUi';
 
@@ -29,6 +37,25 @@ interface ExperimentDraft {
   outcome: DraftField;
   factors: Record<string, DraftField>;
   notes: string;
+  confounders: string[];
+}
+
+interface ConfounderSuggestion {
+  id: string;
+  label: string;
+  shortLabel: string;
+  question: string;
+  hint?: string;
+  groupLabel?: string;
+}
+
+interface ConfounderSuggestionState {
+  loading: boolean;
+  items: ConfounderSuggestion[];
+  note: string;
+  aiAvailable?: boolean;
+  aiProvider?: string;
+  error?: string;
 }
 
 export interface LabCheckinSavePayload {
@@ -38,6 +65,7 @@ export interface LabCheckinSavePayload {
   dependentValue?: number | boolean | string;
   notes?: string;
   sources?: Record<string, 'app' | 'manual' | 'ai'>;
+  confounders?: string[];
 }
 
 export interface LabCheckinModalProps {
@@ -70,7 +98,7 @@ function blankDraft(experiment: Experiment): ExperimentDraft {
   for (const metric of experiment.independentMetrics || []) {
     factors[factorKey(metric)] = { raw: '' };
   }
-  return { outcome: { raw: '' }, factors, notes: '' };
+  return { outcome: { raw: '' }, factors, notes: '', confounders: [] };
 }
 
 function buildDraft(experiment: Experiment, date: string, labData: LabAppData): ExperimentDraft {
@@ -99,7 +127,12 @@ function buildDraft(experiment: Experiment, date: string, labData: LabAppData): 
     }
     factors[key] = { raw: '' };
   }
-  return { outcome, factors, notes: log?.notes || '' };
+  return {
+    outcome,
+    factors,
+    notes: log?.notes || '',
+    confounders: normalizeConfounders(log?.confounders),
+  };
 }
 
 function buildAllDrafts(experiments: Experiment[], date: string, labData: LabAppData): Record<string, ExperimentDraft> {
@@ -114,7 +147,8 @@ function draftHasContent(draft: ExperimentDraft | undefined): boolean {
   if (!draft) return false;
   if (draft.outcome.raw !== '') return true;
   if (Object.values(draft.factors).some((field) => field.raw !== '')) return true;
-  return draft.notes.trim() !== '';
+  if (draft.notes.trim() !== '') return true;
+  return draft.confounders.length > 0;
 }
 
 function collectPayload(experiment: Experiment, draft: ExperimentDraft) {
@@ -138,11 +172,13 @@ function collectPayload(experiment: Experiment, draft: ExperimentDraft) {
     }
   }
   const notes = draft.notes.trim();
+  const confounders = normalizeConfounders(draft.confounders);
   return {
     independentValues,
     ...(dependentValue !== undefined ? { dependentValue } : {}),
     ...(notes ? { notes } : {}),
     ...(Object.keys(sources).length ? { sources } : {}),
+    confounders,
   };
 }
 
@@ -192,6 +228,10 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [suggestionsByExperiment, setSuggestionsByExperiment] = useState<
+    Record<string, ConfounderSuggestionState>
+  >({});
+  const suggestionSeqRef = useRef(0);
 
   const existingByExperiment = useMemo(() => {
     const map: Record<string, boolean> = {};
@@ -205,6 +245,142 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
     return map;
   }, [experiments, date, labData]);
 
+  // Подсказки исказителей по реальным данным дня (заметка и значения).
+  // Сервер только предлагает вопросы; отметка ставится в черновик и
+  // сохраняется лишь после подтверждения кнопкой «Сохранить».
+  const draftSignature = useMemo(
+    () =>
+      experiments
+        .map((experiment) => {
+          const draft = drafts[experiment.id];
+          if (!draft) return `${experiment.id}:`;
+          const payload = collectPayload(experiment, draft);
+          return JSON.stringify([
+            experiment.id,
+            date,
+            payload.notes || '',
+            payload.dependentValue ?? null,
+            payload.independentValues,
+            payload.confounders,
+          ]);
+        })
+        .join('|'),
+    [experiments, drafts, date],
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const seq = ++suggestionSeqRef.current;
+    const targets: Array<{ experiment: Experiment; payload: ReturnType<typeof collectPayload> }> = [];
+    for (const experiment of experiments) {
+      if (!isExperimentDay(experiment, date)) continue;
+      const draft = drafts[experiment.id];
+      if (!draft) continue;
+      const payload = collectPayload(experiment, draft);
+      const hasData =
+        payload.dependentValue !== undefined ||
+        Object.keys(payload.independentValues).length > 0 ||
+        Boolean(payload.notes) ||
+        payload.confounders.length > 0;
+      if (hasData) targets.push({ experiment, payload });
+    }
+    setSuggestionsByExperiment((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const experiment of experiments) {
+        const hasTarget = targets.some((item) => item.experiment.id === experiment.id);
+        const current = prev[experiment.id];
+        if (hasTarget) {
+          if (!current || !current.loading) {
+            next[experiment.id] = {
+              ...(current || { items: [], note: '' }),
+              loading: true,
+              error: undefined,
+            };
+            changed = true;
+          }
+        } else if (current && (current.items.length > 0 || current.loading || current.note)) {
+          next[experiment.id] = { loading: false, items: [], note: '' };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    if (!targets.length) return;
+    const timer = window.setTimeout(async () => {
+      for (const target of targets) {
+        try {
+          const res = await apiFetch('/api/ai/lab/confounders', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              experimentId: target.experiment.id,
+              experiment: target.experiment,
+              date,
+              today,
+              notes: target.payload.notes || '',
+              dependentValue: target.payload.dependentValue,
+              independentValues: target.payload.independentValues,
+              confounders: target.payload.confounders,
+              userProfile: labData?.user,
+            }),
+          });
+          const data = await res.json().catch(() => null);
+          if (seq !== suggestionSeqRef.current) return;
+          if (!res.ok) {
+            setSuggestionsByExperiment((prev) => ({
+              ...prev,
+              [target.experiment.id]: {
+                loading: false,
+                items: [],
+                note: '',
+                ...(res.status >= 500
+                  ? { error: String(data?.message || 'Не удалось получить подсказки.') }
+                  : {}),
+              },
+            }));
+            continue;
+          }
+          const items: ConfounderSuggestion[] = Array.isArray(data?.suggestions)
+            ? data.suggestions
+                .filter(
+                  (item: any) =>
+                    item && typeof item.id === 'string' && typeof item.question === 'string',
+                )
+                .map((item: any) => ({
+                  id: item.id,
+                  label: String(item.label || item.shortLabel || item.id),
+                  shortLabel: String(item.shortLabel || item.label || item.id),
+                  question: String(item.question || '').slice(0, 240),
+                  hint: typeof item.hint === 'string' ? item.hint : undefined,
+                  groupLabel: typeof item.groupLabel === 'string' ? item.groupLabel : undefined,
+                }))
+                .slice(0, 8)
+            : [];
+          setSuggestionsByExperiment((prev) => ({
+            ...prev,
+            [target.experiment.id]: {
+              loading: false,
+              items,
+              note: String(data?.note || '').slice(0, 400),
+              aiAvailable: Boolean(data?.aiAvailable),
+              aiProvider: String(data?.aiProvider || ''),
+            },
+          }));
+        } catch {
+          if (seq !== suggestionSeqRef.current) return;
+          setSuggestionsByExperiment((prev) => ({
+            ...prev,
+            [target.experiment.id]: { loading: false, items: [], note: '' },
+          }));
+        }
+      }
+    }, 500);
+    return () => window.clearTimeout(timer);
+    // Зависимость — сигнатура реальных данных черновика; объекты experiments/labData стабильны при вводе.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftSignature]);
+
   const changeDate = (nextDate: string) => {
     if (!nextDate) return;
     const next = nextDate > maxDate ? maxDate : nextDate;
@@ -217,7 +393,7 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
     setDrafts((prev) => ({
       ...prev,
       [experimentId]: {
-        ...(prev[experimentId] || { outcome: { raw: '' }, factors: {}, notes: '' }),
+        ...(prev[experimentId] || { outcome: { raw: '' }, factors: {}, notes: '', confounders: [] }),
         outcome: { raw, source: raw === '' ? undefined : 'manual' },
       },
     }));
@@ -226,7 +402,7 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
 
   const updateFactor = (experimentId: string, key: string, raw: string) => {
     setDrafts((prev) => {
-      const current = prev[experimentId] || { outcome: { raw: '' }, factors: {}, notes: '' };
+      const current = prev[experimentId] || { outcome: { raw: '' }, factors: {}, notes: '', confounders: [] };
       return {
         ...prev,
         [experimentId]: {
@@ -240,9 +416,20 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
 
   const updateNotes = (experimentId: string, notes: string) => {
     setDrafts((prev) => {
-      const current = prev[experimentId] || { outcome: { raw: '' }, factors: {}, notes: '' };
+      const current = prev[experimentId] || { outcome: { raw: '' }, factors: {}, notes: '', confounders: [] };
       return { ...prev, [experimentId]: { ...current, notes } };
     });
+  };
+
+  const toggleConfounder = (experimentId: string, id: string) => {
+    setDrafts((prev) => {
+      const current = prev[experimentId] || { outcome: { raw: '' }, factors: {}, notes: '', confounders: [] };
+      const selected = current.confounders.includes(id)
+        ? current.confounders.filter((item) => item !== id)
+        : normalizeConfounders([...current.confounders, id]);
+      return { ...prev, [experimentId]: { ...current, confounders: selected } };
+    });
+    setError('');
   };
 
   const handleDeleteCard = async (experiment: Experiment) => {
@@ -294,7 +481,8 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
         const hasAnyValue =
           payload.dependentValue !== undefined ||
           Object.keys(payload.independentValues).length > 0 ||
-          Boolean(payload.notes);
+          Boolean(payload.notes) ||
+          payload.confounders.length > 0;
         if (!hasAnyValue) continue;
         await onSave({ experimentId: experiment.id, date, ...payload });
         savedCount += 1;
@@ -574,6 +762,174 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
                         className={inputCls}
                       />
                     </div>
+
+                    <div className="space-y-2 rounded-xl bg-slate-900/60 border border-slate-800 p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="text-[10px] uppercase font-bold text-slate-400">
+                          Что могло повлиять (исказители)
+                        </span>
+                        {draft.confounders.length > 0 && (
+                          <span className="text-[10px] text-amber-300 font-semibold">
+                            отмечено: {draft.confounders.length}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-slate-500 leading-relaxed">
+                        Дни с исказителями не исключаются из основной статистики — помечаются и
+                        учитываются отдельно в дополнительном расчёте «без явных исказителей».
+                      </p>
+                      <div className="space-y-2">
+                        {(
+                          Object.keys(LAB_CONFOUNDER_GROUPS) as LabConfounderGroup[]
+                        ).map((group) => {
+                          const items = LAB_CONFOUNDERS.filter((item) => item.group === group);
+                          if (!items.length) return null;
+                          return (
+                            <div key={group} className="space-y-1">
+                              <div className="text-[9px] uppercase font-bold text-slate-500">
+                                {LAB_CONFOUNDER_GROUPS[group]}
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {items.map((item) => {
+                                  const selected = draft.confounders.includes(item.id);
+                                  return (
+                                    <button
+                                      key={item.id}
+                                      type="button"
+                                      data-confounder-id={item.id}
+                                      aria-pressed={selected}
+                                      aria-label={`Исказитель: ${item.label}`}
+                                      title={`${item.label}: ${item.hint}`}
+                                      onClick={() => toggleConfounder(experiment.id, item.id)}
+                                      disabled={busy}
+                                      className={`px-2 py-1 rounded-lg text-[10px] font-semibold border transition disabled:opacity-50 ${
+                                        selected
+                                          ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
+                                          : 'bg-slate-950/60 border-slate-700 text-slate-300 hover:border-amber-500/40 hover:text-amber-200'
+                                      }`}
+                                    >
+                                      {item.shortLabel}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {draft.confounders.length > 0 && (
+                        <ul className="space-y-0.5">
+                          {draft.confounders.map((id) => {
+                            const info = getLabConfounder(id);
+                            if (!info) return null;
+                            return (
+                              <li key={id} className="text-[10px] text-amber-200/90 leading-relaxed">
+                                <strong className="text-amber-200">{info.label}:</strong> {info.hint}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+
+                    {(() => {
+                      const suggestion = suggestionsByExperiment[experiment.id];
+                      if (!suggestion) return null;
+                      if (suggestion.loading && suggestion.items.length === 0) {
+                        return (
+                          <div
+                            data-confounder-suggestions-loading
+                            className="flex items-center gap-1.5 text-[10px] text-slate-500 px-1"
+                          >
+                            <RefreshCw className="w-3 h-3 animate-spin" />
+                            Подбираем вопросы по данным дня…
+                          </div>
+                        );
+                      }
+                      if (suggestion.items.length === 0) {
+                        if (!suggestion.note && !suggestion.error) return null;
+                        return (
+                          <div
+                            data-confounder-suggestions
+                            className="rounded-xl bg-slate-900/50 border border-slate-800 p-2.5 space-y-1"
+                          >
+                            {suggestion.note && (
+                              <p className="text-[10px] text-slate-400 leading-relaxed">
+                                {suggestion.note}
+                              </p>
+                            )}
+                            {suggestion.error && (
+                              <p className="text-[10px] text-amber-200/90 leading-relaxed">
+                                {suggestion.error}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      }
+                      return (
+                        <div
+                          data-confounder-suggestions
+                          data-suggestions-ai={suggestion.aiAvailable ? 'true' : 'false'}
+                          className="rounded-xl bg-slate-900/60 border border-cyan-500/25 p-2.5 space-y-1.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span className="text-[10px] uppercase font-bold text-cyan-300">
+                              Подсказки по данным дня
+                            </span>
+                            <span className="text-[9px] text-slate-500">
+                              {suggestion.aiAvailable
+                                ? `ИИ · ${suggestion.aiProvider || 'ai'}`
+                                : 'правила без ИИ'}
+                              {' · '}ничего не сохраняется без подтверждения
+                            </span>
+                          </div>
+                          <div className="space-y-1.5">
+                            {suggestion.items.map((item) => {
+                              const selected = draft.confounders.includes(item.id);
+                              const info = getLabConfounder(item.id);
+                              return (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  data-suggestion-id={item.id}
+                                  aria-pressed={selected}
+                                  onClick={() => toggleConfounder(experiment.id, item.id)}
+                                  disabled={busy}
+                                  title={info?.hint || item.hint || item.label}
+                                  className={`w-full text-left px-2.5 py-2 rounded-lg border transition disabled:opacity-50 ${
+                                    selected
+                                      ? 'bg-amber-500/20 border-amber-500/50 text-amber-100'
+                                      : 'bg-slate-950/60 border-slate-700 text-slate-200 hover:border-cyan-500/40'
+                                  }`}
+                                >
+                                  <span className="block text-[11px] font-bold">
+                                    {selected ? '✓ ' : ''}
+                                    {item.label}
+                                    {item.groupLabel ? (
+                                      <span className="text-[9px] font-normal text-slate-500">
+                                        {' '}
+                                        · {item.groupLabel}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                  <span className="block text-[10px] text-slate-300 mt-0.5 leading-relaxed">
+                                    {item.question}
+                                  </span>
+                                  <span className="block text-[9px] text-slate-500 mt-0.5">
+                                    {selected
+                                      ? 'Отмечено — нажмите, чтобы снять'
+                                      : 'Нажмите, чтобы отметить исказитель в черновике'}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {suggestion.note && (
+                            <p className="text-[10px] text-slate-500 leading-relaxed">{suggestion.note}</p>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </>
               )}

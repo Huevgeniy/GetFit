@@ -14,9 +14,11 @@ import {
   Copy,
   FlaskConical,
   Info,
+  Layers,
   Link2,
   Plus,
   RefreshCw,
+  Repeat2,
   Search,
   Sliders,
   Sparkles,
@@ -47,24 +49,46 @@ import {
   EXPERIMENT_TEMPLATES,
   addDaysToKey,
   computeExperimentStats,
+  createExperimentFromIdea,
   createExperimentFromTemplate,
   daysBetweenKeys,
   defaultBaselineDays,
   isExperimentDay,
   newLabId,
 } from '../lib/labModel';
+import type { LabResearchIdea } from '../lib/labCatalog';
 import type { LabAiAction } from '../lib/labAi';
 import { useResearchLab } from '../hooks/useResearchLab';
 import { addBodyCustomMetric } from '../lib/bodyProgress';
 import { normalizeBodyProfile } from '../lib/bodyModel';
 import { LabBadge, formatLongDate, formatRuNumber, formatShortDate } from './lab/labUi';
 import { LabOverview, type LabTabId } from './lab/LabOverview';
+import { LabIdeasPanel } from './lab/LabIdeasPanel';
 import { LabAiComposer } from './lab/LabAiComposer';
-import { LabExperimentWizard } from './lab/LabExperimentWizard';
+import {
+  LabExperimentWizard,
+  type LabExperimentWizardMode,
+  type LabLinkedCycle,
+  type LabRepeatContext,
+} from './lab/LabExperimentWizard';
 import { LabCheckinModal, type LabCheckinSavePayload } from './lab/LabCheckinModal';
 import { LabMetrics } from './lab/LabMetrics';
 import { LabExperimentScreen } from './lab/LabExperimentScreen';
 import { LabLinks } from './lab/LabLinks';
+
+/** Запрос из «Циклов тренировок»: открыть в Лаборатории исследование цикла. */
+export interface ResearchLabCycleRequest {
+  cycle: {
+    id: string;
+    title: string;
+    type?: string;
+    startDate?: string;
+    endDate?: string;
+    goals?: string[];
+    notes?: string;
+  };
+  nonce: number;
+}
 
 export interface ResearchLabViewProps {
   user: UserProfile;
@@ -77,6 +101,8 @@ export interface ResearchLabViewProps {
   aiAvailable?: boolean;
   onUpdateUser?: (updated: Partial<UserProfile>) => void;
   onOpenProgress?: (target?: Omit<ProgressOpenTarget, 'nonce'>) => void;
+  /** Открыть мастер исследования выбранного цикла тренировок. */
+  cycleRequest?: ResearchLabCycleRequest | null;
 }
 
 type ToastTone = 'ok' | 'error' | 'info';
@@ -95,6 +121,33 @@ interface ApplyResult {
 interface WizardState {
   initial: Experiment | null;
   templateId?: string;
+  mode?: LabExperimentWizardMode;
+  repeatFrom?: Experiment | null;
+  repeatContext?: LabRepeatContext | null;
+  linkedCycle?: LabLinkedCycle | null;
+  prefill?: Experiment | null;
+}
+
+/** Собирает все попытки одной серии (по seriesId и связям repeatOf). */
+function collectSeriesAttempts(all: Experiment[], experiment: Experiment): Experiment[] {
+  const byId = new Map<string, Experiment>();
+  byId.set(experiment.id, experiment);
+  const seriesId = experiment.seriesId;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const item of all) {
+      if (!item || !item.id || byId.has(item.id)) continue;
+      const sameSeries = Boolean(seriesId && item.seriesId === seriesId);
+      const childOfKnown = Boolean(item.repeatOf && byId.has(item.repeatOf));
+      const parentOfKnown = Array.from(byId.values()).some((known) => known.repeatOf === item.id);
+      if (sameSeries || childOfKnown || parentOfKnown) {
+        byId.set(item.id, item);
+        changed = true;
+      }
+    }
+  }
+  return Array.from(byId.values());
 }
 
 type StatusFilter = 'all' | ExperimentStatus;
@@ -156,6 +209,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
   aiAvailable,
   onUpdateUser,
   onOpenProgress,
+  cycleRequest,
 }) => {
   const {
     experiments,
@@ -163,6 +217,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
     sync,
     refresh,
     createExperiment,
+    createExperimentBatch,
     upsertExperiment,
     deleteExperiment,
     duplicateExperiment,
@@ -286,11 +341,155 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
   };
 
   const openNewExperiment = (templateId?: string) => {
-    setWizard({ initial: null, templateId });
+    setWizard({ initial: null, templateId, mode: 'new' });
   };
 
   const openEditExperiment = (experiment: Experiment) => {
-    setWizard({ initial: experiment });
+    setWizard({ initial: experiment, mode: 'edit' });
+  };
+
+  const openRepeatWizard = (experiment: Experiment) => {
+    if (!experiment || !experiment.id) return;
+    const all = experimentsRef.current;
+    const seriesId = experiment.seriesId || newLabId('ser');
+    const probes = all.some((item) => item.id === experiment.id)
+      ? all.map((item) => (item.id === experiment.id ? { ...item, seriesId } : item))
+      : [...all, { ...experiment, seriesId }];
+    const siblings = collectSeriesAttempts(probes, { ...experiment, seriesId });
+    const maxAttempt = siblings.reduce((max, item) => {
+      const value = Number(item.attemptNumber);
+      return Number.isFinite(value) && value > max ? value : max;
+    }, 1);
+    const seriesTitle = experiment.seriesTitle || experiment.title;
+    setWizard({
+      initial: null,
+      mode: 'repeat',
+      repeatFrom: experiment,
+      repeatContext: {
+        seriesId,
+        seriesTitle,
+        attemptNumber: Math.max(maxAttempt + 1, 2),
+        sourceTitle: experiment.title,
+      },
+    });
+  };
+
+  const openIdeaWizard = (idea: LabResearchIdea) => {
+    const prefill = createExperimentFromIdea(idea, { today });
+    if (!prefill) {
+      notify('Не удалось подготовить исследование по выбранной теме.', 'error');
+      return;
+    }
+    setWizard({ initial: null, mode: 'idea', prefill });
+  };
+
+  const openCycleWizard = (cycleInput: LabLinkedCycle) => {
+    if (!cycleInput || !cycleInput.id) return;
+    const cycle: LabLinkedCycle = {
+      id: cycleInput.id,
+      title: cycleInput.title || 'Цикл тренировок',
+      type: cycleInput.type,
+      startDate: cycleInput.startDate,
+      endDate: cycleInput.endDate,
+      goals: Array.isArray(cycleInput.goals) ? cycleInput.goals : undefined,
+      notes: cycleInput.notes,
+    };
+    const all = experimentsRef.current;
+    const existing = all.find((item) => item && item.linkedCycleId === cycle.id);
+    if (existing) {
+      openExperiment(existing.id);
+      notify(`Исследование цикла «${cycle.title}» уже создано — открыли его.`, 'info');
+      return;
+    }
+    // Если в Лаборатории уже есть исследование прошлого цикла — предлагаем
+    // новую попытку серии с привязкой к новому циклу, чтобы сравнить циклы.
+    const isCycleResearch = (item: Experiment) =>
+      item.seriesTitle === 'Цикл тренировок → сила и восстановление' ||
+      (item.tags || []).includes('цикл') ||
+      (item.title || '').startsWith('Цикл «');
+    const prior = all
+      .filter((item) => item && item.id && isCycleResearch(item))
+      .sort(
+        (a, b) =>
+          String(b.startDate || '').localeCompare(String(a.startDate || '')) ||
+          String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')),
+      )[0];
+    if (prior) {
+      const seriesId = prior.seriesId || newLabId('ser');
+      const siblings = collectSeriesAttempts(all, { ...prior, seriesId });
+      const maxAttempt = siblings.reduce((max, item) => {
+        const value = Number(item.attemptNumber);
+        return Number.isFinite(value) && value > max ? value : max;
+      }, 1);
+      const seriesTitle =
+        prior.seriesTitle || 'Цикл тренировок → сила и восстановление';
+      setWizard({
+        initial: null,
+        mode: 'repeat',
+        repeatFrom: prior,
+        repeatContext: {
+          seriesId,
+          seriesTitle,
+          attemptNumber: Math.max(maxAttempt + 1, 2),
+          sourceTitle: prior.title,
+        },
+        linkedCycle: cycle,
+      });
+      notify(
+        `Новый цикл «${cycle.title}»: открыли повтор исследования прошлого цикла — попытка ${Math.max(maxAttempt + 1, 2)}.`,
+        'info',
+      );
+      return;
+    }
+    setWizard({
+      initial: null,
+      mode: 'cycle',
+      templateId: 'tpl_training_cycle',
+      linkedCycle: cycle,
+    });
+  };
+
+  const lastCycleNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!cycleRequest || !cycleRequest.cycle || !cycleRequest.cycle.id) return;
+    const nonce = Number(cycleRequest.nonce) || 0;
+    if (lastCycleNonceRef.current === nonce) return;
+    lastCycleNonceRef.current = nonce;
+    openCycleWizard(cycleRequest.cycle);
+    // openCycleWizard намеренно не в зависимостях: реагируем на новый nonce запроса.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cycleRequest]);
+
+  const handleCreateBatch = async (ideas: LabResearchIdea[], bundleTitle?: string) => {
+    const list = (Array.isArray(ideas) ? ideas : []).slice(0, 8);
+    const drafts: Partial<Experiment>[] = [];
+    for (const idea of list) {
+      if (!idea || typeof idea !== 'object') continue;
+      const created = createExperimentFromIdea(idea, { today });
+      if (created) drafts.push({ ...created, status: 'active' });
+    }
+    if (!drafts.length) {
+      notify('Не удалось подготовить исследования по выбранным темам.', 'error');
+      throw new Error('Не удалось подготовить исследования по выбранным темам.');
+    }
+    const title =
+      String(bundleTitle || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 140) || `Пакет: ${drafts.length} исследований`;
+    const saved = await createExperimentBatch(drafts, title);
+    if (!saved.length) {
+      notify('Не удалось запустить пакет исследований.', 'error');
+      throw new Error('Не удалось запустить пакет исследований.');
+    }
+    setTab('experiments');
+    setActiveExperimentId(saved[0].id);
+    notify(
+      saved.length < drafts.length
+        ? `Запущено исследований: ${saved.length} из ${drafts.length} (пакет «${title}»).`
+        : `Запущен пакет «${title}»: исследований — ${saved.length}.`,
+      'ok',
+    );
   };
 
   const openCheckin = (experimentIds: string[], date?: string) => {
@@ -316,10 +515,49 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
   };
 
   const handleWizardSubmit = async (experiment: Experiment) => {
+    const wizardState = wizard;
     const exists = experimentsRef.current.some((item) => item.id === experiment.id);
+    const isRepeatCreation = !exists && wizardState?.mode === 'repeat' && Boolean(wizardState.repeatFrom);
+    let target = experiment;
+
+    if (isRepeatCreation && wizardState?.repeatFrom) {
+      const source =
+        experimentsRef.current.find((item) => item.id === wizardState.repeatFrom!.id) ||
+        wizardState.repeatFrom;
+      const seriesId =
+        target.seriesId || wizardState.repeatContext?.seriesId || source.seriesId || newLabId('ser');
+      const seriesTitle =
+        target.seriesTitle ||
+        wizardState.repeatContext?.seriesTitle ||
+        source.seriesTitle ||
+        source.title;
+      target = {
+        ...target,
+        seriesId,
+        seriesTitle,
+        repeatOf: source.id,
+        attemptNumber: target.attemptNumber || 2,
+      };
+      const sourceAttempt = Number(source.attemptNumber);
+      const sourceTagged =
+        source.seriesId === seriesId &&
+        source.seriesTitle === seriesTitle &&
+        Number.isFinite(sourceAttempt) &&
+        sourceAttempt >= 1;
+      if (!sourceTagged) {
+        // Исходник становится первой попыткой серии — фиксируем это до создания повтора.
+        await upsertExperiment({
+          ...source,
+          seriesId,
+          seriesTitle,
+          attemptNumber: Number.isFinite(sourceAttempt) && sourceAttempt >= 1 ? Math.floor(sourceAttempt) : 1,
+        });
+      }
+    }
+
     let saved: Experiment | null = null;
     try {
-      saved = exists ? await upsertExperiment(experiment) : await createExperiment(experiment);
+      saved = exists ? await upsertExperiment(target) : await createExperiment(target);
     } catch (err: any) {
       notify(err?.message || 'Не удалось сохранить исследование.', 'error');
       throw err;
@@ -335,9 +573,11 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
     notify(
       exists
         ? 'Изменения сохранены.'
-        : saved.status === 'active'
-          ? 'Исследование создано и запущено.'
-          : 'Черновик исследования сохранён.',
+        : isRepeatCreation
+          ? `Запущена попытка${saved.attemptNumber ? ` ${saved.attemptNumber}` : ''} серии «${saved.seriesTitle || saved.title}».`
+          : saved.status === 'active'
+            ? 'Исследование создано и запущено.'
+            : 'Черновик исследования сохранён.',
       'ok',
     );
   };
@@ -351,6 +591,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
         independentValues: payload.independentValues || {},
         ...(payload.notes ? { notes: payload.notes } : {}),
         ...(payload.sources ? { sources: payload.sources } : {}),
+        confounders: Array.isArray(payload.confounders) ? payload.confounders : [],
       },
       { merge: false },
     );
@@ -416,7 +657,10 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
    * комментирует готовые числа. Сохраняем вывод с провайдером, датой и
    * версией данных; при изменении данных экран покажет, что разбор устарел.
    */
-  const analyzeExperiment = async (experimentId: string): Promise<ApplyResult> => {
+  const analyzeExperiment = async (
+    experimentId: string,
+    options: { kind?: 'experiment' | 'series' } = {},
+  ): Promise<ApplyResult> => {
     const current = experimentsRef.current.find((item) => item.id === experimentId);
     if (!current) {
       return { ok: false, message: 'Исследование не найдено — возможно, оно уже удалено.' };
@@ -424,12 +668,27 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
     if (analyzingId) {
       return { ok: false, message: 'Дождитесь окончания текущего разбора.' };
     }
+    const wantSeries = options.kind === 'series';
+    const seriesAttempts = wantSeries
+      ? collectSeriesAttempts(experimentsRef.current, current)
+      : [];
     setAnalyzingId(experimentId);
     try {
       const res = await apiFetch('/api/ai/experiment-analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ experiment: current, userProfile: userRef.current }),
+        body: JSON.stringify({
+          experiment: current,
+          userProfile: userRef.current,
+          ...(wantSeries
+            ? {
+                kind: 'series',
+                seriesAttempts,
+                ...(current.seriesId ? { seriesId: current.seriesId } : {}),
+                today,
+              }
+            : {}),
+        }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
@@ -458,6 +717,8 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
           : new Date().toISOString();
       const provider =
         typeof data?.aiProvider === 'string' && data.aiProvider ? data.aiProvider : 'heuristic';
+      const conclusionKind: 'experiment' | 'series' =
+        data?.kind === 'series' ? 'series' : 'experiment';
       const conclusion: ExperimentAiConclusion = {
         id: newLabId('ai'),
         summary: summary || statsText,
@@ -468,6 +729,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
         provider,
         calculatedAt,
         dataVersion: typeof data?.dataVersion === 'string' ? data.dataVersion : undefined,
+        kind: conclusionKind,
         ...(verdict ? { verdict } : {}),
         ...(Array.isArray(warnings) && warnings.length ? { warnings } : {}),
         ...(typeof data?.correlationDetected === 'boolean'
@@ -488,10 +750,15 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
       const saved = await upsertExperiment(next);
       if (!saved) throw new Error('Не удалось сохранить разбор в исследовании.');
 
+      const isSeriesConclusion = conclusionKind === 'series';
       const message =
         provider !== 'heuristic'
-          ? 'ИИ-разбор сохранён в исследовании.'
-          : 'Разбор по реальным данным сохранён: ИИ-провайдер не ответил, показана детерминированная статистика.';
+          ? isSeriesConclusion
+            ? 'ИИ-сравнение попыток сохранено в исследовании.'
+            : 'ИИ-разбор сохранён в исследовании.'
+          : isSeriesConclusion
+            ? 'Сравнение попыток по реальным данным сохранено: ИИ-провайдер не ответил, показана детерминированная статистика.'
+            : 'Разбор по реальным данным сохранён: ИИ-провайдер не ответил, показана детерминированная статистика.';
       notify(message, 'ok');
       return { ok: true, experimentId, message };
     } catch (err: any) {
@@ -514,13 +781,18 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
 
     if (action.type === 'create_experiment') {
       const draft = action.experiment as unknown as Partial<Experiment>;
+      const bundleId = draft.bundleId || (draft.bundleTitle ? newLabId('bnd') : undefined);
       const saved = await createExperiment({
         ...draft,
+        ...(bundleId ? { bundleId } : {}),
         id: undefined,
         createdAt: undefined,
         updatedAt: undefined,
         completedAt: undefined,
         archivedAt: undefined,
+        baselineValue: undefined,
+        aiConclusion: null,
+        aiConclusions: undefined,
         dailyLogs: {},
         reminders: { enabled: true, time: '20:00' },
         phases: undefined,
@@ -530,7 +802,9 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
       return {
         ok: true,
         experimentId: saved.id,
-        message: `Создано исследование «${saved.title}»${saved.status === 'draft' ? ' (черновик)' : ''}.`,
+        message: `Создано исследование «${saved.title}»${saved.status === 'draft' ? ' (черновик)' : ''}${
+          saved.bundleTitle ? ` в пакете «${saved.bundleTitle}»` : ''
+        }.`,
       };
     }
 
@@ -617,16 +891,19 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
         const key = metric.id || metric.name;
         if (Object.prototype.hasOwnProperty.call(independentValues, key)) sources[key] = 'ai';
       }
+      const confounders = Array.isArray(action.confounders) ? action.confounders : [];
       const log: Partial<ExperimentDailyLog> = {
         ...(action.dependentValue !== undefined ? { dependentValue: action.dependentValue } : {}),
         independentValues,
         ...(action.notes ? { notes: action.notes } : {}),
         ...(Object.keys(sources).length ? { sources } : {}),
+        ...(confounders.length ? { confounders } : {}),
       };
       if (
         log.dependentValue === undefined &&
         !Object.keys(independentValues).length &&
-        !log.notes
+        !log.notes &&
+        !confounders.length
       ) {
         return { ok: false, message: 'В действии нет ни одного значения для замера.' };
       }
@@ -745,6 +1022,11 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
     }
   }, [activeExperimentId, activeExperiment]);
 
+  const activeSeriesAttempts = useMemo(
+    () => (activeExperiment ? collectSeriesAttempts(safeExperiments, activeExperiment) : []),
+    [activeExperiment, safeExperiments],
+  );
+
   const checkinExperiments = useMemo(() => {
     if (!checkin) return [];
     return checkin.ids
@@ -851,6 +1133,10 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
           onDelete={(experiment) => void handleDeleteExperiment(experiment)}
           onDeleteLog={(experimentId, date) => void handleDeleteFinalLog(experimentId, date)}
           onAnalyze={(experiment) => void analyzeExperiment(experiment.id)}
+          seriesAttempts={activeSeriesAttempts}
+          onRepeat={(experiment) => openRepeatWizard(experiment)}
+          onOpenAttempt={(experimentId) => openExperiment(experimentId)}
+          onAnalyzeSeries={(experiment) => void analyzeExperiment(experiment.id, { kind: 'series' })}
           onOpenProgress={progressOpener}
           onNotify={notify}
         />
@@ -867,6 +1153,15 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
             onCheckin={(ids, date) => openCheckin(ids, date || today)}
             onOpenExperiment={openExperiment}
             onGoTab={switchTab}
+          />
+          <LabIdeasPanel
+            user={safeUser}
+            labData={labData}
+            today={today}
+            aiAvailable={aiReady}
+            onLaunchSelected={handleCreateBatch}
+            onConfigureIdea={openIdeaWizard}
+            onNotify={notify}
           />
           <LabAiComposer
             user={safeUser}
@@ -1063,6 +1358,25 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
                           <LabBadge tone="violet">
                             {EXPERIMENT_DESIGN_LABELS[experiment.design || 'continuous']}
                           </LabBadge>
+                          {experiment.bundleTitle && (
+                            <LabBadge tone="slate">
+                              <Layers className="w-2.5 h-2.5" />
+                              Пакет: {experiment.bundleTitle}
+                            </LabBadge>
+                          )}
+                          {(experiment.seriesTitle || experiment.seriesId || experiment.repeatOf) && (
+                            <LabBadge tone="violet">
+                              <Repeat2 className="w-2.5 h-2.5" />
+                              {experiment.seriesTitle || 'Серия'}
+                              {experiment.attemptNumber ? ` · попытка ${experiment.attemptNumber}` : ''}
+                            </LabBadge>
+                          )}
+                          {experiment.linkedCycleId && (
+                            <LabBadge tone="emerald">
+                              <Layers className="w-2.5 h-2.5" />
+                              Цикл: {experiment.linkedCycleId}
+                            </LabBadge>
+                          )}
                           {stats.insufficientData && (
                             <LabBadge tone="amber">данных пока мало</LabBadge>
                           )}
@@ -1179,6 +1493,15 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
                       </button>
                       <button
                         type="button"
+                        onClick={() => openRepeatWizard(experiment)}
+                        aria-label={`Повторить исследование «${experiment.title}»`}
+                        title="Повторить (новая попытка серии с изменяемым протоколом)"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-violet-300 hover:bg-slate-800 transition"
+                      >
+                        <Repeat2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => void handleDuplicate(experiment.id)}
                         aria-label={`Дублировать исследование «${experiment.title}»`}
                         title="Дублировать (копия откроется черновиком)"
@@ -1219,12 +1542,24 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
         </div>
       )}
 
-      {/* Мастер создания/редактирования */}
+      {/* Мастер создания/редактирования/повтора/цикла/темы */}
       {wizard && (
         <LabExperimentWizard
-          key={wizard.initial?.id || wizard.templateId || 'new'}
+          key={
+            wizard.initial?.id ||
+            (wizard.repeatFrom ? `repeat:${wizard.repeatFrom.id}` : '') ||
+            (wizard.prefill ? `idea:${wizard.prefill.id}` : '') ||
+            (wizard.linkedCycle ? `cycle:${wizard.linkedCycle.id}` : '') ||
+            wizard.templateId ||
+            'new'
+          }
           initial={wizard.initial}
           initialTemplateId={wizard.templateId}
+          repeatFrom={wizard.repeatFrom}
+          repeatContext={wizard.repeatContext}
+          linkedCycle={wizard.linkedCycle}
+          prefill={wizard.prefill}
+          mode={wizard.mode}
           today={today}
           labData={labData}
           onClose={closeWizard}

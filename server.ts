@@ -79,7 +79,10 @@ import {
   EXPERIMENT_AI_DISCLAIMER,
   buildHonestExperimentConclusion,
   computeExperimentStats,
+  computeSeriesComparison,
+  describeSeriesForAi,
   describeStatsForAi,
+  isDayKey,
   labDataVersion,
   normalizeCustomMetric,
   normalizeExperiment,
@@ -90,6 +93,19 @@ import {
   parseLabAiResponse,
   sanitizeLabAiActions,
 } from './src/lib/labAi.ts';
+import type { Experiment } from './src/types.ts';
+import {
+  LAB_CONFOUNDERS,
+  LAB_IDEA_CATEGORY_LABELS,
+  LAB_IDEAS_NOTE,
+  LAB_RESEARCH_IDEAS,
+  findConfoundersInText,
+  findLabResearchIdea,
+  getLabConfounder,
+  isKnownConfounderId,
+  normalizeConfounders,
+  suggestIdeasByInterests,
+} from './src/lib/labCatalog.ts';
 import {
   buildDailyPreview,
   clearPendingActions,
@@ -3062,6 +3078,31 @@ app.delete('/api/experiments/:id', async (req, res) => {
  * комментирует готовые числа. Если модели нет — возвращаем честный
  * статистический вывод без выдуманного «+4,2%».
  */
+/** Детерминированная сводка сравнения попыток: только факты и гипотезы-вопросы. */
+function buildHonestSeriesSummary(comparison: ReturnType<typeof computeSeriesComparison>): string {
+  if (!comparison || comparison.attempts.length < 2) {
+    return 'Для сравнения попыток нужно минимум две попытки серии — данных пока мало.';
+  }
+  const fmt = (value: number | null | undefined) =>
+    value === null || value === undefined || !Number.isFinite(value) ? '—' : String(value).replace('.', ',');
+  const parts = comparison.attempts.map(
+    (attempt) =>
+      `попытка ${attempt.attemptNumber}: среднее ${fmt(attempt.outcomeMean)} ${attempt.outcomeUnit} (n=${attempt.outcomeN})`,
+  );
+  const deltas = comparison.deltas.map((delta) => {
+    const unit = comparison.attempts.find((attempt) => attempt.id === delta.toId)?.outcomeUnit || '';
+    const meanDelta =
+      delta.outcomeMeanDelta === null
+        ? '—'
+        : `${delta.outcomeMeanDelta > 0 ? '+' : ''}${fmt(delta.outcomeMeanDelta)} ${unit}`.trim();
+    return `разница ${delta.fromAttemptNumber}→${delta.toAttemptNumber}: среднее ${meanDelta}, замеров ${delta.outcomeNDelta >= 0 ? '+' : ''}${delta.outcomeNDelta}${delta.protocolChanged ? ', протокол менялся' : ''}`;
+  });
+  const changes = comparison.protocolChanges.length
+    ? ` Изменения протокола: ${comparison.protocolChanges.map((change) => change.summary).join(' ')}`
+    : '';
+  return `Сравнение попыток (${comparison.attempts.length}): ${parts.join('; ')}. ${deltas.join('; ')}.${changes} Описательное сравнение и гипотезы для проверки, а не доказательство причин.`;
+}
+
 app.post('/api/ai/experiment-analyze', async (req, res) => {
   try {
     const rawExperiment = req.body?.experiment;
@@ -3074,12 +3115,57 @@ app.post('/api/ai/experiment-analyze', async (req, res) => {
       return res.status(413).json({ error: 'too_large', message: 'Слишком много данных для разбора.' });
     }
 
-    const stats = computeExperimentStats(experiment);
+    const today = isDayKey(req.body?.today) ? String(req.body.today) : undefined;
+    const rawSeriesAttempts: any[] = Array.isArray(req.body?.seriesAttempts)
+      ? req.body.seriesAttempts
+      : Array.isArray(req.body?.series)
+        ? req.body.series
+        : [];
+    const requestedSeriesId =
+      typeof req.body?.seriesId === 'string' && req.body.seriesId.trim()
+        ? req.body.seriesId.trim().slice(0, 80)
+        : undefined;
+    const seriesRequested =
+      req.body?.kind === 'series' || rawSeriesAttempts.length > 0 || Boolean(requestedSeriesId);
+    const kind: 'experiment' | 'series' = seriesRequested ? 'series' : 'experiment';
+
+    let seriesComparison: ReturnType<typeof computeSeriesComparison> | undefined;
+    if (seriesRequested) {
+      const pool: Experiment[] = [experiment];
+      const seenAttempts = new Set<string>([experiment.id]);
+      for (const raw of rawSeriesAttempts.slice(0, 20)) {
+        if (!raw || typeof raw !== 'object') continue;
+        const item = normalizeExperiment(raw, { today });
+        if (!item || seenAttempts.has(item.id)) continue;
+        if (JSON.stringify(item).length > 600_000) continue;
+        seenAttempts.add(item.id);
+        pool.push(item);
+      }
+      const seriesId = experiment.seriesId || pool.find((item) => item.seriesId)?.seriesId || requestedSeriesId;
+      // Если серия известна, сравниваем только попытки этой серии (и прямую связь
+      // repeatOf), чтобы чужие исследования не попадали в сравнение.
+      let comparisonPool = pool;
+      if (seriesId) {
+        const matching = pool.filter(
+          (item) =>
+            item.id === experiment.id ||
+            item.seriesId === seriesId ||
+            item.repeatOf === experiment.id ||
+            item.id === experiment.repeatOf,
+        );
+        if (matching.length > 1) comparisonPool = matching;
+      }
+      seriesComparison = computeSeriesComparison(comparisonPool, { seriesId, today });
+    }
+
+    const stats = computeExperimentStats(experiment, { today });
     const honest = buildHonestExperimentConclusion(stats);
+    const seriesHonest = seriesComparison ? buildHonestSeriesSummary(seriesComparison) : '';
+    const seriesBrief = seriesComparison ? describeSeriesForAi(seriesComparison) : '';
     const calculatedAt = new Date().toISOString();
     const dataVersion = labDataVersion(experiment);
     let aiAvailable = false;
-    let summary = honest.summary;
+    let summary = seriesHonest ? `${honest.summary} ${seriesHonest}`.trim() : honest.summary;
     let recommendations = honest.recommendations;
     let verdict = honest.verdict;
     let provider: string = 'heuristic';
@@ -3094,32 +3180,46 @@ app.post('/api/ai/experiment-analyze', async (req, res) => {
         recommendations,
         aiProvider: provider,
         aiAvailable: false,
+        kind,
         stats,
+        ...(seriesComparison ? { seriesComparison } : {}),
         dataVersion,
         calculatedAt,
         disclaimer: EXPERIMENT_AI_DISCLAIMER,
-        warnings: stats.warnings,
+        warnings: [
+          ...stats.warnings,
+          ...(seriesComparison ? seriesComparison.warnings : []),
+        ],
       });
     }
 
     const aiResult = await callUnifiedAI({
-      systemInstruction: `Ты — спортивный методист GetFit. Тебе дают УЖЕ ПОСЧИТАННУЮ статистику личного N=1-исследования.
+      systemInstruction: `Ты — спортивный методист GetFit. Тебе дают УЖЕ ПОСЧИТАННУЮ статистику личного N=1-исследования.${
+        seriesComparison
+          ? '\nТебе также дают детерминированное сравнение попыток одной серии: изменения среднего, числа замеров, длительности, протокола и исказители. Не приписывай причину вмешательству — это гипотезы для проверки.'
+          : ''
+      }
 Твоя задача — только объяснить её простым языком и дать осторожные рекомендации.
 
 ЖЁСТКИЕ ПРАВИЛА:
 1. Не придумывай новые цифры, проценты, p-value, корреляции и «доказательства».
 2. Не утверждай, что гипотеза «доказана»: максимум «данные согласуются» или «данных пока мало».
-3. Если в статистике написано «данных пока мало» — verdict = "insufficient", никаких выводов об эффекте.
+3. Если в статистике или сравнении написано «данных пока мало» — verdict = "insufficient", никаких выводов об эффекте.
 4. Не давай медицинских назначений.
 5. Пиши по-русски, 2–4 предложения в summary и 2–3 короткие рекомендации.
+6. Учитывай исказители, расчёт «без явных исказителей» и изменения протокола между попытками.
 
 Верни строго JSON:
 {"summary":"...","verdict":"supports|against|unclear|insufficient","recommendations":"..."}`,
       prompt: `Статистика эксперимента:
 ${describeStatsForAi(stats)}
-
+${
+  seriesComparison
+    ? `\nСравнение попыток серии (используй эти факты для сравнения и гипотез-вопросов):\n${seriesBrief}\nЧастый вывод сравнения: ${seriesHonest}\n`
+    : ''
+}
 Честный вывод без ИИ (можно переформулировать, но не менять смысл и цифры):
-${honest.summary}
+${summary}
 
 Что показали замеры:
 ${honest.statsText}`,
@@ -3136,9 +3236,9 @@ ${honest.statsText}`,
         const candidateSummary = String(parsed.summary || '').trim().slice(0, 2000);
         const candidateRecommendations = String(parsed.recommendations || '').trim().slice(0, 2000);
         // Защита от выдуманных чисел и «доказанности»: каждое число должно быть
-        // в детерминированной статистике, а громкие утверждения о доказанности
-        // не принимаются — тогда остаётся честный текст без ИИ.
-        const groundedRef = `${describeStatsForAi(stats)} ${honest.summary} ${honest.statsText}`;
+        // в детерминированной статистике (и сравнении серии), а громкие
+        // утверждения о доказанности не принимаются — тогда остаётся честный текст без ИИ.
+        const groundedRef = `${describeStatsForAi(stats)} ${honest.summary} ${honest.statsText} ${seriesBrief} ${seriesHonest}`;
         const groundedRecommendationsRef = `${groundedRef} ${honest.recommendations}`;
         if (
           candidateSummary &&
@@ -3155,7 +3255,7 @@ ${honest.statsText}`,
           recommendations = candidateRecommendations;
         }
         const allowedVerdicts = new Set(['supports', 'against', 'unclear', 'insufficient']);
-        if (stats.insufficientData) verdict = 'insufficient';
+        if (stats.insufficientData || seriesComparison?.insufficient) verdict = 'insufficient';
         else if (allowedVerdicts.has(String(parsed.verdict))) verdict = parsed.verdict;
       }
     }
@@ -3169,11 +3269,13 @@ ${honest.statsText}`,
       recommendations,
       aiProvider: provider,
       aiAvailable,
+      kind,
       stats,
+      ...(seriesComparison ? { seriesComparison } : {}),
       dataVersion,
       calculatedAt,
       disclaimer: EXPERIMENT_AI_DISCLAIMER,
-      warnings: stats.warnings,
+      warnings: [...stats.warnings, ...(seriesComparison ? seriesComparison.warnings : [])],
     });
   } catch (err: any) {
     console.error('Experiment analyze error:', err);
@@ -3246,9 +3348,18 @@ app.post('/api/ai/lab', async (req, res) => {
       const rank = (status: string) => (status === 'active' ? 0 : status === 'draft' ? 1 : status === 'paused' ? 2 : 3);
       return rank(a.status) - rank(b.status) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
     });
-    const relevant = sortedExperiments.slice(0, 8);
     // Все id доступны для действий (санитизация принимает их из experiments),
-    // поэтому перечисляем весь список, а подробную статистику даём по основным.
+    // поэтому перечисляем весь список, а подробную статистику даём по всем
+    // активным исследованиям (и далее по остальным, всего до 12).
+    const activeExperiments = sortedExperiments.filter((experiment) => experiment.status === 'active');
+    const relevant: typeof sortedExperiments = [];
+    const relevantIds = new Set<string>();
+    for (const experiment of [...activeExperiments, ...sortedExperiments]) {
+      if (relevant.length >= 12) break;
+      if (relevantIds.has(experiment.id)) continue;
+      relevantIds.add(experiment.id);
+      relevant.push(experiment);
+    }
     const experimentIndex = sortedExperiments
       .map((experiment) => `- ${experiment.id} — «${experiment.title}» (${experiment.status})`)
       .join('\n');
@@ -3256,10 +3367,23 @@ app.post('/api/ai/lab', async (req, res) => {
     const experimentBriefs = relevant
       .map((experiment) => {
         const stats = computeExperimentStats(experiment, { today });
+        const meta: string[] = [];
+        if (experiment.bundleTitle || experiment.bundleId) {
+          meta.push(`пакет: ${experiment.bundleTitle || experiment.bundleId}`);
+        }
+        if (experiment.seriesTitle || experiment.seriesId) {
+          meta.push(
+            `серия: ${experiment.seriesTitle || experiment.seriesId}${experiment.attemptNumber ? `, попытка ${experiment.attemptNumber}` : ''}`,
+          );
+        }
+        if (experiment.repeatOf) meta.push(`повтор: ${experiment.repeatOf}`);
+        if (experiment.changeNote) meta.push(`изменение протокола: ${experiment.changeNote}`);
+        if (experiment.linkedCycleId) meta.push(`цикл: ${experiment.linkedCycleId}`);
         return [
           `id=${experiment.id}; статус=${experiment.status}; дизайн=${experiment.design}; «${experiment.title}»`,
+          ...(meta.length ? [meta.join('; ')] : []),
           `результат: ${experiment.dependentMetric?.name} (${experiment.dependentMetric?.unit || 'ед.'}), факторов: ${(experiment.independentMetrics || []).length}`,
-          describeStatsForAi(stats).split('\n').slice(1, 6).join('\n'),
+          describeStatsForAi(stats),
         ].join('\n');
       })
       .join('\n---\n');
@@ -3276,6 +3400,22 @@ app.post('/api/ai/lab', async (req, res) => {
       : 'своих показателей пока нет';
 
     const sourcesSummary = String(body.sourcesSummary || '').slice(0, 4000);
+    const bundleTitle = String(body.bundleTitle || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+    const ideaHints = (Array.isArray(body.ideas) ? body.ideas.slice(0, 8) : [])
+      .map((item: any) => {
+        const rawId = typeof item === 'string' ? item.trim() : String(item?.id || '').trim();
+        const known = findLabResearchIdea(rawId);
+        if (known) {
+          return `${known.id} — «${known.title}» (${LAB_IDEA_CATEGORY_LABELS[known.category] || known.category}, ${known.predictabilityLabel}; дизайн ${known.suggestedDesign}, ${known.durationDays} дн.)`;
+        }
+        const fallback = typeof item === 'string' ? item : String(item?.title || '');
+        return fallback.replace(/\s+/g, ' ').trim().slice(0, 140);
+      })
+      .filter(Boolean);
+    const confounderReference = LAB_CONFOUNDERS.map((item) => `${item.id} — ${item.label}`).join('; ');
+    const catalogReference = LAB_RESEARCH_IDEAS.map(
+      (idea) => `- ${idea.id} — «${idea.title}» (${LAB_IDEA_CATEGORY_LABELS[idea.category] || idea.category})`,
+    ).join('\n');
     const prompt = `Сегодня: ${today || new Date().toISOString().slice(0, 10)}
 
 Доступные источники данных приложения (используй их sourceId, если подходят):
@@ -3287,15 +3427,26 @@ ${metricBrief}
 Существующие исследования (id можно использовать только из этого списка):
 ${experimentIndex || 'исследований пока нет'}
 
-Подробная статистика по основным исследованиям:
+Подробная статистика по активным и основным исследованиям (включая пакеты, серии и исказители):
 ${experimentBriefs || 'данных пока нет'}
+
+Справочник исказителей для confounders (только эти id):
+${confounderReference}
+
+Каталог тем «Что проверить?» (для идей и пакетного запуска):
+${catalogReference}
+${bundleTitle ? `\nПользователь задал общее название пакета: «${bundleTitle}». Используй его в bundleTitle у всех create_experiment этого пакета.` : ''}${
+      ideaHints.length
+        ? `\nПользователь выбрал темы из каталога (по одному create_experiment на тему с общим bundleTitle):\n${ideaHints.map((idea) => `- ${idea}`).join('\n')}`
+        : ''
+    }
 
 Сообщение пользователя:
 """
 ${message}
 """
 
-Верни строго JSON по схеме. Если данных для действия не хватает — задай один уточняющий вопрос. Не выдумывай значения замеров.`;
+Верни строго JSON по схеме. Если данных для действия не хватает — задай один уточняющий вопрос. Не выдумывай значения замеров, исказители и id.`;
 
     const aiResult = await callUnifiedAI({
       systemInstruction: LAB_AI_SYSTEM_INSTRUCTION,
@@ -3336,6 +3487,426 @@ ${message}
   } catch (err: any) {
     console.error('Lab AI error:', err?.message || err);
     res.status(500).json({ error: 'lab_ai_failed', message: 'Не удалось получить ответ ИИ-исследователя.' });
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* Лаборатория: темы «Что проверить?» и подсказки исказителей          */
+/* ------------------------------------------------------------------ */
+
+function labIdeaReference(idea: any): string {
+  return [
+    idea.title,
+    LAB_IDEA_CATEGORY_LABELS[idea.category] || idea.category || '',
+    idea.summary,
+    idea.why,
+    idea.whatToMeasure,
+    idea.predictabilityLabel || '',
+    ...(Array.isArray(idea.keywords) ? idea.keywords : []),
+    String(idea.durationDays ?? ''),
+  ].join(' ');
+}
+
+/** Переформулировка темы не должна добавлять ссылки, проценты, цифры и «доказанность». */
+function labIdeaTextAllowed(text: string, reference: string): boolean {
+  if (!text) return false;
+  if (/https?:\/\/|www\.|pubmed|\bdoi\b/i.test(text)) return false;
+  if (/%/.test(text) && !/%/.test(reference)) return false;
+  if (containsUnprovenClaim(text)) return false;
+  return numbersAreGrounded(text, reference);
+}
+
+const LAB_IDEAS_AI_INSTRUCTION = `Ты — редактор тем для личных N=1-наблюдений в GetFit.
+Тебе дают интересы пользователя и уже подобранные карточки тем из каталога. Можешь мягко переформулировать title, summary, why и whatToMeasure для этих же тем, чтобы они лучше отвечали интересам пользователя.
+
+ЖЁСТКИЕ ПРАВИЛА:
+1. Используй только id из переданных карточек; не придумывай новые темы и id.
+2. Не добавляй ссылки, названия статей, PMID, DOI, проценты, выдуманные цифры и слова «доказано», «гарантированно», «100%».
+3. Не обещай эффект: только что можно проверить на себе и от чего может зависеть результат.
+4. whatToMeasure — какие реальные показатели измерять (сон, шаги, вес, 1ПМ, самочувствие по шкале и т.п.).
+5. Пиши по-русски, кратко: title до 90 символов, summary и why до 240, whatToMeasure до 200.
+
+Верни строго JSON:
+{"ideas":[{"id":"idea_...","title":"...","summary":"...","why":"...","whatToMeasure":"..."}]}`;
+
+const LAB_IDEAS_INTERESTS_LIMIT = 2000;
+
+app.post('/api/ai/lab/ideas', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const rawInterests = body.interests;
+    const interestParts: string[] = Array.isArray(rawInterests)
+      ? rawInterests.map((item: any) => String(item ?? '').trim()).filter(Boolean)
+      : String(rawInterests ?? '')
+          .split(/[\n;,]+/)
+          .map((item) => item.trim())
+          .filter(Boolean);
+    const interestsText = interestParts.join(', ').replace(/\s+/g, ' ').trim();
+    if (!interestsText) {
+      return res.status(400).json({
+        error: 'interests_required',
+        message: 'Напишите, что вам интересно проверить: сон, сила, питание, восстановление…',
+      });
+    }
+    if (interestsText.length > LAB_IDEAS_INTERESTS_LIMIT) {
+      return res.status(413).json({
+        error: 'interests_too_long',
+        message: 'Слишком длинный список интересов — сократите до 2000 символов.',
+      });
+    }
+
+    const rawLimit = Number(body.limit);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(8, Math.round(rawLimit))) : 8;
+    const baseIdeas = suggestIdeasByInterests(interestsText, limit);
+    const interests = Array.isArray(rawInterests)
+      ? interestParts.map((item) => item.slice(0, 200)).slice(0, 12)
+      : interestsText.slice(0, LAB_IDEAS_INTERESTS_LIMIT);
+    const ideas = baseIdeas.map((item) => ({
+      id: item.id,
+      title: item.title,
+      category: item.category,
+      categoryLabel: LAB_IDEA_CATEGORY_LABELS[item.category] || item.category,
+      summary: item.summary,
+      why: item.why,
+      whatToMeasure: item.whatToMeasure,
+      predictability: item.predictability,
+      predictabilityLabel: item.predictabilityLabel,
+      suggestedDesign: item.suggestedDesign,
+      durationDays: item.durationDays,
+      ...(item.baselineDays !== undefined ? { baselineDays: item.baselineDays } : {}),
+    }));
+
+    let aiAvailable = false;
+    let aiProvider = 'catalog';
+    let aiResult: { text?: string | null; provider?: string } | null = null;
+    try {
+      aiResult = await callUnifiedAI({
+        systemInstruction: LAB_IDEAS_AI_INSTRUCTION,
+        prompt: `Интересы пользователя:
+"""${interestsText.slice(0, LAB_IDEAS_INTERESTS_LIMIT)}"""
+
+Карточки из каталога (переформулируй только их, id сохрани):
+${baseIdeas
+  .map((item) =>
+    JSON.stringify({
+      id: item.id,
+      title: item.title,
+      category: item.category,
+      summary: item.summary,
+      why: item.why,
+      whatToMeasure: item.whatToMeasure,
+      predictabilityLabel: item.predictabilityLabel,
+    }),
+  )
+  .join('\n')}
+
+Верни JSON { "ideas": [ { "id", "title", "summary", "why", "whatToMeasure" } ] } только по этим id.`,
+        isJson: true,
+        temperature: 0.3,
+        userProfile: body.userProfile,
+      });
+    } catch (err: any) {
+      console.warn('Lab ideas AI unavailable:', err?.message || err);
+    }
+
+    if (aiResult?.text) {
+      const parsed = parseJsonLoose(aiResult.text);
+      const rawIdeas = Array.isArray(parsed?.ideas) ? parsed.ideas.slice(0, baseIdeas.length) : [];
+      const rewrites = new Map<string, Record<string, string>>();
+      for (const candidate of rawIdeas) {
+        if (!candidate || typeof candidate !== 'object') continue;
+        const id = typeof candidate.id === 'string' ? candidate.id.trim() : '';
+        if (!id || rewrites.has(id)) continue;
+        const base = baseIdeas.find((item) => item.id === id);
+        if (!base) continue;
+        const reference = labIdeaReference(base);
+        const pick = (value: unknown, max: number): string | undefined => {
+          const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+          if (!text || text.length > max + 80) return undefined;
+          const clipped = text.slice(0, max);
+          return labIdeaTextAllowed(clipped, reference) ? clipped : undefined;
+        };
+        const title = pick(candidate.title, 120);
+        const summary = pick(candidate.summary, 320);
+        const why = pick(candidate.why, 320);
+        const whatToMeasure = pick(candidate.whatToMeasure, 260);
+        if (!title && !summary && !why && !whatToMeasure) continue;
+        rewrites.set(id, {
+          ...(title ? { title } : {}),
+          ...(summary ? { summary } : {}),
+          ...(why ? { why } : {}),
+          ...(whatToMeasure ? { whatToMeasure } : {}),
+        });
+      }
+      if (rewrites.size > 0) {
+        for (const idea of ideas) {
+          const patch = rewrites.get(idea.id);
+          if (patch) Object.assign(idea, patch);
+        }
+        aiAvailable = true;
+        aiProvider = aiResult.provider || 'ai';
+      }
+    }
+
+    res.json({
+      interests,
+      ideas,
+      count: ideas.length,
+      aiAvailable,
+      aiProvider,
+      note: LAB_IDEAS_NOTE,
+      disclaimer: LAB_AI_DISCLAIMER,
+    });
+  } catch (err: any) {
+    console.error('Lab ideas error:', err?.message || err);
+    res.status(500).json({ error: 'lab_ideas_failed', message: 'Не удалось подобрать темы. Попробуйте ещё раз.' });
+  }
+});
+
+const LAB_CONFOUNDER_QUESTIONS: Record<string, string> = {
+  stress: 'Был ли в этот день сильный стресс или эмоциональная нагрузка?',
+  poor_sleep: 'Спали ли вы в эту ночь хуже обычного или заметно меньше привычного?',
+  cold: 'Были ли в этот день признаки простуды или недомогания?',
+  injury_pain: 'Была ли в этот день боль или травма, которая могла повлиять на самочувствие?',
+  undereating: 'Не пропускали ли вы приёмы пищи или ели заметно меньше обычного?',
+  dehydration: 'Пили ли вы в этот день заметно меньше воды, чем обычно?',
+  alcohol: 'Был ли в этот день алкоголь?',
+  schedule_change: 'Сбивался ли режим сна и бодрствования: ночная смена, перелёт или смена часового пояса?',
+  travel: 'Была ли в этот день поездка, дорога или смена обстановки?',
+  unplanned_supplement: 'Принимали ли вы в этот день добавки или витамины вне протокола исследования?',
+  unplanned_procedure: 'Делали ли вы в этот день процедуры вне протокола: массаж, баню, физио?',
+  medication: 'Принимали ли вы в этот день лекарства, не входящие в обычный режим?',
+  overtraining: 'Была ли в этот день необычно тяжёлая тренировка или сильная усталость?',
+  late_caffeine: 'Был ли в этот день кофеин вечером?',
+  weather: 'Была ли в этот день жара, духота или резкая смена погоды?',
+  other: 'Могло ли в этот день повлиять на самочувствие что-то ещё, чего нет в списке?',
+};
+
+const LAB_CONFOUNDERS_AI_INSTRUCTION = `Ты — помощник в личном N=1-наблюдении GetFit. Тебе дают кандидатов-исказителей дня (только id из справочника) и вопросы к ним. Можешь мягко переформулировать вопросы, чтобы они звучали по-человечески и были понятны.
+
+ЖЁСТКИЕ ПРАВИЛА:
+1. Используй только переданные id; не добавляй новых исказителей и не убирай существующих.
+2. Вопрос — один короткий вопрос по-русски, до 160 символов, без цифр, процентов, ссылок, названий статей, диагнозов и слов «доказано».
+3. Не утверждай, что фактор точно повлиял: только спрашивай, было ли это.
+4. Верни строго JSON: {"questions":[{"id":"...","question":"..."}]}`;
+
+app.post('/api/ai/lab/confounders', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const today = isDayKey(body.today) ? String(body.today) : localDayKey();
+    let date = today;
+    if (body.date !== undefined && body.date !== null && body.date !== '') {
+      if (!isDayKey(body.date)) {
+        return res.status(400).json({ error: 'invalid_date', message: 'Дата должна быть в формате YYYY-MM-DD.' });
+      }
+      date = String(body.date);
+    }
+
+    const experimentId = typeof body.experimentId === 'string' ? body.experimentId.trim().slice(0, 100) : '';
+    const inline: any[] = [];
+    if (body.experiment && typeof body.experiment === 'object') {
+      const normalized = normalizeExperiment(body.experiment);
+      if (normalized) inline.push(normalized);
+    }
+    for (const raw of Array.isArray(body.experiments) ? body.experiments.slice(0, 60) : []) {
+      if (!raw || typeof raw !== 'object') continue;
+      const normalized = normalizeExperiment(raw);
+      if (normalized) inline.push(normalized);
+    }
+    let experiment: any = null;
+    if (experimentId) {
+      experiment = inline.find((item) => item.id === experimentId) || null;
+      if (!experiment) {
+        try {
+          const stored = await listCollection('experiments', getAuthedUserId(req));
+          const found = stored.find((item: any) => item && item.id === experimentId);
+          if (found) experiment = normalizeExperiment(found);
+        } catch (err: any) {
+          console.warn('Lab confounders storage lookup failed:', err?.message || err);
+        }
+      }
+    }
+    if (!experiment) experiment = inline[0] || null;
+
+    const notes = String(body.notes ?? '').replace(/\s+/g, ' ').trim().slice(0, 1000);
+    const logForDate = experiment?.dailyLogs?.[date] || null;
+    const hasDependentValue =
+      body.dependentValue !== undefined && body.dependentValue !== null && body.dependentValue !== '';
+    const independentValues: Record<string, any> =
+      body.independentValues && typeof body.independentValues === 'object' && !Array.isArray(body.independentValues)
+        ? body.independentValues
+        : {};
+    const hasIndependentValues = Object.values(independentValues).some(
+      (value) => value !== undefined && value !== null && value !== '',
+    );
+    const logHasAnyData = Boolean(
+      logForDate &&
+        (logForDate.notes ||
+          logForDate.dependentValue !== undefined ||
+          Object.keys(logForDate.independentValues || {}).length > 0 ||
+          (Array.isArray(logForDate.confounders) && logForDate.confounders.length > 0)),
+    );
+    if (!notes && !hasDependentValue && !hasIndependentValues && !logHasAnyData) {
+      return res.status(400).json({
+        error: 'missing_data',
+        message: 'Нужны заметка, значения за день или данные исследования за эту дату, чтобы подсказать исказители.',
+      });
+    }
+
+    const candidateIds: string[] = [];
+    const addCandidate = (id: string) => {
+      if (isKnownConfounderId(id) && !candidateIds.includes(id)) candidateIds.push(id);
+    };
+    for (const item of findConfoundersInText(notes, 6)) addCandidate(item.id);
+    for (const item of findConfoundersInText(logForDate?.notes, 6)) addCandidate(item.id);
+    for (const id of normalizeConfounders(body.confounders)) addCandidate(id);
+    for (const id of normalizeConfounders(logForDate?.confounders)) addCandidate(id);
+
+    // Детерминированные правила по значениям: ищем только явные признаки, без догадок.
+    const findMetric = (key: string) => {
+      if (!experiment) return null;
+      const all = [experiment.dependentMetric, ...(experiment.independentMetrics || [])].filter(Boolean);
+      return all.find((metric: any) => metric.id === key || metric.name === key) || null;
+    };
+    const metricEntries: Array<{ metric: any; value: any; key: string }> = [];
+    const dependentValueForRules = hasDependentValue ? body.dependentValue : logForDate?.dependentValue;
+    if (dependentValueForRules !== undefined && dependentValueForRules !== null && dependentValueForRules !== '') {
+      metricEntries.push({
+        metric: experiment?.dependentMetric || null,
+        value: dependentValueForRules,
+        key: 'dependentValue',
+      });
+    }
+    const valuesForRules: Record<string, any> = {
+      ...(logForDate?.independentValues && typeof logForDate.independentValues === 'object'
+        ? logForDate.independentValues
+        : {}),
+      ...independentValues,
+    };
+    for (const [key, value] of Object.entries(valuesForRules)) {
+      if (value === undefined || value === null || value === '') continue;
+      metricEntries.push({ metric: findMetric(key), value, key });
+    }
+    for (const entry of metricEntries) {
+      const raw = entry.value;
+      const num =
+        typeof raw === 'number'
+          ? raw
+          : typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(Number(raw.replace(',', '.')))
+            ? Number(raw.replace(',', '.'))
+            : null;
+      if (num === null || !Number.isFinite(num)) continue;
+      const metric = entry.metric;
+      const name = `${metric?.name || ''} ${entry.key}`.toLowerCase().replace(/ё/g, 'е');
+      const sourceId = metric?.source?.kind === 'app' ? String(metric.source.sourceId || '') : '';
+      const unit = String(metric?.unit || '').toLowerCase();
+      const type = String(metric?.type || '').toLowerCase();
+      const valueType = String(metric?.valueType || '').toLowerCase();
+      const isScale10 = valueType === 'scale' || /1\s*[–-]\s*10|балл/.test(unit);
+      const isSleepDuration =
+        sourceId === 'sleep.duration' ||
+        ((type === 'sleep' || /сон/.test(name)) &&
+          !/качеств|оценк|балл|самочувств/.test(name) &&
+          (valueType === 'number' || /^ч|час/.test(unit)) &&
+          !isScale10);
+      if (isSleepDuration && num > 0 && num < 6) addCandidate('poor_sleep');
+      if ((sourceId === 'sleep.quality' || /качество сна/.test(name)) && isScale10 && num > 0 && num <= 4) {
+        addCandidate('poor_sleep');
+      }
+      if (/стресс|тревог|напряж/.test(name) && isScale10 && num >= 7 && num <= 10) addCandidate('stress');
+      if (/(^|[^а-яa-z])бол(ь|и)(?![а-яa-z])|болев/.test(name) && isScale10 && num >= 6 && num <= 10) {
+        addCandidate('injury_pain');
+      }
+      if (/крепатура|усталост|перегруз/.test(name) && isScale10 && num >= 8 && num <= 10) {
+        addCandidate('overtraining');
+      }
+      if (sourceId === 'nutrition.water' || type === 'hydration' || /вод[аыу]/.test(name)) {
+        if (/мл/.test(unit) && num > 0 && num < 1200) addCandidate('dehydration');
+        else if (!/мл/.test(unit) && num > 0 && num < 1.5) addCandidate('dehydration');
+      }
+    }
+
+    let suggestions = candidateIds
+      .map((id) => {
+        const info = getLabConfounder(id);
+        if (!info) return null;
+        return {
+          id: info.id,
+          label: info.label,
+          shortLabel: info.shortLabel,
+          group: info.group,
+          groupLabel: info.groupLabel,
+          hint: info.hint,
+          question: LAB_CONFOUNDER_QUESTIONS[info.id] || `Могло ли что-то из категории «${info.label}» повлиять на этот день?`,
+        };
+      })
+      .filter(Boolean) as Array<{
+      id: string;
+      label: string;
+      shortLabel: string;
+      group: string;
+      groupLabel: string;
+      hint: string;
+      question: string;
+    }>;
+
+    let aiAvailable = false;
+    let aiProvider = 'heuristic';
+    if (suggestions.length > 0) {
+      try {
+        const aiResult = await callUnifiedAI({
+          systemInstruction: LAB_CONFOUNDERS_AI_INSTRUCTION,
+          prompt: `Дата: ${date}
+Заметка пользователя: """${notes || 'нет'}"""
+Кандидаты-исказители (id — вопрос):
+${suggestions.map((item) => `- ${item.id} — ${item.question}`).join('\n')}
+
+Можно переформулировать вопросы для этих же id. Верни JSON {"questions":[{"id":"...","question":"..."}]}.`,
+          isJson: true,
+          temperature: 0.2,
+          userProfile: body.userProfile,
+        });
+        if (aiResult.text) {
+          const parsed = parseJsonLoose(aiResult.text);
+          const rawQuestions = Array.isArray(parsed?.questions) ? parsed.questions.slice(0, 12) : [];
+          const allowedIds = new Set(suggestions.map((item) => item.id));
+          const rewritten = new Map<string, string>();
+          for (const item of rawQuestions) {
+            if (!item || typeof item !== 'object') continue;
+            const id = typeof item.id === 'string' ? item.id.trim() : '';
+            if (!allowedIds.has(id) || rewritten.has(id)) continue;
+            const text = String(item.question ?? '').replace(/\s+/g, ' ').trim();
+            if (!text || text.length > 220) continue;
+            if (/\d/.test(text)) continue;
+            if (/https?:\/\/|www\.|pubmed|\bdoi\b|%|[№#]/i.test(text)) continue;
+            if (containsUnprovenClaim(text)) continue;
+            rewritten.set(id, text);
+          }
+          if (rewritten.size > 0) {
+            suggestions = suggestions.map((item) => ({ ...item, question: rewritten.get(item.id) || item.question }));
+            aiAvailable = true;
+            aiProvider = aiResult.provider || 'ai';
+          }
+        }
+      } catch (err: any) {
+        console.warn('Lab confounders AI unavailable:', err?.message || err);
+      }
+    }
+
+    res.json({
+      date,
+      suggestions,
+      questions: suggestions.map((item) => item.question),
+      aiAvailable,
+      aiProvider,
+      disclaimer: EXPERIMENT_AI_DISCLAIMER,
+      note: suggestions.length
+        ? 'Подсказки — только вопросы для проверки: ничего не сохраняется без вашего подтверждения. Исказители помечают день, но не исключают его из основной статистики.'
+        : 'В заметке и значениях за этот день явных исказителей не нашлось — при необходимости отметьте вручную. Исказители не исключают день из основной статистики.',
+    });
+  } catch (err: any) {
+    console.error('Lab confounders error:', err?.message || err);
+    res.status(500).json({ error: 'lab_confounders_failed', message: 'Не удалось подобрать исказители. Попробуйте ещё раз.' });
   }
 });
 

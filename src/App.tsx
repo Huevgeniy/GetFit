@@ -442,6 +442,11 @@ export default function App() {
   const [templateOpenSignal, setTemplateOpenSignal] = useState(0);
   /** Сигнал для WorkoutsHub: открыть под-вкладку «Прогресс». */
   const [progressOpenSignal, setProgressOpenSignal] = useState(0);
+  /** Запрос из «Циклов»: открыть в Лаборатории исследование выбранного цикла. */
+  const [labCycleRequest, setLabCycleRequest] = useState<{
+    cycle: import('./types').TrainingBlock;
+    nonce: number;
+  } | null>(null);
   /** Полный ручной ввод тренировки доступен из «Прогресса» и «Тренировок». */
   const [isFullWorkoutOpen, setIsFullWorkoutOpen] = useState(false);
   /** Черновик ИИ для полной тренировки: форма открывается заполненной. */
@@ -2844,6 +2849,7 @@ export default function App() {
                   }
                   onUpdateUser={updated => setUser(prev => ({ ...prev, ...updated }))}
                   onOpenProgress={openProgressAt}
+                  cycleRequest={labCycleRequest}
                 />
               )}
 
@@ -2853,6 +2859,14 @@ export default function App() {
                   pastWorkouts={trainingSessions}
                   onUpdateUser={updated => setUser(prev => ({ ...prev, ...updated }))}
                   onLogWorkout={handleLogCycleWorkout}
+                  onResearchCycle={
+                    features.lab
+                      ? (block) => {
+                          setLabCycleRequest({ cycle: block, nonce: Date.now() });
+                          setCurrentTab('lab');
+                        }
+                      : undefined
+                  }
                 />
               )}
 
