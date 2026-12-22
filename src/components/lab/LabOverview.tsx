@@ -1,14 +1,16 @@
 /**
  * Обзор Лаборатории: что происходит сегодня, прогресс активных
- * исследований, быстрые переходы и состояние синхронизации.
+ * исследований, быстрые переходы, памятка гайда и состояние синхронизации.
  * Никаких выдуманных цифр — только реальные логи и настройки.
  */
 import React, { useMemo } from 'react';
 import {
   ArrowRight,
+  BookOpen,
   CheckCircle2,
   ClipboardCheck,
   FlaskConical,
+  HelpCircle,
   LineChart as LineChartIcon,
   Plus,
   RefreshCw,
@@ -31,7 +33,7 @@ import {
   formatShortDate,
 } from './labUi';
 
-export type LabTabId = 'overview' | 'experiments' | 'metrics' | 'links';
+export type LabTabId = 'overview' | 'experiments' | 'metrics' | 'links' | 'guide';
 
 export interface LabOverviewProps {
   experiments: Experiment[];
@@ -415,6 +417,38 @@ export const LabOverview: React.FC<LabOverviewProps> = ({
           </div>
         </section>
       )}
+
+      {/* Компактная карточка гайда */}
+      <section
+        data-lab-guide-card
+        className="p-3 rounded-2xl bg-gradient-to-r from-indigo-950/30 via-slate-900 to-cyan-950/20 border border-indigo-500/25 flex flex-wrap items-center justify-between gap-2.5"
+      >
+        <div className="flex items-start gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-300 shrink-0">
+            <BookOpen className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-white flex items-center gap-1.5">
+              Как это работает
+              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/25">
+                гайд
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed max-w-xl">
+              Дизайны, база дней, сроки под разные вмешательства (креатину нужно 6–8 недель, сну — 3–4
+              недели пар) и честное чтение выводов. Подсказки «?» в мастере дают то же у каждого поля.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => onGoTab('guide')}
+          className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-slate-800 text-cyan-200 border border-slate-700 hover:border-cyan-500/50 hover:bg-slate-700 transition flex items-center gap-1.5 shrink-0"
+        >
+          <HelpCircle className="w-3.5 h-3.5" />
+          Открыть гид
+        </button>
+      </section>
 
       {/* Быстрые переходы */}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">

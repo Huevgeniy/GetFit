@@ -3,7 +3,17 @@
  * Гибкие поля, дизайн continuous / A–B / A–B–A, свои и приложенческие источники.
  */
 import React, { useMemo, useState } from 'react';
-import { FlaskConical, Plus, Trash2, ArrowRight, Layers, Clock, Repeat2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  FlaskConical,
+  Info,
+  Plus,
+  Trash2,
+  ArrowRight,
+  Layers,
+  Clock,
+  Repeat2,
+} from 'lucide-react';
 import type {
   Experiment,
   ExperimentDesign,
@@ -33,7 +43,15 @@ import {
   experimentPhases,
   newLabId,
 } from '../../lib/labModel';
+import {
+  formatProfileBaseline,
+  formatProfileDuration,
+  getProtocolProfile,
+  inferProtocolProfile,
+  protocolWarnings,
+} from '../../lib/labGuide';
 import { LabModal } from './labUi';
+import { LabFieldLabel } from './LabFieldHelp';
 
 interface MetricRow {
   key: string;
@@ -71,6 +89,7 @@ interface WizardFormState {
   linkedCycleTitle: string;
   seriesId?: string;
   repeatOf?: string;
+  protocolProfileId?: string;
 }
 
 export type LabExperimentWizardMode = 'new' | 'edit' | 'repeat' | 'cycle' | 'idea';
@@ -103,6 +122,8 @@ export interface LabExperimentWizardProps {
   linkedCycle?: LabLinkedCycle | null;
   /** Предзаполненный черновик (например, из темы «Что проверить?»). */
   prefill?: Experiment | null;
+  /** Профиль сроков из темы/каталога (например, «creatine»). */
+  protocolProfileId?: string;
   mode?: LabExperimentWizardMode;
   today: string;
   labData: LabAppData;
@@ -112,7 +133,6 @@ export interface LabExperimentWizardProps {
 
 const inputCls =
   'w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500';
-const labelCls = 'text-[10px] uppercase font-bold text-slate-400 block mb-1';
 
 let rowSeq = 0;
 function nextRowKey(): string {
@@ -259,6 +279,18 @@ function applyCyclePrefill(
   };
 }
 
+function inferProfileIdFromExperiment(experiment: Experiment | null | undefined): string | undefined {
+  if (!experiment) return undefined;
+  return (
+    inferProtocolProfile({
+      title: experiment.title,
+      tags: experiment.tags,
+      outcomeType: experiment.dependentMetric?.type,
+      factorTypes: (experiment.independentMetrics || []).map((metric) => metric.type),
+    })?.id || undefined
+  );
+}
+
 function initialFormState(
   initial: Experiment | null | undefined,
   today: string,
@@ -270,15 +302,18 @@ function initialFormState(
     linkedCycle?: LabLinkedCycle | null;
     prefill?: Experiment | null;
     mode?: LabExperimentWizardMode;
+    protocolProfileId?: string;
   } = {},
 ): WizardFormState {
-  const { repeatFrom, repeatContext, linkedCycle, prefill, mode } = options;
+  const { repeatFrom, repeatContext, linkedCycle, prefill, mode, protocolProfileId } = options;
   if (initial) {
     const state = stateFromExperiment(initial, today, choices);
+    const profileId = protocolProfileId || inferProfileIdFromExperiment(initial);
+    const withProfile = profileId ? { ...state, protocolProfileId: profileId } : state;
     if (linkedCycle) {
-      return { ...state, linkedCycleId: linkedCycle.id, linkedCycleTitle: linkedCycle.title };
+      return { ...withProfile, linkedCycleId: linkedCycle.id, linkedCycleTitle: linkedCycle.title };
     }
-    return state;
+    return withProfile;
   }
   if (repeatFrom) {
     const state = stateFromExperiment(repeatFrom, today, choices);
@@ -307,6 +342,7 @@ function initialFormState(
       repeatOf: repeatFrom.id,
       linkedCycleId: linkedCycle?.id || repeatFrom.linkedCycleId || state.linkedCycleId,
       linkedCycleTitle: linkedCycle?.title || state.linkedCycleTitle,
+      protocolProfileId: protocolProfileId || inferProfileIdFromExperiment(repeatFrom),
     };
   }
   if (prefill) {
@@ -317,6 +353,7 @@ function initialFormState(
       status: 'active',
       linkedCycleId: linkedCycle?.id || prefill.linkedCycleId || state.linkedCycleId,
       linkedCycleTitle: linkedCycle?.title || state.linkedCycleTitle,
+      protocolProfileId: protocolProfileId || inferProfileIdFromExperiment(prefill),
     };
   }
   if (templateId) {
@@ -324,7 +361,12 @@ function initialFormState(
     if (template) {
       const created = createExperimentFromTemplate(template, { today });
       const state = stateFromExperiment(created, today, choices);
-      const base: WizardFormState = { ...state, status: 'active', templateId: template.id };
+      const base: WizardFormState = {
+        ...state,
+        status: 'active',
+        templateId: template.id,
+        protocolProfileId: template.protocolProfileId || protocolProfileId,
+      };
       if (linkedCycle && (mode === 'cycle' || template.id === 'tpl_training_cycle')) {
         return applyCyclePrefill(base, linkedCycle, today);
       }
@@ -356,6 +398,7 @@ function initialFormState(
     attemptNumber: 1,
     linkedCycleId: '',
     linkedCycleTitle: '',
+    protocolProfileId: undefined,
   };
   if (linkedCycle) {
     return applyCyclePrefill(base, linkedCycle, today);
@@ -413,6 +456,7 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
   repeatContext,
   linkedCycle,
   prefill,
+  protocolProfileId,
   mode,
   today,
   labData,
@@ -432,10 +476,12 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
       linkedCycle,
       prefill,
       mode,
+      protocolProfileId,
     }),
   );
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [showProtocolWhy, setShowProtocolWhy] = useState(false);
   const effectiveMode: LabExperimentWizardMode =
     mode || (initial ? 'edit' : repeatFrom ? 'repeat' : prefill ? 'idea' : linkedCycle ? 'cycle' : 'new');
   const isRepeat = effectiveMode === 'repeat' && Boolean(repeatFrom);
@@ -471,6 +517,47 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
     () => computeExperimentPhases(form.design, form.startDate || today, endDate, form.baselineDays),
     [form.baselineDays, form.design, form.startDate, endDate, today],
   );
+
+  const protocolProfile = useMemo(() => {
+    const direct = getProtocolProfile(form.protocolProfileId);
+    if (direct) return direct;
+    return inferProtocolProfile({
+      title: form.title,
+      tags: form.tags
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+      outcomeType: form.dependent.type,
+      factorTypes: form.factors.map((factor) => factor.type),
+    });
+  }, [form.protocolProfileId, form.title, form.tags, form.dependent.type, form.factors]);
+
+  const activeFactorCount = form.factors.filter((row) => row.name.trim()).length;
+  const warnings = useMemo(
+    () =>
+      protocolWarnings({
+        design: form.design,
+        durationDays: form.durationDays,
+        baselineDays: form.baselineDays,
+        profile: protocolProfile,
+        factorCount: activeFactorCount,
+      }),
+    [form.design, form.durationDays, form.baselineDays, protocolProfile, activeFactorCount],
+  );
+
+  const applyRecommendation = () => {
+    if (!protocolProfile) return;
+    const nextDuration = Math.min(365, Math.max(1, protocolProfile.recommendedDays));
+    const nextBaseline =
+      protocolProfile.design === 'continuous'
+        ? 0
+        : Math.max(0, Math.min(protocolProfile.recommendedBaselineDays, nextDuration - 1));
+    update({
+      design: protocolProfile.design,
+      durationDays: nextDuration,
+      baselineDays: nextBaseline,
+    });
+  };
 
   const applySource = (role: 'outcome' | 'factor', rowKey: string, sourceKey: string) => {
     const choice = choicesByKey.get(sourceKey);
@@ -524,6 +611,7 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
       ...next,
       status: 'active',
       templateId,
+      protocolProfileId: template.protocolProfileId || inferProfileIdFromExperiment(created),
       changeNote: '',
       seriesId: undefined,
       repeatOf: undefined,
@@ -588,7 +676,7 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
         </div>
         <div className="grid grid-cols-3 gap-2">
           <div>
-            <label className={labelCls}>Единица</label>
+            <LabFieldLabel label="Единица" helpKey="metricUnit" />
             <input
               type="text"
               value={row.unit}
@@ -598,7 +686,7 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
             />
           </div>
           <div>
-            <label className={labelCls}>Тип</label>
+            <LabFieldLabel label="Тип" helpKey="metricType" />
             <select
               value={row.valueType}
               onChange={(event) => {
@@ -619,7 +707,7 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
             </select>
           </div>
           <div>
-            <label className={labelCls}>Цель / ориентир</label>
+            <LabFieldLabel label="Цель / ориентир" helpKey="metricTarget" />
             <input
               type="text"
               value={row.targetValue}
@@ -630,7 +718,7 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
           </div>
         </div>
         <div>
-          <label className={labelCls}>Источник данных</label>
+          <LabFieldLabel label="Источник данных" helpKey="metricSource" />
           <select
             value={row.sourceKey}
             onChange={(event) => applySource(role, row.key, event.target.value)}
@@ -651,26 +739,46 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
           </select>
         </div>
         {role === 'outcome' && row.valueType !== 'boolean' && (
-          <label className="flex items-center gap-2 text-[11px] text-slate-400 cursor-pointer select-none">
+          <div className="flex items-center gap-2">
             <input
+              id={`lab-metric-${row.key}-lower`}
               type="checkbox"
               checked={Boolean(row.lowerBetter)}
               onChange={(event) => updateRow(role, row.key, { lowerBetter: event.target.checked })}
-              className="accent-cyan-500"
+              className="accent-cyan-500 shrink-0"
             />
-            Меньше — лучше (боль, время, пульс)
-          </label>
+            <LabFieldLabel
+              className="min-w-0 flex-1"
+              labelClassName="text-[11px] text-slate-400 select-none"
+              helpKey="lowerBetter"
+              label={
+                <label htmlFor={`lab-metric-${row.key}-lower`} className="cursor-pointer">
+                  Меньше — лучше (боль, время, пульс)
+                </label>
+              }
+            />
+          </div>
         )}
         {role === 'factor' && (
-          <label className="flex items-center gap-2 text-[11px] text-slate-400 cursor-pointer select-none">
+          <div className="flex items-center gap-2">
             <input
+              id={`lab-metric-${row.key}-required`}
               type="checkbox"
               checked={Boolean(row.required)}
               onChange={(event) => updateRow(role, row.key, { required: event.target.checked })}
-              className="accent-cyan-500"
+              className="accent-cyan-500 shrink-0"
             />
-            Отмечать обязательно в ежедневном чек-ине
-          </label>
+            <LabFieldLabel
+              className="min-w-0 flex-1"
+              labelClassName="text-[11px] text-slate-400 select-none"
+              helpKey="factorRequired"
+              label={
+                <label htmlFor={`lab-metric-${row.key}-required`} className="cursor-pointer">
+                  Отмечать обязательно в ежедневном чек-ине
+                </label>
+              }
+            />
+          </div>
         )}
       </div>
     );
@@ -857,7 +965,11 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
       <form id="lab-experiment-form" onSubmit={handleSubmit} className="space-y-4 text-xs">
         {effectiveMode === 'new' && (
           <div>
-            <div className={labelCls}>Быстрый старт из шаблона (можно поправить)</div>
+            <LabFieldLabel
+              label="Быстрый старт из шаблона (можно поправить)"
+              helpKey="template"
+              className="mb-1"
+            />
             <div className="flex flex-wrap gap-1.5">
               {EXPERIMENT_TEMPLATES.map((template) => (
                 <button
@@ -891,9 +1003,11 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
-                <label className={labelCls} htmlFor="lab-wizard-series-title">
-                  Название серии
-                </label>
+                <LabFieldLabel
+                  label="Название серии"
+                  htmlFor="lab-wizard-series-title"
+                  helpKey="repeatSeries"
+                />
                 <input
                   id="lab-wizard-series-title"
                   type="text"
@@ -905,9 +1019,11 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
                 />
               </div>
               <div>
-                <label className={labelCls} htmlFor="lab-wizard-attempt">
-                  Номер попытки
-                </label>
+                <LabFieldLabel
+                  label="Номер попытки"
+                  htmlFor="lab-wizard-attempt"
+                  helpKey="repeatAttempt"
+                />
                 <input
                   id="lab-wizard-attempt"
                   type="number"
@@ -920,9 +1036,11 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
               </div>
             </div>
             <div>
-              <label className={labelCls} htmlFor="lab-wizard-change-note">
-                Что изменилось в протоколе (необязательно)
-              </label>
+              <LabFieldLabel
+                label="Что изменилось в протоколе (необязательно)"
+                htmlFor="lab-wizard-change-note"
+                helpKey="changeNote"
+              />
               <textarea
                 id="lab-wizard-change-note"
                 value={form.changeNote}
@@ -943,14 +1061,21 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
         {form.linkedCycleId && (
           <div
             data-linked-cycle-id={form.linkedCycleId}
-            className="p-3 rounded-xl bg-emerald-500/5 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-200"
+            className="p-3 rounded-xl bg-emerald-500/5 border border-emerald-500/25 flex flex-wrap items-start justify-between gap-2 text-[11px] text-emerald-200"
           >
-            <span className="flex items-center gap-1.5 min-w-0">
-              <Layers className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
-                Связано с циклом: <strong>{form.linkedCycleTitle || form.linkedCycleId}</strong>
-              </span>
-            </span>
+            <div className="flex items-start gap-1.5 min-w-0 flex-1">
+              <Layers className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <LabFieldLabel
+                className="min-w-0 flex-1"
+                labelClassName="text-[11px] text-emerald-200 truncate"
+                helpKey="linkedCycle"
+                label={
+                  <span className="truncate">
+                    Связано с циклом: <strong>{form.linkedCycleTitle || form.linkedCycleId}</strong>
+                  </span>
+                }
+              />
+            </div>
             {!isRepeat && (
               <button
                 type="button"
@@ -986,7 +1111,7 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
           )}
 
         <div>
-          <label className={labelCls} htmlFor="lab-wizard-title">Название исследования</label>
+          <LabFieldLabel label="Название исследования" htmlFor="lab-wizard-title" helpKey="title" />
           <input
             id="lab-wizard-title"
             type="text"
@@ -1000,7 +1125,11 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
         </div>
 
         <div>
-          <label className={labelCls} htmlFor="lab-wizard-hypothesis">Гипотеза: если …, то …</label>
+          <LabFieldLabel
+            label="Гипотеза: если …, то …"
+            htmlFor="lab-wizard-hypothesis"
+            helpKey="hypothesis"
+          />
           <textarea
             id="lab-wizard-hypothesis"
             value={form.hypothesis}
@@ -1013,7 +1142,7 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
         </div>
 
         <div>
-          <div className={labelCls}>Дизайн исследования</div>
+          <LabFieldLabel label="Дизайн исследования" helpKey="design" className="mb-1" />
           <div className="grid grid-cols-3 gap-1.5">
             {EXPERIMENT_DESIGNS.map((design) => (
               <button
@@ -1037,7 +1166,7 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <div>
-            <label className={labelCls} htmlFor="lab-wizard-start">Старт</label>
+            <LabFieldLabel label="Старт" htmlFor="lab-wizard-start" helpKey="start" />
             <input
               id="lab-wizard-start"
               type="date"
@@ -1047,7 +1176,11 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
             />
           </div>
           <div>
-            <label className={labelCls} htmlFor="lab-wizard-duration">Длительность, дней</label>
+            <LabFieldLabel
+              label="Длительность, дней"
+              htmlFor="lab-wizard-duration"
+              helpKey="duration"
+            />
             <input
               id="lab-wizard-duration"
               type="number"
@@ -1062,21 +1195,25 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
             />
           </div>
           <div>
-            <div className={labelCls}>Финиш</div>
+            <div className="text-[10px] uppercase font-bold text-slate-400 mb-1">Финиш</div>
             <div className="px-3 py-2 rounded-xl bg-slate-900/70 border border-slate-800 text-xs text-slate-300 font-mono">
               {endDate}
             </div>
           </div>
           {form.design === 'continuous' ? (
             <div>
-              <div className={labelCls}>Базовый период</div>
+              <LabFieldLabel label="Базовый период" helpKey="baseline" />
               <div className="px-3 py-2 rounded-xl bg-slate-900/70 border border-slate-800 text-[11px] text-slate-400">
                 не нужен
               </div>
             </div>
           ) : (
             <div>
-              <label className={labelCls} htmlFor="lab-wizard-baseline">База (A), дней</label>
+              <LabFieldLabel
+                label="База (A), дней"
+                htmlFor="lab-wizard-baseline"
+                helpKey="baseline"
+              />
               <input
                 id="lab-wizard-baseline"
                 type="number"
@@ -1091,6 +1228,77 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
             </div>
           )}
         </div>
+
+        {protocolProfile && (
+          <div
+            data-protocol-recommendation={protocolProfile.id}
+            className="p-3 rounded-xl bg-cyan-500/[0.06] border border-cyan-500/25 space-y-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-cyan-200">
+                <Info className="w-3.5 h-3.5 shrink-0" />
+                Рекомендация: {protocolProfile.label}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={applyRecommendation}
+                  data-apply-recommendation
+                  className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-cyan-400 text-slate-950 hover:bg-cyan-300 transition"
+                >
+                  Поставить рекомендованные
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowProtocolWhy((value) => !value)}
+                  aria-expanded={showProtocolWhy}
+                  data-protocol-why-toggle
+                  className="px-2.5 py-1 rounded-lg text-[10px] font-semibold bg-slate-900 text-slate-300 border border-slate-700 hover:border-cyan-500/50 hover:text-cyan-200 transition"
+                >
+                  Почему столько?
+                </button>
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-200 leading-relaxed">
+              {EXPERIMENT_DESIGN_LABELS[protocolProfile.design]} ·{' '}
+              {formatProfileDuration(protocolProfile)}
+              {protocolProfile.design === 'continuous'
+                ? ' · база не нужна'
+                : ` · база ${formatProfileBaseline(protocolProfile)}`}
+            </p>
+            <p className="text-[10px] text-slate-500 leading-relaxed">
+              Ориентир для планирования наблюдения, а не медицинская рекомендация и не гарантия эффекта.
+            </p>
+            {showProtocolWhy && (
+              <div
+                data-protocol-why
+                className="pt-2 border-t border-cyan-500/20 space-y-1.5 text-[11px] text-slate-300 leading-relaxed"
+              >
+                <p>{protocolProfile.why}</p>
+                <p>{protocolProfile.baselineWhy}</p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {warnings.length > 0 && (
+          <div data-protocol-warnings className="space-y-1.5">
+            {warnings.map((warning) => (
+              <div
+                key={warning.id}
+                data-protocol-warning={warning.id}
+                className={`flex items-start gap-2 p-2.5 rounded-xl border text-[11px] leading-relaxed ${
+                  warning.tone === 'amber'
+                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                    : 'bg-slate-900/60 border-slate-700 text-slate-300'
+                }`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{warning.text}</span>
+              </div>
+            ))}
+          </div>
+        )}
 
         {phasesPreview.length > 0 && (
           <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800">
@@ -1112,16 +1320,24 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
         )}
 
         <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <div className={labelCls}>Результат (зависимый показатель)</div>
-            <span className="text-[10px] text-slate-500">что измеряем</span>
+          <div className="flex items-center justify-between gap-2">
+            <LabFieldLabel
+              label="Результат (зависимый показатель)"
+              helpKey="outcome"
+              className="mb-0"
+            />
+            <span className="text-[10px] text-slate-500 shrink-0">что измеряем</span>
           </div>
           {renderMetricFields('outcome', form.dependent, 0)}
         </div>
 
         <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <div className={labelCls}>Факторы (что проверяем / наблюдаем)</div>
+          <div className="flex items-center justify-between gap-2">
+            <LabFieldLabel
+              label="Факторы (что проверяем / наблюдаем)"
+              helpKey="factors"
+              className="mb-0"
+            />
             <button
               type="button"
               onClick={addFactor}
@@ -1142,7 +1358,11 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <div>
-            <label className={labelCls} htmlFor="lab-wizard-effect">Ожидаемый эффект</label>
+            <LabFieldLabel
+              label="Ожидаемый эффект"
+              htmlFor="lab-wizard-effect"
+              helpKey="expectedEffect"
+            />
             <input
               id="lab-wizard-effect"
               type="text"
@@ -1154,7 +1374,11 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
             />
           </div>
           <div>
-            <label className={labelCls} htmlFor="lab-wizard-tags">Теги (через запятую)</label>
+            <LabFieldLabel
+              label="Теги (через запятую)"
+              htmlFor="lab-wizard-tags"
+              helpKey="tags"
+            />
             <input
               id="lab-wizard-tags"
               type="text"
@@ -1167,7 +1391,11 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
         </div>
 
         <div>
-          <label className={labelCls} htmlFor="lab-wizard-notes">Заметки к протоколу</label>
+          <LabFieldLabel
+            label="Заметки к протоколу"
+            htmlFor="lab-wizard-notes"
+            helpKey="notes"
+          />
           <textarea
             id="lab-wizard-notes"
             value={form.notes}
@@ -1181,15 +1409,23 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
 
         <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 flex flex-wrap items-center gap-3">
           <Clock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-          <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={form.reminderEnabled}
-              onChange={(event) => update({ reminderEnabled: event.target.checked })}
-              className="accent-cyan-500"
-            />
-            Напоминать в Telegram, если день не отмечен
-          </label>
+          <input
+            id="lab-wizard-reminder"
+            type="checkbox"
+            checked={form.reminderEnabled}
+            onChange={(event) => update({ reminderEnabled: event.target.checked })}
+            className="accent-cyan-500 shrink-0"
+          />
+          <LabFieldLabel
+            className="min-w-0 flex-1"
+            labelClassName="text-[11px] text-slate-300 select-none"
+            helpKey="reminder"
+            label={
+              <label htmlFor="lab-wizard-reminder" className="cursor-pointer">
+                Напоминать в Telegram, если день не отмечен
+              </label>
+            }
+          />
           <input
             type="time"
             value={form.reminderTime}
@@ -1202,7 +1438,7 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
 
         {!initial && (
           <div>
-            <div className={labelCls}>После создания</div>
+            <LabFieldLabel label="После создания" helpKey="afterCreate" className="mb-1" />
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"

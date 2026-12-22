@@ -27,6 +27,7 @@ import {
   roundNumber,
 } from './labModel';
 import { LAB_CONFOUNDERS, confounderLabel, normalizeConfounders } from './labCatalog';
+import { LAB_AI_PROTOCOL_GUIDANCE } from './labGuide';
 import { isKnownLabSourceId } from './labSources';
 import { localDayKey } from './date';
 
@@ -741,6 +742,9 @@ export const LAB_AI_SYSTEM_INSTRUCTION = `Ты — ИИ-исследовател
 10. За один ответ можно вернуть не больше 8 действий. Если пользователь просит проверить несколько тем или запустить пакет, верни до 8 действий create_experiment с общим названием пакета в bundleTitle (остальные параметры у каждого свои). Не дублируй одну и ту же тему.
 11. Повтор исследования: укажи repeatOf (id исходного исследования из контекста), attemptNumber (следующий номер попытки), seriesTitle (название серии), changeNote (что меняется в протоколе, если меняется) и при необходимости linkedCycleId из контекста. Не придумывай несуществующие id.
 12. Отвечай по-русски, коротко и по делу. В reply — 1–3 предложения.
+13. Срок и дизайн подбирай под вмешательство, а не шаблонно: сверяйся с ориентирами ниже. Слишком короткий для темы срок честно назови в reply или rationale.
+
+${LAB_AI_PROTOCOL_GUIDANCE}
 
 СПРАВОЧНИК ИСКАЗИТЕЛЕЙ (только эти id для confounders):
 ${LAB_CONFOUNDERS.map((item) => `${item.id} — ${item.label}`).join('; ')}.
@@ -756,8 +760,8 @@ ${LAB_CONFOUNDERS.map((item) => `${item.id} — ${item.label}`).join('; ')}.
         "hypothesis": "если ..., то ...",
         "design": "continuous|ab|aba",
         "startDate": "YYYY-MM-DD",
-        "durationDays": 21,
-        "baselineDays": 5,
+        "durationDays": 28,
+        "baselineDays": 7,
         "status": "draft|active",
         "expectedEffect": "что ожидаем",
         "tags": ["сон"],

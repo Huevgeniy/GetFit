@@ -366,6 +366,14 @@ export const LabIdeasPanel: React.FC<LabIdeasPanelProps> = ({
               <p className="text-[10px] text-slate-400 leading-relaxed">
                 <strong className="text-slate-300">Что мерить:</strong> {idea.whatToMeasure}
               </p>
+              {idea.durationWhy && (
+                <details data-idea-duration-why={idea.id} className="text-[10px] text-slate-400">
+                  <summary className="cursor-pointer text-cyan-300/90 hover:text-cyan-200 select-none">
+                    Почему такой срок и дизайн?
+                  </summary>
+                  <p className="mt-1 leading-relaxed">{idea.durationWhy}</p>
+                </details>
+              )}
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
                 <button
                   type="button"

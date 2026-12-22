@@ -2172,6 +2172,8 @@ export interface ExperimentTemplate {
   category?: string;
   /** Предлагаемое название серии при повторе. */
   suggestedSeriesTitle?: string;
+  /** Профиль сроков и дизайна из labGuide (для подсказок в мастере). */
+  protocolProfileId?: string;
 }
 
 export const EXPERIMENT_TEMPLATES: ExperimentTemplate[] = [
@@ -2180,7 +2182,8 @@ export const EXPERIMENT_TEMPLATES: ExperimentTemplate[] = [
     title: 'Сон 7,5+ ч → жим лёжа (1ПМ)',
     hypothesis: 'Если спать не меньше 7,5 часов, расчётный 1ПМ в жиме лёжа будет выше, чем в недосып.',
     design: 'continuous',
-    durationDays: 21,
+    durationDays: 28,
+    protocolProfileId: 'sleep_strength',
     expectedEffect: 'Рост 1ПМ в дни хорошего сна',
     dependentMetric: {
       id: 'em_out_bench_1rm',
@@ -2207,8 +2210,9 @@ export const EXPERIMENT_TEMPLATES: ExperimentTemplate[] = [
     title: 'Креатин 5 г → объём тренировок',
     hypothesis: 'Если принимать креатин 5 г каждый день, общий тоннаж за тренировку вырастет.',
     design: 'ab',
-    durationDays: 28,
+    durationDays: 42,
     baselineDays: 7,
+    protocolProfileId: 'creatine',
     expectedEffect: 'Рост тоннажа к фазе B',
     dependentMetric: {
       id: 'em_out_workout_tonnage',
@@ -2235,8 +2239,9 @@ export const EXPERIMENT_TEMPLATES: ExperimentTemplate[] = [
     title: 'Белок 1,8 г/кг → качество сна',
     hypothesis: 'Если добрать белок до 1,8 г на кг веса, субъективное качество сна улучшится.',
     design: 'aba',
-    durationDays: 21,
-    baselineDays: 5,
+    durationDays: 28,
+    baselineDays: 7,
+    protocolProfileId: 'nutrition_body',
     expectedEffect: 'Рост оценки сна в фазе B',
     dependentMetric: {
       id: 'em_out_sleep_quality',
@@ -2263,7 +2268,8 @@ export const EXPERIMENT_TEMPLATES: ExperimentTemplate[] = [
     title: 'Вода 2,5 л → шаги за день',
     hypothesis: 'В дни, когда выпиваю не меньше 2,5 л воды, прохожу больше шагов.',
     design: 'continuous',
-    durationDays: 14,
+    durationDays: 21,
+    protocolProfileId: 'daily_activity',
     expectedEffect: 'Больше шагов в дни с нормой воды',
     dependentMetric: {
       id: 'em_out_steps',
@@ -2290,7 +2296,8 @@ export const EXPERIMENT_TEMPLATES: ExperimentTemplate[] = [
     title: 'Сауна или хамам → сон и восстановление',
     hypothesis: 'Если посещать сауну или хамам, качество сна и утреннее восстановление могут измениться — проверяем на своих данных.',
     design: 'continuous',
-    durationDays: 21,
+    durationDays: 28,
+    protocolProfileId: 'sauna_recovery',
     expectedEffect: 'Изменение качества сна и самочувствия в дни после процедуры',
     dependentMetric: {
       id: 'em_out_sleep_quality_sauna',
@@ -2328,6 +2335,7 @@ export const EXPERIMENT_TEMPLATES: ExperimentTemplate[] = [
     hypothesis: 'В течение тренировочного цикла сон, питание и самочувствие могут быть связаны с прогрессом силы — проверяем без предположений о причине.',
     design: 'continuous',
     durationDays: 28,
+    protocolProfileId: 'training_cycle',
     expectedEffect: 'Динамика силы в базовом упражнении и восстановления по дням цикла',
     dependentMetric: {
       id: 'em_out_cycle_bench',

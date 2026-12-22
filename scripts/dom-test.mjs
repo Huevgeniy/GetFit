@@ -1888,6 +1888,217 @@ if (workoutProgressTab) {
   }
 }
 
+// 4a-8. Лаборатория: гид, подсказки «?» в мастере и рекомендации по срокам
+const labSectionOpened = await clickMoreEntry('Лаборатория');
+if (labSectionOpened) {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 160));
+  });
+  check(
+    'лаборатория открывается после включения раздела',
+    !renderError &&
+      Boolean(container.querySelector('#tour-lab-tab-guide')) &&
+      Boolean(container.querySelector('[data-lab-guide-card]')),
+    text().slice(0, 180),
+  );
+
+  const guideTab = container.querySelector('#tour-lab-tab-guide');
+  if (guideTab) {
+    await act(async () => {
+      guideTab.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 140));
+    });
+    const guidePanel = container.querySelector('[data-lab-guide]');
+    check(
+      'вкладка «Гид» показывает шаги, дизайны, сроки и креатин',
+      Boolean(guidePanel) &&
+        Boolean(container.querySelector('[data-guide-design="ab"]')) &&
+        Boolean(container.querySelector('[data-guide-duration-row="creatine"]')) &&
+        text().includes('загрузка + насыщение') &&
+        text().includes('не медицинская рекомендация'),
+      text().slice(0, 220),
+    );
+
+    const newFromGuide = container.querySelector('[data-guide-new-experiment]');
+    check('из гида можно открыть мастер нового исследования', Boolean(newFromGuide));
+    if (newFromGuide) {
+      await act(async () => {
+        newFromGuide.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 160));
+      });
+      const titleHelp = container.querySelector('[data-field-help="title"]');
+      check(
+        'в мастере у поля названия есть кнопка-подсказка «?»',
+        Boolean(container.querySelector('[role="dialog"]')) && Boolean(titleHelp),
+      );
+      if (titleHelp) {
+        await act(async () => {
+          titleHelp.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        });
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 80));
+        });
+        const panel = container.querySelector('[data-field-help-panel="title"]');
+        check(
+          'клик по «?» раскрывает понятный текст подсказки',
+          Boolean(panel) &&
+            titleHelp.getAttribute('aria-expanded') === 'true' &&
+            String(panel?.textContent || '').includes('Название исследования'),
+          String(panel?.textContent || '').slice(0, 180),
+        );
+
+        await act(async () => {
+          titleHelp.dispatchEvent(
+            new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+          );
+        });
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 60));
+        });
+        check(
+          'Esc закрывает подсказку поля',
+          !container.querySelector('[data-field-help-panel="title"]') &&
+            titleHelp.getAttribute('aria-expanded') === 'false',
+        );
+
+        await act(async () => {
+          titleHelp.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        });
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 60));
+        });
+        await act(async () => {
+          titleHelp.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        });
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 60));
+        });
+        check(
+          'повторный клик по «?» закрывает подсказку',
+          !container.querySelector('[data-field-help-panel="title"]') &&
+            titleHelp.getAttribute('aria-expanded') === 'false',
+        );
+
+        await act(async () => {
+          titleHelp.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        });
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 60));
+        });
+        const hideButton = [...container.querySelectorAll('[data-field-help-panel="title"] button')].find(
+          (el) => (el.textContent || '').includes('Понятно, скрыть'),
+        );
+        if (hideButton) {
+          await act(async () => {
+            hideButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+          });
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 60));
+          });
+        }
+        check(
+          'кнопка «Понятно, скрыть» закрывает подсказку',
+          Boolean(hideButton) && !container.querySelector('[data-field-help-panel="title"]'),
+        );
+      }
+
+      const creatineTemplateButton = buttons().find((el) =>
+        (el.textContent || '').includes('Креатин 5 г → объём тренировок'),
+      );
+      check('в мастере есть шаблон креатина', Boolean(creatineTemplateButton));
+      if (creatineTemplateButton) {
+        await act(async () => {
+          creatineTemplateButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        });
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        });
+        const recommendation = container.querySelector('[data-protocol-recommendation="creatine"]');
+        const durationInput = container.querySelector('#lab-wizard-duration');
+        const baselineInput = container.querySelector('#lab-wizard-baseline');
+        check(
+          'шаблон креатина показывает рекомендацию 42 дня и базу 7 дней',
+          Boolean(recommendation) &&
+            String(durationInput?.value || '') === '42' &&
+            String(baselineInput?.value || '') === '7' &&
+            String(recommendation?.textContent || '').includes('42–56 дн.'),
+          String(recommendation?.textContent || '').slice(0, 180),
+        );
+
+        const whyToggle = container.querySelector('[data-protocol-why-toggle]');
+        if (whyToggle) {
+          await act(async () => {
+            whyToggle.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+          });
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 60));
+          });
+        }
+        check(
+          'кнопка «Почему столько?» объясняет загрузку и насыщение',
+          Boolean(whyToggle) &&
+            String(container.querySelector('[data-protocol-why]')?.textContent || '').includes(
+              'загрузка занимает 5–7 дней',
+            ),
+        );
+
+        if (durationInput) {
+          const setInputValue = (input, value) => {
+            const setter = Object.getOwnPropertyDescriptor(
+              window.HTMLInputElement.prototype,
+              'value',
+            )?.set;
+            setter?.call(input, value);
+            input.dispatchEvent(new window.Event('input', { bubbles: true }));
+          };
+          await act(async () => {
+            setInputValue(durationInput, '21');
+          });
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 80));
+          });
+          check(
+            'короткий срок креатина подсвечивается мягким предупреждением',
+            Boolean(container.querySelector('[data-protocol-warning="duration_short"]')) &&
+              text().includes('загрузки и 3–4 недели насыщения'),
+          );
+
+          const applyButton = container.querySelector('[data-apply-recommendation]');
+          check('в рекомендации есть кнопка «Поставить рекомендованные»', Boolean(applyButton));
+          if (applyButton) {
+            await act(async () => {
+              applyButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+            });
+            await act(async () => {
+              await new Promise((resolve) => setTimeout(resolve, 80));
+            });
+            check(
+              'кнопка возвращает рекомендованные 42 дня и 7 дней базы и снимает предупреждение',
+              String(container.querySelector('#lab-wizard-duration')?.value || '') === '42' &&
+                String(container.querySelector('#lab-wizard-baseline')?.value || '') === '7' &&
+                !container.querySelector('[data-protocol-warning="duration_short"]'),
+            );
+          }
+        }
+      }
+
+      const closeWizard = container.querySelector('[role="dialog"] [aria-label="Закрыть"]');
+      if (closeWizard) {
+        await act(async () => {
+          closeWizard.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        });
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        });
+      }
+    }
+  }
+}
+
 // Возвращаемся в профиль для проверок напоминаний и резервной копии.
 await clickNav('Профиль');
 await openProfileSettings();

@@ -7,6 +7,7 @@
  * честные формулировки, что стоит измерить и насколько тема изучена в общем.
  */
 import type { ExperimentDesign, ExperimentMetricValueType } from '../types';
+import { protocolGuidanceForIdea } from './labGuide';
 
 export type LabConfounderGroup = 'state' | 'health' | 'nutrition' | 'lifestyle' | 'other';
 
@@ -306,6 +307,12 @@ export interface LabResearchIdea {
   durationDays: number;
   baselineDays?: number;
   keywords: string[];
+  /** Профиль сроков из labGuide (для подсказок в мастере и карточках). */
+  protocolProfileId?: string;
+  /** Почему рекомендуется такой срок — честно и без выдуманных цифр. */
+  durationWhy?: string;
+  minDurationDays?: number;
+  maxDurationDays?: number;
 }
 
 export const LAB_IDEAS_NOTE =
@@ -325,22 +332,33 @@ const idea = (
   durationDays: number,
   keywords: string[],
   baselineDays?: number,
-): LabResearchIdea => ({
-  id,
-  title,
-  category,
-  summary,
-  why,
-  whatToMeasure,
-  predictability,
-  predictabilityLabel: LAB_PREDICTABILITY_LABELS[predictability],
-  suggestedOutcome,
-  suggestedFactors,
-  suggestedDesign,
-  durationDays,
-  ...(baselineDays !== undefined ? { baselineDays } : {}),
-  keywords,
-});
+): LabResearchIdea => {
+  const profile = protocolGuidanceForIdea(id);
+  return {
+    id,
+    title,
+    category,
+    summary,
+    why,
+    whatToMeasure,
+    predictability,
+    predictabilityLabel: LAB_PREDICTABILITY_LABELS[predictability],
+    suggestedOutcome,
+    suggestedFactors,
+    suggestedDesign,
+    durationDays,
+    ...(baselineDays !== undefined ? { baselineDays } : {}),
+    keywords,
+    ...(profile
+      ? {
+          protocolProfileId: profile.id,
+          durationWhy: profile.why,
+          minDurationDays: profile.minDays,
+          maxDurationDays: profile.maxDays,
+        }
+      : {}),
+  };
+};
 
 export const LAB_RESEARCH_IDEAS: LabResearchIdea[] = [
   idea(
@@ -357,7 +375,7 @@ export const LAB_RESEARCH_IDEAS: LabResearchIdea[] = [
       { name: 'Вода', unit: 'л', valueType: 'number', type: 'hydration', sourceId: 'nutrition.water' },
     ],
     'continuous',
-    21,
+    28,
     ['сауна', 'хамам', 'баня', 'восстановление', 'сон', 'тепло', 'термотерапия'],
   ),
   idea(
@@ -391,7 +409,7 @@ export const LAB_RESEARCH_IDEAS: LabResearchIdea[] = [
       { name: 'Сон', unit: 'ч', valueType: 'number', type: 'sleep', sourceId: 'sleep.duration' },
     ],
     'ab',
-    28,
+    42,
     ['креатин', 'добавки', 'объём', 'тоннаж', 'сила', 'мышцы'],
     7,
   ),
@@ -409,9 +427,9 @@ export const LAB_RESEARCH_IDEAS: LabResearchIdea[] = [
       { name: 'Калории', unit: 'ккал', valueType: 'number', type: 'nutrition', sourceId: 'nutrition.calories' },
     ],
     'aba',
-    21,
+    28,
     ['белок', 'протеин', 'питание', 'сон', 'рацион', 'еда'],
-    5,
+    7,
   ),
   idea(
     'idea_water_steps',
@@ -461,7 +479,7 @@ export const LAB_RESEARCH_IDEAS: LabResearchIdea[] = [
       { name: 'Самочувствие утром', unit: 'баллы (1–10)', valueType: 'scale', type: 'mental' },
     ],
     'continuous',
-    21,
+    28,
     ['алкоголь', 'пиво', 'вино', 'сон', 'похмелье', 'вечер'],
   ),
   idea(
@@ -478,9 +496,9 @@ export const LAB_RESEARCH_IDEAS: LabResearchIdea[] = [
       { name: 'Уровень стресса', unit: 'баллы (1–10)', valueType: 'scale', type: 'mental', lowerBetter: true },
     ],
     'aba',
-    21,
+    28,
     ['экран', 'телефон', 'стресс', 'сон', 'засыпание', 'вечер', 'привычка'],
-    5,
+    7,
   ),
   idea(
     'idea_walk_soreness',
@@ -513,9 +531,9 @@ export const LAB_RESEARCH_IDEAS: LabResearchIdea[] = [
       { name: 'Силовая тренировка', unit: 'да/нет', valueType: 'boolean', type: 'training', sourceId: 'workout.count' },
     ],
     'aba',
-    21,
+    28,
     ['растяжка', 'мобилити', 'гибкость', 'спина', 'боль', 'шея', 'суставы'],
-    5,
+    7,
   ),
   idea(
     'idea_breathing_stress',
@@ -530,9 +548,10 @@ export const LAB_RESEARCH_IDEAS: LabResearchIdea[] = [
       { name: 'Дыхательная практика', unit: 'да/нет', valueType: 'boolean', type: 'mental' },
       { name: 'Качество сна', unit: 'баллы (1–10)', valueType: 'scale', type: 'sleep', sourceId: 'sleep.quality' },
     ],
-    'continuous',
-    21,
+    'aba',
+    28,
     ['дыхание', 'медитация', 'стресс', 'тревога', 'расслабление', 'настроение'],
+    7,
   ),
   idea(
     'idea_steps_mood',
@@ -565,7 +584,7 @@ export const LAB_RESEARCH_IDEAS: LabResearchIdea[] = [
       { name: 'Калории', unit: 'ккал', valueType: 'number', type: 'nutrition', sourceId: 'nutrition.calories' },
     ],
     'continuous',
-    21,
+    28,
     ['ужин', 'еда', 'питание', 'сон', 'калории', 'вечер'],
   ),
   idea(

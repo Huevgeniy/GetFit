@@ -35,10 +35,13 @@ execFileSync(
     '--lib', 'es2022,dom',
     '--rootDir', 'src',
     'src/lib/labModel.ts',
+    'src/lib/labGuide.ts',
     'src/lib/labCatalog.ts',
     'src/lib/labSources.ts',
     'src/lib/labAi.ts',
     'src/components/lab/LabOverview.tsx',
+    'src/components/lab/LabFieldHelp.tsx',
+    'src/components/lab/LabGuide.tsx',
     'src/components/lab/LabAiComposer.tsx',
     'src/components/lab/LabExperimentScreen.tsx',
     'src/components/lab/LabMetrics.tsx',
@@ -91,6 +94,7 @@ const { renderToString } = require_(path.join(root, 'node_modules', 'react-dom',
 /** SSR вставляет <!-- --> между текстом и выражениями — убираем для проверок. */
 const htmlText = (html) => String(html).replace(/<!-- -->/g, '');
 const lab = require_(path.join(outDir, 'lib', 'labModel.js'));
+const guide = require_(path.join(outDir, 'lib', 'labGuide.js'));
 const catalog = require_(path.join(outDir, 'lib', 'labCatalog.js'));
 const sources = require_(path.join(outDir, 'lib', 'labSources.js'));
 const labAi = require_(path.join(outDir, 'lib', 'labAi.js'));
@@ -633,7 +637,7 @@ check('подбор тем по интересам: сауна и сон в пр
 const fallbackIdeas = catalog.suggestIdeasByInterests('нечто совсем неизвестное', 5);
 check('подбор тем без совпадений: fallback на популярные, лимит соблюдается', fallbackIdeas.length === 5 && fallbackIdeas[0].id === catalog.LAB_RESEARCH_IDEAS[0].id);
 const ideaExperiment = lab.createExperimentFromIdea(catalog.findLabResearchIdea('idea_sauna_sleep'), { today: '2026-03-01', now: FIXED_NOW, linkedCycleId: 'blk_cycle' });
-check('createExperimentFromIdea: даты, источники, факторы и связь с циклом', ideaExperiment && ideaExperiment.startDate === '2026-03-01' && ideaExperiment.endDate === '2026-03-21' && ideaExperiment.durationDays === 21 && ideaExperiment.status === 'active' && ideaExperiment.dependentMetric.source.sourceId === 'sleep.quality' && ideaExperiment.independentMetrics.length === 2 && ideaExperiment.independentMetrics[0].source.kind === 'manual' && ideaExperiment.independentMetrics[1].source.sourceId === 'nutrition.water' && ideaExperiment.linkedCycleId === 'blk_cycle' && Object.keys(ideaExperiment.dailyLogs).length === 0, JSON.stringify({ d: ideaExperiment?.durationDays, m: ideaExperiment?.dependentMetric?.source }));
+check('createExperimentFromIdea: даты, источники, факторы и связь с циклом', ideaExperiment && ideaExperiment.startDate === '2026-03-01' && ideaExperiment.endDate === '2026-03-28' && ideaExperiment.durationDays === 28 && ideaExperiment.status === 'active' && ideaExperiment.dependentMetric.source.sourceId === 'sleep.quality' && ideaExperiment.independentMetrics.length === 2 && ideaExperiment.independentMetrics[0].source.kind === 'manual' && ideaExperiment.independentMetrics[1].source.sourceId === 'nutrition.water' && ideaExperiment.linkedCycleId === 'blk_cycle' && Object.keys(ideaExperiment.dailyLogs).length === 0, JSON.stringify({ d: ideaExperiment?.durationDays, m: ideaExperiment?.dependentMetric?.source }));
 
 /* ------------------------------------------------------------------ */
 /* 6. Слияние облака и локального кэша                                  */
@@ -711,8 +715,218 @@ check('все шаблоны имеют валидные источники', la
 }));
 const creatineTemplate = lab.EXPERIMENT_TEMPLATES.find((template) => template.id === 'tpl_creatine_volume');
 const fromTemplate = lab.createExperimentFromTemplate(creatineTemplate, { today: '2026-03-01', now: FIXED_NOW });
-check('создание из шаблона: даты, дизайн, статус, фазы', fromTemplate.design === 'ab' && fromTemplate.startDate === '2026-03-01' && fromTemplate.endDate === '2026-03-28' && fromTemplate.durationDays === 28 && fromTemplate.status === 'active' && lab.experimentPhases(fromTemplate).length === 2, JSON.stringify({ end: fromTemplate.endDate, phases: lab.experimentPhases(fromTemplate).length }));
+check('создание из шаблона: даты, дизайн, статус, фазы', fromTemplate.design === 'ab' && fromTemplate.startDate === '2026-03-01' && fromTemplate.endDate === '2026-04-11' && fromTemplate.durationDays === 42 && fromTemplate.baselineDays === 7 && fromTemplate.status === 'active' && lab.experimentPhases(fromTemplate).length === 2, JSON.stringify({ end: fromTemplate.endDate, phases: lab.experimentPhases(fromTemplate).length }));
 check('создание из шаблона: источники и пустые логи', fromTemplate.dependentMetric.source?.sourceId === 'workout.tonnage' && fromTemplate.independentMetrics[0].source?.kind === 'manual' && Object.keys(fromTemplate.dailyLogs).length === 0);
+
+/* --- Гид, профили сроков, подсказки и мягкие предупреждения --- */
+const creatineProfile = guide.getProtocolProfile('creatine');
+check(
+  'Гид: креатин требует загрузки/насыщения и 6–8 недель с базой 7–14',
+  Boolean(creatineProfile) &&
+    creatineProfile.design === 'ab' &&
+    creatineProfile.minDays === 42 &&
+    creatineProfile.recommendedDays === 42 &&
+    creatineProfile.maxDays >= 56 &&
+    creatineProfile.baselineMinDays === 7 &&
+    creatineProfile.baselineMaxDays === 14 &&
+    /загрузк/i.test(creatineProfile.why) &&
+    /насыщ/i.test(creatineProfile.why),
+  JSON.stringify(creatineProfile),
+);
+check(
+  'Гид: у всех профилей сроков валидные дизайны, диапазоны и подсказки',
+  guide.LAB_DURATION_TABLE_PROFILE_IDS.length === guide.LAB_PROTOCOL_PROFILE_LIST.length &&
+    guide.LAB_DURATION_TABLE_PROFILE_IDS.every((id) => {
+      const item = guide.LAB_PROTOCOL_PROFILES[id];
+      return (
+        item &&
+        ['continuous', 'ab', 'aba'].includes(item.design) &&
+        item.minDays > 0 &&
+        item.recommendedDays >= item.minDays &&
+        item.maxDays >= item.recommendedDays &&
+        item.why.length > 30 &&
+        item.baselineWhy.length > 10 &&
+        item.shortWarning.length > 10 &&
+        (item.design === 'continuous'
+          ? item.baselineMaxDays === 0
+          : item.baselineMinDays >= 5 && item.baselineMaxDays >= item.baselineMinDays)
+      );
+    }),
+);
+check(
+  'Гид: ключевые профили соответствуют темам (сон, кофеин, добавки, вода, сауна, цикл, привычка)',
+  (() => {
+    const p = guide.LAB_PROTOCOL_PROFILES;
+    const expect = (id, design, min, rec, max, baseMin, baseRec, baseMax) =>
+      p[id] &&
+      p[id].design === design &&
+      p[id].minDays === min &&
+      p[id].recommendedDays === rec &&
+      p[id].maxDays === max &&
+      p[id].baselineMinDays === baseMin &&
+      p[id].recommendedBaselineDays === baseRec &&
+      p[id].baselineMaxDays === baseMax;
+    return (
+      expect('sleep_strength', 'continuous', 21, 28, 42, 0, 0, 0) &&
+      expect('caffeine_performance', 'continuous', 14, 21, 28, 0, 0, 0) &&
+      expect('creatine', 'ab', 42, 42, 56, 7, 7, 14) &&
+      expect('supplement', 'ab', 28, 28, 42, 7, 7, 7) &&
+      expect('nutrition_body', 'aba', 28, 28, 42, 7, 7, 14) &&
+      expect('daily_activity', 'continuous', 14, 21, 28, 0, 0, 0) &&
+      expect('sauna_recovery', 'continuous', 21, 28, 42, 0, 0, 0) &&
+      expect('sleep_habit', 'continuous', 21, 28, 42, 0, 0, 0) &&
+      expect('stress_habit', 'aba', 21, 28, 42, 7, 7, 7) &&
+      expect('pain_mobility', 'aba', 21, 28, 42, 7, 7, 7) &&
+      expect('training_cycle', 'continuous', 28, 28, 56, 0, 0, 0) &&
+      expect('habit', 'continuous', 21, 21, 28, 0, 0, 0)
+    );
+  })(),
+);
+check(
+  'Гид: каталог и шаблоны соответствуют рекомендованным срокам и дизайнам',
+  catalog.LAB_RESEARCH_IDEAS.every((idea) => {
+    const profile = guide.protocolGuidanceForIdea(idea.id);
+    if (!profile) return false;
+    const baselineOk =
+      profile.design === 'continuous'
+        ? idea.baselineDays === undefined
+        : idea.baselineDays >= profile.baselineMinDays && idea.baselineDays <= profile.baselineMaxDays;
+    return (
+      idea.protocolProfileId === profile.id &&
+      idea.suggestedDesign === profile.design &&
+      idea.durationDays >= profile.minDays &&
+      idea.durationDays <= profile.maxDays &&
+      baselineOk &&
+      typeof idea.durationWhy === 'string' &&
+      idea.durationWhy.length > 30
+    );
+  }) &&
+    lab.EXPERIMENT_TEMPLATES.every((template) => {
+      const profile = guide.protocolGuidanceForTemplate(template.id);
+      if (!profile) return false;
+      const baselineOk =
+        profile.design === 'continuous'
+          ? !template.baselineDays
+          : template.baselineDays >= profile.baselineMinDays && template.baselineDays <= profile.baselineMaxDays;
+      return (
+        template.protocolProfileId === profile.id &&
+        template.design === profile.design &&
+        template.durationDays >= profile.minDays &&
+        template.durationDays <= profile.maxDays &&
+        baselineOk
+      );
+    }),
+);
+check(
+  'Гид: протокол предупреждает о коротком сроке, короткой базе и лишних факторах',
+  ['duration_short', 'baseline_short', 'factors_many'].every((id) =>
+    guide
+      .protocolWarnings({
+        design: 'ab',
+        durationDays: 21,
+        baselineDays: 3,
+        profile: creatineProfile,
+        factorCount: 4,
+      })
+      .some((warning) => warning.id === id),
+  ) &&
+    guide
+      .protocolWarnings({
+        design: 'aba',
+        durationDays: 10,
+        baselineDays: 10,
+        profile: null,
+        factorCount: 2,
+      })
+      .some((warning) => warning.id === 'baseline_consumes_all') &&
+    guide.protocolWarnings({
+      design: 'ab',
+      durationDays: 42,
+      baselineDays: 7,
+      profile: creatineProfile,
+      factorCount: 2,
+    }).length === 0 &&
+    guide
+      .protocolWarnings({
+        design: 'continuous',
+        durationDays: 42,
+        baselineDays: 0,
+        profile: creatineProfile,
+        factorCount: 2,
+      })
+      .some((warning) => warning.id === 'design_suggestion') &&
+    guide.inferProtocolProfile({ title: 'Креатин 5 г → объём', tags: [] })?.id === 'creatine' &&
+    guide.inferProtocolProfile({ title: 'Сауна и сон', tags: ['восстановление'] })?.id === 'sauna_recovery' &&
+    guide.inferProtocolProfile({ title: 'Совершенно неизвестная тема', tags: [] }) === null,
+);
+check(
+  'Гид: разделы объясняют влияние, базу, измерения, исказители, повторы и циклы',
+  ['what-affects', 'baseline', 'measure', 'confounders', 'repeats', 'cycles'].every((id) =>
+    guide.LAB_GUIDE_SECTIONS.some((section) => section.id === id),
+  ) &&
+    guide.LAB_GUIDE_SECTIONS.every(
+      (section) =>
+        section.title &&
+        section.summary &&
+        ((section.bullets && section.bullets.length) || (section.paragraphs && section.paragraphs.length)),
+    ) &&
+    guide.LAB_GUIDE_STEPS.length === 6 &&
+    guide.LAB_GUIDE_CHECKLIST.length >= 5 &&
+    guide.LAB_DESIGN_NOTE.length > 30 &&
+    /не медицинская рекомендация/.test(guide.LAB_GUIDE_DISCLAIMER) &&
+    /не гарантия эффекта/.test(guide.LAB_GUIDE_DISCLAIMER),
+);
+const guideTexts = JSON.stringify([
+  guide.LAB_GUIDE_SECTIONS,
+  guide.LAB_GUIDE_STEPS,
+  guide.LAB_GUIDE_MISTAKES,
+  guide.LAB_GUIDE_CHECKLIST,
+  guide.LAB_FIELD_HELP,
+  guide.LAB_PROTOCOL_PROFILE_LIST,
+]);
+check(
+  'Гид: тексты без процентов, ссылок и слова «доказано»',
+  !/доказано|pubmed|doi\.org|https?:\/\/|\d+\s*%/i.test(guideTexts),
+  guideTexts.match(/доказано|pubmed|doi\.org|https?:\/\/|\d+\s*%/i)?.[0] || 'чисто',
+);
+check(
+  'Гид: подсказки «?» описаны для всех полей мастера',
+  [
+    'template',
+    'title',
+    'hypothesis',
+    'design',
+    'start',
+    'duration',
+    'baseline',
+    'outcome',
+    'factors',
+    'metricUnit',
+    'metricType',
+    'metricTarget',
+    'metricSource',
+    'lowerBetter',
+    'factorRequired',
+    'expectedEffect',
+    'tags',
+    'notes',
+    'reminder',
+    'afterCreate',
+    'repeatSeries',
+    'repeatAttempt',
+    'changeNote',
+    'linkedCycle',
+  ].every((key) => guide.LAB_FIELD_HELP[key]?.title && guide.LAB_FIELD_HELP[key]?.text) &&
+    Object.keys(guide.LAB_FIELD_HELP).length >= 20,
+);
+check(
+  'Гид: памятка для ИИ требует учитывать сроки и креатин',
+  /ОРИЕНТИРЫ ПО СРОКАМ/.test(guide.LAB_AI_PROTOCOL_GUIDANCE) &&
+    /креатин/i.test(guide.LAB_AI_PROTOCOL_GUIDANCE) &&
+    /42/.test(guide.LAB_AI_PROTOCOL_GUIDANCE) &&
+    /загрузк/i.test(guide.LAB_AI_PROTOCOL_GUIDANCE) &&
+    /ОРИЕНТИРЫ ПО СРОКАМ/.test(labAi.LAB_AI_SYSTEM_INSTRUCTION),
+);
 
 /* ------------------------------------------------------------------ */
 /* 8. Источники приложения и автозаполнение                             */
@@ -1041,6 +1255,7 @@ check('дисклеймер ИИ не пустой', labAi.LAB_AI_DISCLAIMER.len
 /* 10. SSR-рендер экранов Лаборатории                                  */
 /* ------------------------------------------------------------------ */
 const overviewMod = require_(path.join(outDir, 'components', 'lab', 'LabOverview.js'));
+const guideMod = require_(path.join(outDir, 'components', 'lab', 'LabGuide.js'));
 const composerMod = require_(path.join(outDir, 'components', 'lab', 'LabAiComposer.js'));
 const screenMod = require_(path.join(outDir, 'components', 'lab', 'LabExperimentScreen.js'));
 const metricsMod = require_(path.join(outDir, 'components', 'lab', 'LabMetrics.js'));
@@ -1077,6 +1292,45 @@ check(
   'Обзор показывает свои показатели и ежедневный чек-ин',
   overviewHtml.includes('Свои показатели') && overviewHtml.includes('Отметить') && overviewHtml.includes('Креатин и отжимания'),
   overviewHtml.slice(0, 200),
+);
+check(
+  'Обзор показывает карточку гайда «Как это работает»',
+  overviewHtml.includes('data-lab-guide-card') &&
+    htmlText(overviewHtml).includes('Открыть гид') &&
+    htmlText(overviewHtml).includes('креатину нужно 6–8 недель'),
+  overviewHtml.slice(0, 200),
+);
+
+const guideHtml = renderToString(
+  React.createElement(guideMod.LabGuidePanel, {
+    onNewExperiment: noop,
+    onGoTab: noop,
+  }),
+);
+const guideText = htmlText(guideHtml);
+check(
+  'Гид: рендерит шаги, дизайны, таблицу сроков с креатином, разделы и оговорку',
+  guideHtml.includes('data-lab-guide') &&
+    guideHtml.includes('data-guide-section="steps"') &&
+    guideHtml.includes('data-guide-design="continuous"') &&
+    guideHtml.includes('data-guide-design="ab"') &&
+    guideHtml.includes('data-guide-design="aba"') &&
+    guideHtml.includes('data-guide-duration-row="creatine"') &&
+    guideText.includes('загрузка + насыщение') &&
+    guideText.includes('загрузка занимает 5–7 дней') &&
+    guideText.includes('Что на что влияет и что отслеживается') &&
+    guideText.includes('Что такое база (A)') &&
+    guideText.includes('Исказители: зачем их отмечать') &&
+    guideText.includes('не медицинская рекомендация'),
+  guideText.slice(0, 220),
+);
+check(
+  'Гид: есть навигация по разделам, чек-лист и кнопки создания',
+  guideHtml.includes('data-guide-nav') &&
+    guideHtml.includes('data-guide-new-experiment') &&
+    guideText.includes('Чек-лист перед стартом') &&
+    guideText.includes('Создать исследование') &&
+    guideText.includes('Выбрать тему на Обзоре'),
 );
 
 const screenHtml = renderToString(
@@ -1288,7 +1542,81 @@ const wizardNewHtml = renderToString(
     onSubmit: noop,
   }),
 );
-check('Мастер по шаблону открывает готовое исследование', wizardNewHtml.includes('Вода 2,5 л → шаги за день') && wizardNewHtml.includes('Шаги за день') && wizardNewHtml.includes('Создать и начать'));
+check(
+  'Мастер по шаблону открывает готовое исследование',
+  wizardNewHtml.includes('Вода 2,5 л → шаги за день') &&
+    wizardNewHtml.includes('Шаги за день') &&
+    wizardNewHtml.includes('Создать и начать'),
+);
+check(
+  'Мастер: у полей есть кнопки-подсказки «?», по умолчанию тексты свёрнуты',
+  ['template', 'title', 'hypothesis', 'design', 'start', 'duration', 'baseline', 'outcome', 'factors'].every(
+    (key) => wizardNewHtml.includes(`data-field-help="${key}"`),
+  ) &&
+    /aria-expanded="false"/.test(wizardNewHtml) &&
+    !wizardNewHtml.includes('data-field-help-panel='),
+  wizardNewHtml.slice(0, 220),
+);
+
+const creatineIdeaData = catalog.findLabResearchIdea('idea_creatine_volume');
+const creatineIdeaPrefill = lab.createExperimentFromIdea(creatineIdeaData, { today: TODAY });
+const wizardCreatineHtml = renderToString(
+  React.createElement(wizardMod.LabExperimentWizard, {
+    initial: null,
+    prefill: creatineIdeaPrefill,
+    protocolProfileId: creatineIdeaData.protocolProfileId,
+    mode: 'idea',
+    today: TODAY,
+    labData,
+    onClose: noop,
+    onSubmit: noop,
+  }),
+);
+const wizardCreatineText = htmlText(wizardCreatineHtml);
+check(
+  'Мастер креатина: рекомендует 42–56 дней с базой 7–14 и объясняет загрузку/насыщение',
+  wizardCreatineHtml.includes('data-protocol-recommendation="creatine"') &&
+    wizardCreatineHtml.includes('data-apply-recommendation') &&
+    wizardCreatineHtml.includes('data-protocol-why-toggle') &&
+    wizardCreatineText.includes('Поставить рекомендованные') &&
+    wizardCreatineText.includes('Почему столько?') &&
+    wizardCreatineText.includes('42–56 дн. (минимум 42)') &&
+    wizardCreatineText.includes('база 7–14 дн.') &&
+    wizardCreatineHtml.includes('value="42"') &&
+    wizardCreatineHtml.includes('value="7"') &&
+    !wizardCreatineHtml.includes('data-protocol-why>'),
+  wizardCreatineText.slice(0, 260),
+);
+check(
+  'Мастер креатина: нет предупреждений на рекомендованном протоколе',
+  !wizardCreatineHtml.includes('data-protocol-warnings'),
+);
+const shortCreatinePrefill = {
+  ...creatineIdeaPrefill,
+  durationDays: 21,
+  baselineDays: 3,
+};
+const wizardShortCreatineHtml = renderToString(
+  React.createElement(wizardMod.LabExperimentWizard, {
+    initial: null,
+    prefill: shortCreatinePrefill,
+    protocolProfileId: 'creatine',
+    mode: 'idea',
+    today: TODAY,
+    labData,
+    onClose: noop,
+    onSubmit: noop,
+  }),
+);
+check(
+  'Мастер: мягко предупреждает о коротком сроке и базе, не блокируя сохранение',
+  wizardShortCreatineHtml.includes('data-protocol-warnings') &&
+    wizardShortCreatineHtml.includes('data-protocol-warning="duration_short"') &&
+    wizardShortCreatineHtml.includes('data-protocol-warning="baseline_short"') &&
+    htmlText(wizardShortCreatineHtml).includes('5–7 дней загрузки и 3–4 недели насыщения') &&
+    wizardShortCreatineHtml.includes('Создать и начать'),
+  wizardShortCreatineHtml.slice(0, 260),
+);
 
 const checkinHtml = renderToString(
   React.createElement(checkinMod.LabCheckinModal, {
@@ -1509,6 +1837,14 @@ check(
     ideasPanelText.includes('Настроить в мастере'),
   ideasPanelText.slice(0, 220),
 );
+check(
+  'Панель тем: у карточек есть объяснение срока и дизайна',
+  ideasPanelHtml.includes('data-idea-duration-why="idea_sauna_sleep"') &&
+    ideasPanelHtml.includes('data-idea-duration-why="idea_creatine_volume"') &&
+    ideasPanelText.includes('Почему такой срок и дизайн?') &&
+    ideasPanelText.includes('загрузка занимает 5–7 дней'),
+  ideasPanelText.slice(0, 220),
+);
 const firstIdea = catalog.LAB_RESEARCH_IDEAS[0];
 const ideasPanelPlain = ideasPanelText.replace(/<[^>]*>/g, ' ');
 const ideasForbiddenMatch = ideasPanelPlain.match(/доказано|pubmed|doi\.org|https?:\/\//i);
@@ -1516,6 +1852,7 @@ const ideasFirstLabel = catalog.LAB_PREDICTABILITY_LABELS[firstIdea.predictabili
 check(
   'Панель тем: карточки честные — без процентов, ссылок и «доказано»',
   !ideasForbiddenMatch && ideasPanelText.includes(ideasFirstLabel),
+
   JSON.stringify({
     forbidden: ideasForbiddenMatch ? ideasForbiddenMatch[0] : null,
     label: ideasFirstLabel,
@@ -1697,6 +2034,9 @@ check(
 check(
   'Контейнер Лаборатории: запрос исследования цикла не ломает SSR-рендер',
   labViewHtml.includes('tour-lab-tab-overview') &&
+    labViewHtml.includes('tour-lab-tab-guide') &&
+    labViewHtml.includes('data-lab-guide-button') &&
+    labViewHtml.includes('data-lab-guide-card') &&
     labViewHtml.includes('tour-lab-banner') &&
     !labViewHtml.includes('data-repeat-block'),
   labViewHtml.slice(0, 200),

@@ -1034,11 +1034,13 @@ const labHtml = renderToString(
   React.createElement(LabViewMod.ResearchLabView, propsFor({ aiAvailable: true })),
 );
 check(
-  '«Лаборатория»: четыре вкладки с id для тура',
-  ['tour-lab-tab-overview', 'tour-lab-tab-experiments', 'tour-lab-tab-metrics', 'tour-lab-tab-links'].every((id) =>
+  '«Лаборатория»: пять вкладок с id для тура, включая гид',
+  ['tour-lab-tab-overview', 'tour-lab-tab-experiments', 'tour-lab-tab-metrics', 'tour-lab-tab-links', 'tour-lab-tab-guide'].every((id) =>
     labHtml.includes(id),
   ) &&
-    ['Обзор', 'Исследования', 'Показатели', 'Связи'].every((label) => labHtml.includes(label)),
+    ['Обзор', 'Исследования', 'Показатели', 'Связи', 'Гид'].every((label) => labHtml.includes(label)) &&
+    labHtml.includes('data-lab-guide-button') &&
+    labHtml.includes('data-lab-guide-card'),
   labHtml.slice(0, 200),
 );
 check('«Лаборатория»: на обзоре есть тур-якорь и пустое состояние без выдуманных цифр', labHtml.includes('tour-lab-overview') && labHtml.includes('Активных исследований пока нет'));

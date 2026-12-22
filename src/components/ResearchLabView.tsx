@@ -10,9 +10,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
+  BookOpen,
   CheckCircle2,
   Copy,
   FlaskConical,
+  HelpCircle,
   Info,
   Layers,
   Link2,
@@ -63,6 +65,7 @@ import { addBodyCustomMetric } from '../lib/bodyProgress';
 import { normalizeBodyProfile } from '../lib/bodyModel';
 import { LabBadge, formatLongDate, formatRuNumber, formatShortDate } from './lab/labUi';
 import { LabOverview, type LabTabId } from './lab/LabOverview';
+import { LabGuidePanel } from './lab/LabGuide';
 import { LabIdeasPanel } from './lab/LabIdeasPanel';
 import { LabAiComposer } from './lab/LabAiComposer';
 import {
@@ -126,6 +129,7 @@ interface WizardState {
   repeatContext?: LabRepeatContext | null;
   linkedCycle?: LabLinkedCycle | null;
   prefill?: Experiment | null;
+  protocolProfileId?: string;
 }
 
 /** Собирает все попытки одной серии (по seriesId и связям repeatOf). */
@@ -176,6 +180,12 @@ const TABS: Array<{ id: LabTabId; domId: string; label: string; icon: React.Reac
     domId: 'tour-lab-tab-links',
     label: 'Связи',
     icon: <Link2 className="w-3.5 h-3.5" />,
+  },
+  {
+    id: 'guide',
+    domId: 'tour-lab-tab-guide',
+    label: 'Гид',
+    icon: <BookOpen className="w-3.5 h-3.5" />,
   },
 ];
 
@@ -380,7 +390,12 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
       notify('Не удалось подготовить исследование по выбранной теме.', 'error');
       return;
     }
-    setWizard({ initial: null, mode: 'idea', prefill });
+    setWizard({
+      initial: null,
+      mode: 'idea',
+      prefill,
+      protocolProfileId: idea.protocolProfileId,
+    });
   };
 
   const openCycleWizard = (cycleInput: LabLinkedCycle) => {
@@ -1066,14 +1081,25 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={focusAiInput}
-            className="px-3.5 py-2 rounded-xl text-xs font-bold bg-cyan-400 text-slate-950 hover:bg-cyan-300 transition flex items-center gap-1.5 shrink-0"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            Спросить ИИ
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-lab-guide-button
+              onClick={() => switchTab('guide')}
+              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-800 text-slate-200 border border-slate-700 hover:border-cyan-500/50 hover:text-cyan-200 transition flex items-center gap-1.5"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              Как это работает
+            </button>
+            <button
+              type="button"
+              onClick={focusAiInput}
+              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-cyan-400 text-slate-950 hover:bg-cyan-300 transition flex items-center gap-1.5 shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Спросить ИИ
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1081,7 +1107,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
       <div
         role="tablist"
         aria-label="Разделы лаборатории"
-        className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-slate-900/80 rounded-xl border border-slate-800"
+        className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1 bg-slate-900/80 rounded-xl border border-slate-800"
       >
         {TABS.map((item) => {
           const active = tab === item.id;
@@ -1196,6 +1222,11 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
           labData={labData}
           onOpenExperiment={openExperiment}
           onGoMetrics={() => switchTab('metrics')}
+        />
+      ) : tab === 'guide' ? (
+        <LabGuidePanel
+          onNewExperiment={() => openNewExperiment()}
+          onGoTab={(next) => switchTab(next)}
         />
       ) : (
         <div id="tour-lab-experiments" className="space-y-4">
@@ -1559,6 +1590,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
           repeatContext={wizard.repeatContext}
           linkedCycle={wizard.linkedCycle}
           prefill={wizard.prefill}
+          protocolProfileId={wizard.protocolProfileId}
           mode={wizard.mode}
           today={today}
           labData={labData}
