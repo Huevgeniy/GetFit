@@ -13,6 +13,7 @@ import {
   Layers,
   Clock,
   Repeat2,
+  Sparkles,
 } from 'lucide-react';
 import type {
   Experiment,
@@ -20,15 +21,19 @@ import type {
   ExperimentMetric,
   ExperimentMetricSource,
   ExperimentMetricValueType,
+  ExperimentReminderSchedule,
 } from '../../types';
 import type { LabAppData } from '../../lib/labSources';
 import {
   LAB_SOURCE_GROUP_LABELS,
+  buildLabSourceSummary,
   labSourceChoiceFromSource,
   listAvailableSources,
   type LabSourceChoice,
   type LabSourceGroup,
 } from '../../lib/labSources';
+import { apiFetch } from '../../lib/api';
+import { sanitizeLabAiActions } from '../../lib/labAi';
 import {
   EXPERIMENT_DESIGNS,
   EXPERIMENT_DESIGN_HINTS,
@@ -42,6 +47,7 @@ import {
   defaultBaselineDays,
   experimentPhases,
   newLabId,
+  normalizeExperiment,
 } from '../../lib/labModel';
 import {
   formatProfileBaseline,
@@ -60,10 +66,38 @@ interface MetricRow {
   unit: string;
   valueType: ExperimentMetricValueType;
   targetValue: string;
+  /** Цель фактора на кг веса (например, белок 1.6 г/кг). */
+  targetPerKg?: string;
   sourceKey: string;
   type: string;
   lowerBetter?: boolean;
   required?: boolean;
+}
+
+type MetricRole = 'outcome' | 'factor' | 'additional';
+
+const REMINDER_WEEKDAYS: Array<{ value: number; label: string }> = [
+  { value: 1, label: 'Пн' },
+  { value: 2, label: 'Вт' },
+  { value: 3, label: 'Ср' },
+  { value: 4, label: 'Чт' },
+  { value: 5, label: 'Пт' },
+  { value: 6, label: 'Сб' },
+  { value: 7, label: 'Вс' },
+];
+
+function normalizeWeekdays(raw: unknown): number[] {
+  const set = new Set<number>();
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const day = Math.round(Number(item));
+    if (Number.isFinite(day) && day >= 1 && day <= 7) set.add(day);
+  }
+  if (!set.size) return [1, 2, 3, 4, 5, 6, 7];
+  return Array.from(set).sort((a, b) => a - b);
+}
+
+function normalizeReminderSchedule(raw: unknown): ExperimentReminderSchedule {
+  return raw === 'weekdays' || raw === 'interval' ? raw : 'daily';
 }
 
 interface WizardFormState {
@@ -78,8 +112,13 @@ interface WizardFormState {
   notes: string;
   reminderEnabled: boolean;
   reminderTime: string;
+  reminderSchedule: ExperimentReminderSchedule;
+  reminderWeekdays: number[];
+  reminderIntervalDays: number;
+  comparisonDays: number;
   status: 'draft' | 'active';
   dependent: MetricRow;
+  additionalMetrics: MetricRow[];
   factors: MetricRow[];
   templateId?: string;
   changeNote: string;
@@ -140,15 +179,16 @@ function nextRowKey(): string {
   return `row_${Date.now().toString(36)}_${rowSeq}`;
 }
 
-function emptyRow(role: 'outcome' | 'factor'): MetricRow {
+function emptyRow(role: MetricRole): MetricRow {
   return {
     key: nextRowKey(),
     name: '',
     unit: '',
     valueType: 'number',
     targetValue: '',
+    targetPerKg: '',
     sourceKey: '',
-    type: role === 'outcome' ? 'performance' : 'custom',
+    type: role === 'factor' ? 'custom' : 'performance',
   };
 }
 
@@ -170,7 +210,7 @@ function sourceChoiceKey(source: ExperimentMetricSource | undefined, choices: La
 
 function metricToRow(
   metric: ExperimentMetric | undefined,
-  role: 'outcome' | 'factor',
+  role: MetricRole,
   choices: LabSourceChoice[],
 ): MetricRow {
   if (!metric) return emptyRow(role);
@@ -181,8 +221,10 @@ function metricToRow(
     unit: metric.unit || '',
     valueType: metric.valueType || 'number',
     targetValue: metric.targetValue !== undefined && metric.targetValue !== null ? String(metric.targetValue) : '',
+    targetPerKg:
+      metric.targetPerKg !== undefined && metric.targetPerKg !== null ? String(metric.targetPerKg) : '',
     sourceKey: sourceChoiceKey(metric.source, choices),
-    type: metric.type || (role === 'outcome' ? 'performance' : 'custom'),
+    type: metric.type || (role === 'factor' ? 'custom' : 'performance'),
     lowerBetter: metric.lowerBetter,
     required: metric.required,
   };
@@ -213,8 +255,21 @@ function stateFromExperiment(
     notes: experiment.notes || '',
     reminderEnabled: experiment.reminders?.enabled !== false,
     reminderTime: experiment.reminders?.time || '20:00',
+    reminderSchedule: normalizeReminderSchedule(experiment.reminders?.schedule),
+    reminderWeekdays: normalizeWeekdays(experiment.reminders?.weekdays),
+    reminderIntervalDays: (() => {
+      const raw = Math.round(Number(experiment.reminders?.intervalDays));
+      return Number.isFinite(raw) && raw >= 1 && raw <= 30 ? raw : 2;
+    })(),
+    comparisonDays: (() => {
+      const raw = Math.round(Number(experiment.comparisonDays));
+      return Number.isFinite(raw) && raw > 0 ? Math.min(90, raw) : 0;
+    })(),
     status: experiment.status === 'active' ? 'active' : 'draft',
     dependent: metricToRow(experiment.dependentMetric, 'outcome', choices),
+    additionalMetrics: (experiment.additionalMetrics || []).map((metric) =>
+      metricToRow(metric, 'additional', choices),
+    ),
     factors: (experiment.independentMetrics || []).length
       ? experiment.independentMetrics.map((metric) => metricToRow(metric, 'factor', choices))
       : [emptyRow('factor')],
@@ -389,8 +444,13 @@ function initialFormState(
     notes: '',
     reminderEnabled: true,
     reminderTime: '20:00',
+    reminderSchedule: 'daily',
+    reminderWeekdays: [1, 2, 3, 4, 5, 6, 7],
+    reminderIntervalDays: 2,
+    comparisonDays: 0,
     status: 'draft',
     dependent: emptyRow('outcome'),
+    additionalMetrics: [],
     factors: [row],
     templateId: undefined,
     changeNote: '',
@@ -427,7 +487,11 @@ function buildWizardChoices(labData: LabAppData, initial?: Experiment | null): L
   // При редактировании сохраняем и источники с нулём дат: иначе строка
   // потеряет выбранный источник и при сохранении молча станет ручной.
   const initialMetrics = initial
-    ? [initial.dependentMetric, ...(initial.independentMetrics || [])].filter(Boolean)
+    ? [
+        initial.dependentMetric,
+        ...(initial.additionalMetrics || []),
+        ...(initial.independentMetrics || []),
+      ].filter(Boolean)
     : [];
   for (const metric of initialMetrics) {
     const source = metric.source;
@@ -482,6 +546,10 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [showProtocolWhy, setShowProtocolWhy] = useState(false);
+  const [aiIdea, setAiIdea] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [aiAssembled, setAiAssembled] = useState(false);
   const effectiveMode: LabExperimentWizardMode =
     mode || (initial ? 'edit' : repeatFrom ? 'repeat' : prefill ? 'idea' : linkedCycle ? 'cycle' : 'new');
   const isRepeat = effectiveMode === 'repeat' && Boolean(repeatFrom);
@@ -559,7 +627,7 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
     });
   };
 
-  const applySource = (role: 'outcome' | 'factor', rowKey: string, sourceKey: string) => {
+  const applySource = (role: MetricRole, rowKey: string, sourceKey: string) => {
     const choice = choicesByKey.get(sourceKey);
     const applyRow = (row: MetricRow): MetricRow => {
       if (!choice) return { ...row, sourceKey: '' };
@@ -585,11 +653,21 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
       };
     };
     if (role === 'outcome') update({ dependent: applyRow(form.dependent) });
+    else if (role === 'additional')
+      update({
+        additionalMetrics: form.additionalMetrics.map((row) => (row.key === rowKey ? applyRow(row) : row)),
+      });
     else update({ factors: form.factors.map((row) => (row.key === rowKey ? applyRow(row) : row)) });
   };
 
-  const updateRow = (role: 'outcome' | 'factor', rowKey: string, patch: Partial<MetricRow>) => {
+  const updateRow = (role: MetricRole, rowKey: string, patch: Partial<MetricRow>) => {
     if (role === 'outcome') update({ dependent: { ...form.dependent, ...patch } });
+    else if (role === 'additional')
+      update({
+        additionalMetrics: form.additionalMetrics.map((row) =>
+          row.key === rowKey ? { ...row, ...patch } : row,
+        ),
+      });
     else update({ factors: form.factors.map((row) => (row.key === rowKey ? { ...row, ...patch } : row)) });
   };
 
@@ -600,6 +678,23 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
 
   const removeFactor = (rowKey: string) => {
     update({ factors: form.factors.filter((row) => row.key !== rowKey) });
+  };
+
+  const addAdditional = () => {
+    if (form.additionalMetrics.length >= 5) return;
+    update({ additionalMetrics: [...form.additionalMetrics, emptyRow('additional')] });
+  };
+
+  const removeAdditional = (rowKey: string) => {
+    update({ additionalMetrics: form.additionalMetrics.filter((row) => row.key !== rowKey) });
+  };
+
+  const toggleReminderWeekday = (day: number) => {
+    const current = normalizeWeekdays(form.reminderWeekdays);
+    const next = current.includes(day)
+      ? current.filter((item) => item !== day)
+      : [...current, day].sort((a, b) => a - b);
+    update({ reminderWeekdays: next.length ? next : [day] });
   };
 
   const applyTemplate = (templateId: string) => {
@@ -636,20 +731,29 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
     });
   };
 
-  const renderMetricFields = (role: 'outcome' | 'factor', row: MetricRow, index: number) => {
+  const renderMetricFields = (role: MetricRole, row: MetricRow, index: number) => {
     const grouped = GROUP_ORDER.map((group) => ({
       group,
       items: choices.filter((choice) => choice.group === group),
     })).filter((entry) => entry.items.length > 0);
-    const canRemove = role === 'factor' && form.factors.length > 1;
+    const canRemove =
+      role === 'additional' || (role === 'factor' && form.factors.length > 1);
+    const roleTitle =
+      role === 'outcome' ? 'результат' : role === 'additional' ? 'доп. результат' : 'фактор';
+    const rowLabel = `${roleTitle} ${index + 1}`;
+    const removeRow = () => {
+      if (role === 'factor') removeFactor(row.key);
+      else if (role === 'additional') removeAdditional(row.key);
+    };
     return (
       <div
         key={row.key}
+        {...(role === 'additional' ? { 'data-additional-metric': row.key } : {})}
         className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2"
       >
         <div className="flex items-center gap-2">
           <span className="text-[10px] font-bold text-slate-500 shrink-0">
-            {role === 'outcome' ? '🎯' : `${index + 1}.`}
+            {role === 'outcome' ? '🎯' : role === 'additional' ? '📌' : `${index + 1}.`}
           </span>
           <input
             type="text"
@@ -658,16 +762,22 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
             placeholder={
               role === 'outcome'
                 ? 'Например: Жим лёжа · 1ПМ, качество сна, боль в плече'
-                : 'Например: сон, вода, креатин, кофеин'
+                : role === 'additional'
+                  ? 'Например: жим ногами, подтягивания, вес тела, % жира (InBody)'
+                  : 'Например: сон, вода, креатин, белок, кофеин'
             }
-            aria-label={role === 'outcome' ? 'Название показателя результата' : `Название фактора ${index + 1}`}
+            aria-label={
+              role === 'outcome'
+                ? 'Название показателя результата'
+                : `Название: ${rowLabel}`
+            }
             className={inputCls}
           />
           {canRemove && (
             <button
               type="button"
-              onClick={() => removeFactor(row.key)}
-              aria-label={`Удалить фактор ${index + 1}`}
+              onClick={removeRow}
+              aria-label={`Удалить: ${rowLabel}`}
               className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-slate-900 shrink-0"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -696,7 +806,7 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
                   unit: valueType === 'boolean' ? 'да/нет' : row.unit === 'да/нет' ? '' : row.unit,
                 });
               }}
-              aria-label={role === 'outcome' ? 'Тип значения результата' : `Тип фактора ${index + 1}`}
+              aria-label={role === 'outcome' ? 'Тип значения результата' : `Тип: ${rowLabel}`}
               className={inputCls}
             >
               {(['number', 'scale', 'boolean'] as ExperimentMetricValueType[]).map((type) => (
@@ -717,12 +827,27 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
             />
           </div>
         </div>
+        {role === 'factor' && (
+          <div>
+            <LabFieldLabel label="Цель на кг веса (для норм вроде белка)" helpKey="factorTarget" />
+            <input
+              type="number"
+              step="any"
+              min={0}
+              value={row.targetPerKg || ''}
+              onChange={(event) => updateRow(role, row.key, { targetPerKg: event.target.value })}
+              placeholder="например, 1.6 г/кг — пересчитается от последнего веса"
+              aria-label={`Цель на кг веса: ${rowLabel}`}
+              className={inputCls}
+            />
+          </div>
+        )}
         <div>
           <LabFieldLabel label="Источник данных" helpKey="metricSource" />
           <select
             value={row.sourceKey}
             onChange={(event) => applySource(role, row.key, event.target.value)}
-            aria-label={role === 'outcome' ? 'Источник результата' : `Источник фактора ${index + 1}`}
+            aria-label={role === 'outcome' ? 'Источник результата' : `Источник: ${rowLabel}`}
             className={inputCls}
           >
             <option value="">Вручную (ввожу сам)</option>
@@ -784,7 +909,7 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
     );
   };
 
-  const toMetric = (row: MetricRow, role: 'outcome' | 'factor'): ExperimentMetric => {
+  const toMetric = (row: MetricRow, role: MetricRole): ExperimentMetric => {
     const choice = choicesByKey.get(row.sourceKey);
     const source: ExperimentMetricSource = choice ? { ...choice.source } : { kind: 'manual' };
     const rawTarget = row.targetValue.trim();
@@ -793,19 +918,153 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
       const numeric = Number(rawTarget.replace(',', '.'));
       targetValue = Number.isFinite(numeric) && /^-?\d+(?:[.,]\d+)?$/.test(rawTarget) ? numeric : rawTarget;
     }
+    const rawTargetPerKg = (row.targetPerKg || '').trim().replace(',', '.');
+    const numericTargetPerKg = rawTargetPerKg ? Number(rawTargetPerKg) : NaN;
+    const targetPerKg =
+      Number.isFinite(numericTargetPerKg) && numericTargetPerKg > 0
+        ? Math.round(numericTargetPerKg * 1000) / 1000
+        : undefined;
     const unit = row.unit.trim() || (row.valueType === 'boolean' ? 'да/нет' : 'ед.');
     const metric: ExperimentMetric = {
       ...(row.id ? { id: row.id } : {}),
       name: row.name.trim(),
       unit,
-      type: row.type || (role === 'outcome' ? 'performance' : 'custom'),
+      type: row.type || (role === 'factor' ? 'custom' : 'performance'),
       valueType: row.valueType,
       source,
       ...(targetValue !== undefined ? { targetValue } : {}),
+      ...(role === 'factor' && targetPerKg !== undefined ? { targetPerKg } : {}),
       ...(row.lowerBetter !== undefined ? { lowerBetter: Boolean(row.lowerBetter) } : {}),
       ...(role === 'factor' && row.required ? { required: true } : {}),
     };
     return metric;
+  };
+
+  const assembleFromDescription = async () => {
+    const text = aiIdea.trim();
+    if (!text) {
+      setAiError('Опишите идею или протокол: что проверяете, на какой срок, какие факторы и напоминания.');
+      return;
+    }
+    if (aiBusy) return;
+    setAiBusy(true);
+    setAiError('');
+    try {
+      const res = await apiFetch('/api/ai/lab', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: text,
+          today,
+          userProfile: labData.user,
+          experiments: initial ? [initial] : [],
+          customMetrics: labData.customMetrics || [],
+          sourcesSummary: buildLabSourceSummary(labData),
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const fallback =
+          res.status === 503
+            ? 'ИИ недоступен: на сервере не настроен ключ. Поля ниже работают вручную.'
+            : res.status === 502
+              ? 'ИИ вернул ответ в неожиданном формате. Попробуйте ещё раз или заполните поля вручную.'
+              : 'Не удалось получить ответ ИИ. Поля ниже работают вручную.';
+        setAiError(String(data?.message || fallback));
+        return;
+      }
+      const actions = sanitizeLabAiActions(Array.isArray(data?.actions) ? data.actions : [], {
+        experiments: initial ? [initial] : [],
+        customMetrics: labData.customMetrics || [],
+        today,
+      });
+      const createAction = actions.find(
+        (action): action is Extract<typeof action, { type: 'create_experiment' }> =>
+          action.type === 'create_experiment',
+      );
+      const updateAction = actions.find(
+        (action): action is Extract<typeof action, { type: 'update_experiment' }> =>
+          action.type === 'update_experiment' && Boolean(initial) && action.experimentId === initial?.id,
+      );
+      let rawExperiment: Partial<Experiment> | null = null;
+      if (createAction) {
+        rawExperiment = createAction.experiment as unknown as Partial<Experiment>;
+      } else if (updateAction && initial) {
+        const patch = updateAction.patch;
+        rawExperiment = {
+          ...initial,
+          ...patch,
+          title: patch.title || initial.title,
+          hypothesis: patch.hypothesis !== undefined ? patch.hypothesis : initial.hypothesis,
+          design: patch.design || initial.design,
+          startDate: patch.startDate || initial.startDate,
+          endDate: patch.endDate || initial.endDate,
+          durationDays: patch.durationDays ?? initial.durationDays,
+          baselineDays: patch.baselineDays ?? initial.baselineDays,
+          expectedEffect:
+            patch.expectedEffect !== undefined ? patch.expectedEffect : initial.expectedEffect,
+          tags: patch.tags || initial.tags,
+          notes: patch.notes !== undefined ? patch.notes : initial.notes,
+          status: patch.status || initial.status,
+          dependentMetric: patch.dependentMetric || initial.dependentMetric,
+          independentMetrics: patch.independentMetrics || initial.independentMetrics,
+          additionalMetrics:
+            patch.additionalMetrics !== undefined ? patch.additionalMetrics : initial.additionalMetrics,
+          comparisonDays:
+            patch.comparisonDays !== undefined ? patch.comparisonDays : initial.comparisonDays,
+          reminders: patch.reminders || initial.reminders,
+        };
+      }
+      if (!rawExperiment) {
+        const reply = String(data?.reply || '').trim().slice(0, 500);
+        setAiError(
+          reply
+            ? `ИИ не собрал исследование, а ответил: «${reply}». Уточните описание или заполните поля вручную.`
+            : 'ИИ не собрал параметры исследования. Опишите подробнее или заполните поля вручную.',
+        );
+        return;
+      }
+      const normalized =
+        normalizeExperiment(
+          {
+            ...rawExperiment,
+            id: initial?.id || rawExperiment.id || newLabId('exp'),
+            status: rawExperiment.status === 'active' ? 'active' : initial ? initial.status : 'active',
+            dailyLogs: initial?.dailyLogs || {},
+            phases: undefined,
+            createdAt: initial?.createdAt || new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+          { today },
+        ) || null;
+      if (!normalized || !normalized.dependentMetric?.name) {
+        setAiError('ИИ вернул неполные параметры (нет названия или результата). Заполните поля вручную.');
+        return;
+      }
+      const assembled = stateFromExperiment(normalized, today, choices);
+      setForm({
+        ...assembled,
+        templateId: undefined,
+        status: initial ? (initial.status === 'active' ? 'active' : 'draft') : 'active',
+        ...(isRepeat && repeatFrom
+          ? {
+              seriesId: form.seriesId || repeatFrom.seriesId || newLabId('ser'),
+              seriesTitle: form.seriesTitle || repeatFrom.seriesTitle || repeatFrom.title || '',
+              attemptNumber: clampAttempt(form.attemptNumber || 2),
+              repeatOf: repeatFrom.id,
+              status: 'active' as const,
+            }
+          : {}),
+        linkedCycleId: form.linkedCycleId || assembled.linkedCycleId,
+        linkedCycleTitle: form.linkedCycleTitle || assembled.linkedCycleTitle,
+      });
+      setAiAssembled(true);
+      setError('');
+    } catch (err: any) {
+      setAiError(err?.message || 'Не удалось связаться с ИИ. Поля ниже работают вручную.');
+    } finally {
+      setAiBusy(false);
+    }
   };
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -821,6 +1080,19 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
       return;
     }
     const factors = form.factors.filter((row) => row.name.trim());
+    const additionalMetrics = form.additionalMetrics
+      .filter((row) => row.name.trim())
+      .slice(0, 5)
+      .map((row) => toMetric(row, 'additional'));
+    const comparisonDays = Math.min(
+      90,
+      Math.max(0, Math.round(Number(form.comparisonDays) || 0)),
+    );
+    const reminderIntervalDays = Math.min(
+      30,
+      Math.max(1, Math.round(Number(form.reminderIntervalDays) || 2)),
+    );
+    const reminderWeekdays = normalizeWeekdays(form.reminderWeekdays);
     const startDate = /^\d{4}-\d{2}-\d{2}$/.test(form.startDate) ? form.startDate : today;
     const duration = Math.min(365, Math.max(1, Math.round(Number(form.durationDays) || 1)));
     const end = addDaysToKey(startDate, duration - 1);
@@ -883,10 +1155,19 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
       tags,
       notes: form.notes.trim().slice(0, 2000),
       dependentMetric: toMetric(form.dependent, 'outcome'),
+      additionalMetrics,
       independentMetrics: factors.map((row) => toMetric(row, 'factor')),
+      comparisonDays,
       dailyLogs: isEdit && initial ? initial.dailyLogs || {} : {},
       status: isEdit && initial ? initial.status : form.status,
-      reminders: { enabled: form.reminderEnabled, time: form.reminderTime || '20:00' },
+      reminders: {
+        enabled: form.reminderEnabled,
+        time: form.reminderTime || '20:00',
+        ...(form.reminderSchedule !== 'daily' ? { schedule: form.reminderSchedule } : {}),
+        ...(form.reminderSchedule === 'weekdays' ? { weekdays: reminderWeekdays } : {}),
+        ...(form.reminderSchedule === 'interval' ? { intervalDays: reminderIntervalDays } : {}),
+      },
+      ...(isEdit && initial?.protocolChanges?.length ? { protocolChanges: initial.protocolChanges } : {}),
       ...(isEdit && initial?.baselineValue !== undefined ? { baselineValue: initial.baselineValue } : {}),
       ...(isEdit && initial?.aiConclusion !== undefined ? { aiConclusion: initial.aiConclusion } : {}),
       ...(isEdit && initial?.aiConclusions ? { aiConclusions: initial.aiConclusions } : {}),
@@ -963,6 +1244,54 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
       }
     >
       <form id="lab-experiment-form" onSubmit={handleSubmit} className="space-y-4 text-xs">
+        <div
+          data-wizard-ai
+          className="p-3 rounded-xl bg-indigo-500/[0.07] border border-indigo-500/25 space-y-2"
+        >
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-indigo-200">
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            Собрать по описанию (ИИ)
+          </div>
+          <textarea
+            value={aiIdea}
+            onChange={(event) => {
+              setAiIdea(event.target.value);
+              setAiError('');
+            }}
+            rows={2}
+            maxLength={2000}
+            data-wizard-ai-input
+            placeholder="Например: цикл Смолова по жиму 8 недель, питание с белком 1.6 г/кг, сон 7.5+ часов, креатин и кофеин; сравнить жим, приседания, подтягивания и вес тела с последним месяцем"
+            aria-label="Описание исследования для ИИ"
+            className={`${inputCls} resize-none`}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-wizard-ai-assemble
+              onClick={() => void assembleFromDescription()}
+              disabled={aiBusy || saving}
+              className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-indigo-400 text-slate-950 hover:bg-indigo-300 disabled:opacity-50 transition flex items-center gap-1.5"
+            >
+              {aiBusy ? 'Собираем…' : 'Заполнить поля'}
+            </button>
+            <span className="text-[10px] text-slate-400 leading-relaxed">
+              ИИ заполнит название, срок, результат, факторы, доп. результаты и напоминания — вы сможете всё
+              поправить. Если ИИ недоступен, заполните поля вручную ниже.
+            </span>
+          </div>
+          {aiError && (
+            <p data-wizard-ai-error className="text-[11px] text-amber-200 leading-relaxed">
+              {aiError}
+            </p>
+          )}
+          {aiAssembled && !aiError && (
+            <p data-wizard-ai-done className="text-[11px] text-emerald-300 leading-relaxed">
+              Поля заполнены из описания — проверьте и поправьте ниже перед сохранением.
+            </p>
+          )}
+        </div>
+
         {effectiveMode === 'new' && (
           <div>
             <LabFieldLabel
@@ -1356,6 +1685,62 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
           {form.factors.map((row, index) => renderMetricFields('factor', row, index))}
         </div>
 
+        <div className="space-y-2" data-additional-metrics>
+          <div className="flex items-center justify-between gap-2">
+            <LabFieldLabel
+              label="Дополнительные результаты (упражнения, InBody)"
+              helpKey="additionalMetrics"
+              className="mb-0"
+            />
+            <button
+              type="button"
+              data-add-additional
+              onClick={addAdditional}
+              disabled={form.additionalMetrics.length >= 5}
+              className="text-[10px] font-bold px-2 py-1 rounded-lg bg-slate-800 text-cyan-300 hover:bg-slate-700 disabled:opacity-40 flex items-center gap-1"
+            >
+              <Plus className="w-3 h-3" />
+              Результат
+            </button>
+          </div>
+          <p className="text-[10px] text-slate-500 leading-relaxed">
+            Например, жим ногами, подтягивания и ключевые показатели InBody (вес, мышцы, процент жира).
+            Они считаются отдельно от основного результата; для сравнения с периодом до старта укажите
+            окно ниже.
+          </p>
+          {form.additionalMetrics.length === 0 && (
+            <p className="text-[11px] text-slate-500 p-2.5 rounded-xl border border-dashed border-slate-800">
+              Доп. результатов пока нет — добавлять необязательно.
+            </p>
+          )}
+          {form.additionalMetrics.map((row, index) => renderMetricFields('additional', row, index))}
+        </div>
+
+        <div>
+          <LabFieldLabel
+            label="Сравнить с периодом до старта, дней (0 — не сравнивать)"
+            htmlFor="lab-wizard-comparison-days"
+            helpKey="comparisonDays"
+          />
+          <input
+            id="lab-wizard-comparison-days"
+            type="number"
+            min={0}
+            max={90}
+            value={form.comparisonDays}
+            onChange={(event) =>
+              update({
+                comparisonDays: Math.max(0, Math.min(90, Math.round(Number(event.target.value) || 0))),
+              })
+            }
+            className={inputCls}
+          />
+          <p className="text-[10px] text-slate-500 mt-1 leading-relaxed">
+            Данные приложения (вес, обхваты, замеры InBody и т.п.) за указанное число дней до старта
+            станут базой для описательного сравнения. Прошлые условия могли отличаться.
+          </p>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <div>
             <LabFieldLabel
@@ -1407,33 +1792,103 @@ export const LabExperimentWizard: React.FC<LabExperimentWizardProps> = ({
           />
         </div>
 
-        <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 flex flex-wrap items-center gap-3">
-          <Clock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-          <input
-            id="lab-wizard-reminder"
-            type="checkbox"
-            checked={form.reminderEnabled}
-            onChange={(event) => update({ reminderEnabled: event.target.checked })}
-            className="accent-cyan-500 shrink-0"
-          />
-          <LabFieldLabel
-            className="min-w-0 flex-1"
-            labelClassName="text-[11px] text-slate-300 select-none"
-            helpKey="reminder"
-            label={
-              <label htmlFor="lab-wizard-reminder" className="cursor-pointer">
-                Напоминать в Telegram, если день не отмечен
-              </label>
-            }
-          />
-          <input
-            type="time"
-            value={form.reminderTime}
-            onChange={(event) => update({ reminderTime: event.target.value })}
-            aria-label="Время напоминания"
-            disabled={!form.reminderEnabled}
-            className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white disabled:opacity-40"
-          />
+        <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-2.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <Clock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            <input
+              id="lab-wizard-reminder"
+              type="checkbox"
+              checked={form.reminderEnabled}
+              onChange={(event) => update({ reminderEnabled: event.target.checked })}
+              className="accent-cyan-500 shrink-0"
+            />
+            <LabFieldLabel
+              className="min-w-0 flex-1"
+              labelClassName="text-[11px] text-slate-300 select-none"
+              helpKey="reminder"
+              label={
+                <label htmlFor="lab-wizard-reminder" className="cursor-pointer">
+                  Напоминать в Telegram, если день не отмечен
+                </label>
+              }
+            />
+            <input
+              type="time"
+              value={form.reminderTime}
+              onChange={(event) => update({ reminderTime: event.target.value })}
+              aria-label="Время напоминания"
+              disabled={!form.reminderEnabled}
+              className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white disabled:opacity-40"
+            />
+          </div>
+          {form.reminderEnabled && (
+            <div className="pl-5 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor="lab-wizard-reminder-schedule" className="text-[10px] text-slate-400">
+                  Расписание
+                </label>
+                <select
+                  id="lab-wizard-reminder-schedule"
+                  value={form.reminderSchedule}
+                  onChange={(event) =>
+                    update({
+                      reminderSchedule: normalizeReminderSchedule(event.target.value),
+                    })
+                  }
+                  className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white"
+                >
+                  <option value="daily">Каждый день</option>
+                  <option value="weekdays">По дням недели</option>
+                  <option value="interval">Каждые N дней</option>
+                </select>
+                {form.reminderSchedule === 'interval' && (
+                  <span className="flex items-center gap-1 text-[10px] text-slate-400">
+                    раз в
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={form.reminderIntervalDays}
+                      onChange={(event) =>
+                        update({
+                          reminderIntervalDays: Math.max(
+                            1,
+                            Math.min(30, Math.round(Number(event.target.value) || 2)),
+                          ),
+                        })
+                      }
+                      aria-label="Интервал напоминаний в днях"
+                      className="w-14 bg-slate-950 border border-slate-700 rounded-lg px-1.5 py-1 text-[11px] text-white"
+                    />
+                    дн.
+                  </span>
+                )}
+              </div>
+              {form.reminderSchedule === 'weekdays' && (
+                <div className="flex flex-wrap gap-1">
+                  {REMINDER_WEEKDAYS.map((day) => {
+                    const active = normalizeWeekdays(form.reminderWeekdays).includes(day.value);
+                    return (
+                      <button
+                        key={day.value}
+                        type="button"
+                        aria-pressed={active}
+                        data-reminder-weekday={day.value}
+                        onClick={() => toggleReminderWeekday(day.value)}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
+                          active
+                            ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-200'
+                            : 'bg-slate-950 border-slate-700 text-slate-400'
+                        }`}
+                      >
+                        {day.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {!initial && (

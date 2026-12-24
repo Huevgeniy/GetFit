@@ -12,6 +12,7 @@ import { autofillExperimentForDate } from '../../lib/labSources';
 import { apiFetch } from '../../lib/api';
 import {
   EXPERIMENT_STATUS_LABELS,
+  additionalOutcomeRawValue,
   coerceMetricValue,
   isExperimentDay,
   metricRawValue,
@@ -35,6 +36,8 @@ interface DraftField {
 
 interface ExperimentDraft {
   outcome: DraftField;
+  /** Дополнительные результаты (упражнения, показатели InBody и т.п.). */
+  outcomes: Record<string, DraftField>;
   factors: Record<string, DraftField>;
   notes: string;
   confounders: string[];
@@ -63,6 +66,7 @@ export interface LabCheckinSavePayload {
   date: string;
   independentValues: Record<string, number | boolean | string>;
   dependentValue?: number | boolean | string;
+  outcomeValues?: Record<string, number | boolean | string>;
   notes?: string;
   sources?: Record<string, 'app' | 'manual' | 'ai'>;
   confounders?: string[];
@@ -98,7 +102,11 @@ function blankDraft(experiment: Experiment): ExperimentDraft {
   for (const metric of experiment.independentMetrics || []) {
     factors[factorKey(metric)] = { raw: '' };
   }
-  return { outcome: { raw: '' }, factors, notes: '', confounders: [] };
+  const outcomes: Record<string, DraftField> = {};
+  for (const metric of experiment.additionalMetrics || []) {
+    outcomes[factorKey(metric)] = { raw: '' };
+  }
+  return { outcome: { raw: '' }, outcomes, factors, notes: '', confounders: [] };
 }
 
 function buildDraft(experiment: Experiment, date: string, labData: LabAppData): ExperimentDraft {
@@ -111,6 +119,22 @@ function buildDraft(experiment: Experiment, date: string, labData: LabAppData): 
       : autofill.dependentValue !== undefined
         ? { raw: rawFromValue(autofill.dependentValue), source: 'app' }
         : { raw: '' };
+
+  const outcomes: Record<string, DraftField> = {};
+  for (const metric of experiment.additionalMetrics || []) {
+    const key = factorKey(metric);
+    const existing = log ? rawFromValue(additionalOutcomeRawValue(log, metric)) : '';
+    if (existing !== '') {
+      outcomes[key] = { raw: existing, source: log?.sources?.[key] || 'manual' };
+      continue;
+    }
+    const autoValue = autofill.additionalValues?.[key];
+    if (autoValue !== undefined) {
+      outcomes[key] = { raw: rawFromValue(autoValue), source: 'app' };
+      continue;
+    }
+    outcomes[key] = { raw: '' };
+  }
 
   const factors: Record<string, DraftField> = {};
   for (const metric of experiment.independentMetrics || []) {
@@ -129,6 +153,7 @@ function buildDraft(experiment: Experiment, date: string, labData: LabAppData): 
   }
   return {
     outcome,
+    outcomes,
     factors,
     notes: log?.notes || '',
     confounders: normalizeConfounders(log?.confounders),
@@ -146,6 +171,7 @@ function buildAllDrafts(experiments: Experiment[], date: string, labData: LabApp
 function draftHasContent(draft: ExperimentDraft | undefined): boolean {
   if (!draft) return false;
   if (draft.outcome.raw !== '') return true;
+  if (Object.values(draft.outcomes || {}).some((field) => field?.raw !== '')) return true;
   if (Object.values(draft.factors).some((field) => field.raw !== '')) return true;
   if (draft.notes.trim() !== '') return true;
   return draft.confounders.length > 0;
@@ -153,6 +179,7 @@ function draftHasContent(draft: ExperimentDraft | undefined): boolean {
 
 function collectPayload(experiment: Experiment, draft: ExperimentDraft) {
   const independentValues: Record<string, number | boolean | string> = {};
+  const outcomeValues: Record<string, number | boolean | string> = {};
   const sources: Record<string, 'app' | 'manual' | 'ai'> = {};
   for (const metric of experiment.independentMetrics || []) {
     const key = factorKey(metric);
@@ -161,6 +188,15 @@ function collectPayload(experiment: Experiment, draft: ExperimentDraft) {
     const coerced = coerceMetricValue(metric, field.raw);
     if (coerced === null) continue;
     independentValues[key] = coerced;
+    if (field.source) sources[key] = field.source;
+  }
+  for (const metric of experiment.additionalMetrics || []) {
+    const key = factorKey(metric);
+    const field = draft.outcomes?.[key];
+    if (!field || field.raw === '') continue;
+    const coerced = coerceMetricValue(metric, field.raw);
+    if (coerced === null) continue;
+    outcomeValues[key] = coerced;
     if (field.source) sources[key] = field.source;
   }
   let dependentValue: number | boolean | string | undefined;
@@ -176,6 +212,7 @@ function collectPayload(experiment: Experiment, draft: ExperimentDraft) {
   return {
     independentValues,
     ...(dependentValue !== undefined ? { dependentValue } : {}),
+    ...(Object.keys(outcomeValues).length ? { outcomeValues } : {}),
     ...(notes ? { notes } : {}),
     ...(Object.keys(sources).length ? { sources } : {}),
     confounders,
@@ -260,6 +297,7 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
             date,
             payload.notes || '',
             payload.dependentValue ?? null,
+            payload.outcomeValues || {},
             payload.independentValues,
             payload.confounders,
           ]);
@@ -279,6 +317,7 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
       const payload = collectPayload(experiment, draft);
       const hasData =
         payload.dependentValue !== undefined ||
+        Object.keys(payload.outcomeValues || {}).length > 0 ||
         Object.keys(payload.independentValues).length > 0 ||
         Boolean(payload.notes) ||
         payload.confounders.length > 0;
@@ -393,16 +432,48 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
     setDrafts((prev) => ({
       ...prev,
       [experimentId]: {
-        ...(prev[experimentId] || { outcome: { raw: '' }, factors: {}, notes: '', confounders: [] }),
+        ...(prev[experimentId] || {
+          outcome: { raw: '' },
+          outcomes: {},
+          factors: {},
+          notes: '',
+          confounders: [],
+        }),
         outcome: { raw, source: raw === '' ? undefined : 'manual' },
       },
     }));
     setError('');
   };
 
+  const updateOutcomeValue = (experimentId: string, key: string, raw: string) => {
+    setDrafts((prev) => {
+      const current = prev[experimentId] || {
+        outcome: { raw: '' },
+        outcomes: {},
+        factors: {},
+        notes: '',
+        confounders: [],
+      };
+      return {
+        ...prev,
+        [experimentId]: {
+          ...current,
+          outcomes: { ...(current.outcomes || {}), [key]: { raw, source: raw === '' ? undefined : 'manual' } },
+        },
+      };
+    });
+    setError('');
+  };
+
   const updateFactor = (experimentId: string, key: string, raw: string) => {
     setDrafts((prev) => {
-      const current = prev[experimentId] || { outcome: { raw: '' }, factors: {}, notes: '', confounders: [] };
+      const current = prev[experimentId] || {
+        outcome: { raw: '' },
+        outcomes: {},
+        factors: {},
+        notes: '',
+        confounders: [],
+      };
       return {
         ...prev,
         [experimentId]: {
@@ -416,14 +487,26 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
 
   const updateNotes = (experimentId: string, notes: string) => {
     setDrafts((prev) => {
-      const current = prev[experimentId] || { outcome: { raw: '' }, factors: {}, notes: '', confounders: [] };
+      const current = prev[experimentId] || {
+        outcome: { raw: '' },
+        outcomes: {},
+        factors: {},
+        notes: '',
+        confounders: [],
+      };
       return { ...prev, [experimentId]: { ...current, notes } };
     });
   };
 
   const toggleConfounder = (experimentId: string, id: string) => {
     setDrafts((prev) => {
-      const current = prev[experimentId] || { outcome: { raw: '' }, factors: {}, notes: '', confounders: [] };
+      const current = prev[experimentId] || {
+        outcome: { raw: '' },
+        outcomes: {},
+        factors: {},
+        notes: '',
+        confounders: [],
+      };
       const selected = current.confounders.includes(id)
         ? current.confounders.filter((item) => item !== id)
         : normalizeConfounders([...current.confounders, id]);
@@ -480,6 +563,7 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
         const payload = collectPayload(experiment, draft);
         const hasAnyValue =
           payload.dependentValue !== undefined ||
+          Object.keys(payload.outcomeValues || {}).length > 0 ||
           Object.keys(payload.independentValues).length > 0 ||
           Boolean(payload.notes) ||
           payload.confounders.length > 0;
@@ -608,7 +692,8 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
           const auto = autofillByExperiment[experiment.id];
           const autoCount =
             (draft.outcome.source === 'app' ? 1 : 0) +
-            Object.values(draft.factors).filter((field) => field?.source === 'app').length;
+            Object.values(draft.factors).filter((field) => field?.source === 'app').length +
+            Object.values(draft.outcomes || {}).filter((field) => field?.source === 'app').length;
           const missingNames = [
             ...(draft.outcome.raw === '' && auto?.missing.includes(experiment.dependentMetric.name)
               ? [experiment.dependentMetric.name]
@@ -616,6 +701,12 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
             ...(experiment.independentMetrics || [])
               .filter((metric) => {
                 const field = draft.factors[factorKey(metric)];
+                return (field?.raw || '') === '' && auto?.missing.includes(metric.name);
+              })
+              .map((metric) => metric.name),
+            ...(experiment.additionalMetrics || [])
+              .filter((metric) => {
+                const field = draft.outcomes?.[factorKey(metric)];
                 return (field?.raw || '') === '' && auto?.missing.includes(metric.name);
               })
               .map((metric) => metric.name),
@@ -713,6 +804,52 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
                       );
                     })}
                   </div>
+
+                  {(experiment.additionalMetrics || []).length > 0 && (
+                    <div
+                      data-checkin-additional-list
+                      className="pt-2 border-t border-slate-800 space-y-2"
+                    >
+                      <div className="text-[10px] uppercase font-bold text-slate-500">
+                        Дополнительные результаты
+                      </div>
+                      {(experiment.additionalMetrics || []).map((metric) => {
+                        const key = factorKey(metric);
+                        const field = draft.outcomes?.[key];
+                        const label = `${metric.name}${metric.unit ? `, ${metric.unit}` : ''}`;
+                        return (
+                          <div
+                            key={key}
+                            data-checkin-additional={key}
+                            className="flex items-center justify-between gap-2"
+                          >
+                            <label
+                              htmlFor={`lab-checkin-additional-${experiment.id}-${key}`}
+                              className="text-[11px] text-slate-300 font-medium min-w-0 flex-1 truncate"
+                              title={label}
+                            >
+                              {metric.name}
+                              {metric.unit && <span className="text-slate-500"> · {metric.unit}</span>}
+                            </label>
+                            <div className="flex items-center gap-1.5 w-[58%] max-w-[230px] shrink-0">
+                              <SourceHint source={field?.source} />
+                              <div className="flex-1 min-w-0">
+                                {renderValueControl(
+                                  experiment,
+                                  metric,
+                                  field,
+                                  (raw) => updateOutcomeValue(experiment.id, key, raw),
+                                  `Доп. результат: ${metric.name}`,
+                                  busy,
+                                  true,
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   <div className="pt-2 border-t border-slate-800 space-y-2">
                     <div className="flex items-center justify-between gap-2">

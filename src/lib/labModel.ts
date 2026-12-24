@@ -21,6 +21,7 @@ import type {
 import { localDayKey } from './date';
 import { getLabConfounder, normalizeConfounders } from './labCatalog';
 import type { LabResearchIdea } from './labCatalog';
+import { resolveLabSourceSeries, type LabAppData } from './labSources';
 
 export const EXPERIMENT_STATUSES: ExperimentStatus[] = ['draft', 'active', 'paused', 'completed', 'archived'];
 export const EXPERIMENT_DESIGNS: ExperimentDesign[] = ['continuous', 'ab', 'aba'];
@@ -179,6 +180,9 @@ export function labDataVersion(experiment: Experiment): string {
       return [
         date,
         log?.dependentValue ?? '',
+        ...Object.keys(log?.outcomeValues || {})
+          .sort()
+          .map((key) => `o:${key}=${String(log.outcomeValues![key])}`),
         ...Object.keys(log?.independentValues || {})
           .sort()
           .map((key) => `${key}=${String(log.independentValues[key])}`),
@@ -189,6 +193,7 @@ export function labDataVersion(experiment: Experiment): string {
   const metrics = [
     experiment.dependentMetric?.id,
     experiment.dependentMetric?.name,
+    ...(experiment.additionalMetrics || []).map((item) => `add:${item.id}:${item.name}`),
     ...(experiment.independentMetrics || []).map((item) => `${item.id}:${item.name}`),
   ].join(',');
   return hashString(`${experiment.startDate}|${experiment.endDate}|${metrics}|${logs}`);
@@ -278,6 +283,10 @@ export function normalizeExperimentMetric(
   };
   const targetValue = normalizeTargetValue(input.targetValue);
   if (targetValue !== undefined) metric.targetValue = targetValue;
+  const rawPerKg = Number(input.targetPerKg);
+  if (input.targetPerKg !== undefined && input.targetPerKg !== null && Number.isFinite(rawPerKg) && rawPerKg > 0 && rawPerKg <= 20) {
+    metric.targetPerKg = roundNumber(rawPerKg, 2);
+  }
   const baselineValue = normalizeTargetValue(input.baselineValue);
   if (baselineValue !== undefined) metric.baselineValue = baselineValue;
   if (input.required !== undefined) metric.required = Boolean(input.required);
@@ -354,9 +363,27 @@ export function normalizeDailyLog(raw: any, date: string): ExperimentDailyLog | 
   if (dependentValue === undefined && typeof (input as any).dependent === 'number') {
     dependentValue = roundNumber((input as any).dependent, 4);
   }
+  const outcomeValues: Record<string, number | boolean | string> = {};
+  const rawOutcomes = input.outcomeValues && typeof input.outcomeValues === 'object' ? input.outcomeValues : {};
+  for (const key of Object.keys(rawOutcomes).slice(0, 20)) {
+    const cleanKey = cleanId(key, SAFE_ID_RE, 100) || cleanText(key, 100);
+    if (!cleanKey) continue;
+    const value = rawOutcomes[key];
+    if (typeof value === 'boolean') outcomeValues[cleanKey] = value;
+    else if (typeof value === 'number') {
+      if (Number.isFinite(value)) outcomeValues[cleanKey] = roundNumber(value, 4);
+    } else if (typeof value === 'string') {
+      const text = value.trim().slice(0, 80);
+      if (!text) continue;
+      const numeric = Number(text.replace(',', '.'));
+      outcomeValues[cleanKey] = /^-?\d+(?:[.,]\d+)?$/.test(text) && Number.isFinite(numeric)
+        ? roundNumber(numeric, 4)
+        : text;
+    }
+  }
   const notes = cleanMultiline(input.notes, 500);
   const confounders = normalizeConfounders(input.confounders);
-  const hasValues = Object.keys(independentValues).length > 0;
+  const hasValues = Object.keys(independentValues).length > 0 || Object.keys(outcomeValues).length > 0;
   if (dependentValue === undefined && !hasValues && !notes && !confounders.length) return null;
 
   const log: ExperimentDailyLog = {
@@ -364,6 +391,7 @@ export function normalizeDailyLog(raw: any, date: string): ExperimentDailyLog | 
     independentValues,
   };
   if (dependentValue !== undefined) log.dependentValue = dependentValue;
+  if (Object.keys(outcomeValues).length) log.outcomeValues = outcomeValues;
   if (notes) log.notes = notes;
   if (confounders.length) log.confounders = confounders;
   const loggedAt = input.loggedAt && isIsoLike(input.loggedAt) ? new Date(input.loggedAt).toISOString() : undefined;
@@ -622,6 +650,16 @@ export function normalizeExperiment(raw: any, options: NormalizeExperimentOption
     normalizeExperimentMetric(raw.dependentMetric, 0, 'outcome') ||
     normalizeExperimentMetric({ name: 'Показатель', unit: 'ед.', type: 'performance' }, 0, 'outcome')!;
 
+  const additionalMetrics: ExperimentMetric[] = [];
+  const rawAdditional = Array.isArray(raw.additionalMetrics) ? raw.additionalMetrics : [];
+  for (let i = 0; i < rawAdditional.length && additionalMetrics.length < 6; i += 1) {
+    const metric = normalizeExperimentMetric(rawAdditional[i], i, 'outcome');
+    if (!metric) continue;
+    if (metric.name.toLowerCase() === dependentMetric.name.toLowerCase()) continue;
+    if (additionalMetrics.some((m) => m.name.toLowerCase() === metric.name.toLowerCase())) continue;
+    additionalMetrics.push(metric);
+  }
+
   const seenFactors = new Set<string>([`${dependentMetric.id}|${dependentMetric.name.toLowerCase()}`]);
   const independentMetrics: ExperimentMetric[] = [];
   const rawFactors = Array.isArray(raw.independentMetrics) ? raw.independentMetrics : [];
@@ -659,6 +697,30 @@ export function normalizeExperiment(raw: any, options: NormalizeExperimentOption
   const reminderTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(raw.reminders?.time || ''))
     ? String(raw.reminders.time)
     : '20:00';
+  const reminderSchedule = ['daily', 'weekdays', 'interval'].includes(String(raw.reminders?.schedule))
+    ? (String(raw.reminders.schedule) as 'daily' | 'weekdays' | 'interval')
+    : 'daily';
+  const weekdayList: number[] = (Array.isArray(raw.reminders?.weekdays) ? raw.reminders.weekdays : [])
+    .map((day: any) => Math.round(Number(day)))
+    .filter((day: number) => Number.isFinite(day) && day >= 1 && day <= 7);
+  const reminderWeekdays = Array.from(new Set<number>(weekdayList)).sort((a, b) => a - b);
+  const reminderIntervalRaw = Math.round(Number(raw.reminders?.intervalDays));
+  const reminderIntervalDays =
+    Number.isFinite(reminderIntervalRaw) && reminderIntervalRaw >= 1 && reminderIntervalRaw <= 30
+      ? reminderIntervalRaw
+      : 2;
+  const reminders: Experiment['reminders'] = {
+    enabled: reminderEnabled,
+    time: reminderTime,
+    ...(reminderSchedule !== 'daily' ? { schedule: reminderSchedule } : {}),
+    ...(reminderSchedule === 'weekdays' && reminderWeekdays.length ? { weekdays: reminderWeekdays } : {}),
+    ...(reminderSchedule === 'interval' ? { intervalDays: reminderIntervalDays } : {}),
+  };
+  const comparisonRaw = Math.round(Number(raw.comparisonDays));
+  const comparisonDays =
+    raw.comparisonDays !== undefined && Number.isFinite(comparisonRaw) && comparisonRaw > 0
+      ? clampNumber(comparisonRaw, 1, 90)
+      : 0;
 
   const experiment: Experiment = {
     id: cleanId(raw.id, SAFE_ID_RE, 80) || newLabId('exp'),
@@ -671,10 +733,12 @@ export function normalizeExperiment(raw: any, options: NormalizeExperimentOption
     baselineDays,
     phases,
     dependentMetric,
+    ...(additionalMetrics.length ? { additionalMetrics } : {}),
     independentMetrics,
+    ...(comparisonDays > 0 ? { comparisonDays } : {}),
     dailyLogs,
     status,
-    reminders: { enabled: reminderEnabled, time: reminderTime },
+    reminders,
     tags,
     createdAt,
     updatedAt,
@@ -710,6 +774,20 @@ export function normalizeExperiment(raw: any, options: NormalizeExperimentOption
   if (changeNote) experiment.changeNote = changeNote;
   const linkedCycleId = cleanId(raw.linkedCycleId, SAFE_ID_RE, 100);
   if (linkedCycleId) experiment.linkedCycleId = linkedCycleId;
+  const rawChanges = Array.isArray(raw.protocolChanges) ? raw.protocolChanges : [];
+  const protocolChanges: NonNullable<Experiment['protocolChanges']> = [];
+  for (let i = 0; i < rawChanges.length && protocolChanges.length < 20; i += 1) {
+    const item = rawChanges[i];
+    const note = cleanMultiline(item?.note, 300);
+    if (!note) continue;
+    const date = isDayKey(item?.date) ? String(item.date) : startDate;
+    protocolChanges.push({
+      date,
+      note,
+      ...(item?.significant ? { significant: true } : {}),
+    });
+  }
+  if (protocolChanges.length) experiment.protocolChanges = protocolChanges;
 
   const conclusions = normalizeAiConclusions(raw.aiConclusions, raw.aiConclusion);
   if (conclusions.length) {
@@ -729,6 +807,25 @@ export function normalizeExperiment(raw: any, options: NormalizeExperimentOption
     experiment.aiConclusion = null;
   }
   return experiment;
+}
+
+/** Добавляет запись об изменении протокола, не теряя историю. */
+export function addProtocolChangeNote(
+  experiment: Experiment,
+  change: { date?: string; note: string; significant?: boolean },
+): Experiment {
+  const date = isDayKey(change.date) ? String(change.date) : localDayKey();
+  const note = cleanMultiline(change.note, 300) || 'Изменение протокола';
+  const list: NonNullable<Experiment['protocolChanges']> = [
+    ...(experiment.protocolChanges || []),
+    { date, note, ...(change.significant ? { significant: true } : {}) },
+  ].slice(-20);
+  return {
+    ...experiment,
+    protocolChanges: list,
+    changeNote: note.slice(0, 400),
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 export function trackingTypeOf(raw: any): string {
@@ -878,6 +975,14 @@ export interface ExperimentFactorStat {
   n: number;
   coveragePercent: number;
   targetValue: number | string | null;
+  /** Цель на кг веса тела, если задана (например, 1.6 г/кг). */
+  targetPerKg?: number | null;
+  /** Пересчитанная цель (например, граммы белка от последнего веса). */
+  targetResolved?: number | null;
+  /** Сколько дней фактор соответствовал цели. */
+  targetDays?: number | null;
+  /** Доля дней с замером, где цель выполнена. */
+  targetPercent?: number | null;
   mean: number | null;
   note: string;
   numeric: ExperimentNumericFactorStat | null;
@@ -958,6 +1063,10 @@ export interface ExperimentStats {
   minGroup: number;
   insufficientData: boolean;
   outcome: ExperimentOutcomeStat;
+  /** Дополнительные результаты (другие упражнения, показатели InBody и т.п.). */
+  additionalOutcomes: ExperimentOutcomeStat[];
+  /** Сравнение с периодом до старта, если задано окно comparisonDays. */
+  retrospective: ExperimentRetrospectiveStat | null;
   factors: ExperimentFactorStat[];
   phases: ExperimentPhaseStat[];
   flags: ExperimentStatsFlag[];
@@ -1049,11 +1158,162 @@ export function buildFactorSeries(
   return points;
 }
 
+/** Значение дополнительного результата из лога (по id или названию метрики). */
+export function additionalOutcomeRawValue(log: ExperimentDailyLog | undefined, metric: ExperimentMetric): unknown {
+  if (!log || !metric) return undefined;
+  const values = log.outcomeValues || {};
+  if (metric.id && Object.prototype.hasOwnProperty.call(values, metric.id)) return values[metric.id];
+  if (metric.name && Object.prototype.hasOwnProperty.call(values, metric.name)) return values[metric.name];
+  return undefined;
+}
+
+function outcomeNumericForMetric(
+  metric: ExperimentMetric,
+  log: ExperimentDailyLog | undefined,
+  primary: boolean,
+): number | null {
+  const raw = primary ? log?.dependentValue : additionalOutcomeRawValue(log, metric);
+  const value = coerceMetricValue(metric, raw);
+  if (typeof value === 'number') return value;
+  if (typeof value === 'boolean') return value ? 1 : 0;
+  return null;
+}
+
+/** Статистика дополнительного результата (без факторов и фазовой разбивки флагов). */
+function computeAdditionalOutcomeStat(
+  metric: ExperimentMetric,
+  logs: Record<string, ExperimentDailyLog>,
+  phases: ExperimentPhase[],
+  startDate: string,
+  endDate: string,
+  design: ExperimentDesign,
+): ExperimentOutcomeStat {
+  const series: ExperimentOutcomeStat['series'] = [];
+  const byDate = new Map<string, number>();
+  for (const date of Object.keys(logs).sort()) {
+    if (date < startDate || date > endDate) continue;
+    const log = logs[date];
+    if (!log) continue;
+    const value = outcomeNumericForMetric(metric, log, false);
+    if (value === null) continue;
+    byDate.set(date, value);
+    const phase = phaseForDate(phases, date);
+    series.push({
+      date,
+      value: roundNumber(value, 3),
+      ...(phase ? { phaseId: phase.id } : {}),
+      ...(log.sources?.[metric.id || metric.name]
+        ? { source: log.sources[metric.id || metric.name] }
+        : {}),
+    });
+  }
+  const valuesForPhase = (phase?: ExperimentPhase): number[] => {
+    if (!phase) return [];
+    const values: number[] = [];
+    for (const date of experimentDays(phase)) {
+      const value = byDate.get(date);
+      if (value !== undefined) values.push(value);
+    }
+    return values;
+  };
+  const baselinePhase = phases.find((phase) => phase.role === 'baseline');
+  const interventionPhase = phases.find((phase) => phase.role === 'intervention');
+  const withdrawalPhase = phases.find((phase) => phase.role === 'withdrawal');
+  const overall = summarizeNumbers(series.map((point) => point.value));
+  const baseline = baselinePhase ? summarizeNumbers(valuesForPhase(baselinePhase)) : null;
+  const intervention = interventionPhase ? summarizeNumbers(valuesForPhase(interventionPhase)) : null;
+  const withdrawal = withdrawalPhase ? summarizeNumbers(valuesForPhase(withdrawalPhase)) : null;
+  const current = baselinePhase ? intervention || (design === 'continuous' ? overall : null) : overall;
+  let changeAbs: number | null = null;
+  let changePercent: number | null = null;
+  if (baseline && current && baseline.n >= 1 && current.n >= 1) {
+    changeAbs = roundNumber(current.mean - baseline.mean, 2);
+    changePercent = baseline.mean !== 0 ? roundNumber((changeAbs / Math.abs(baseline.mean)) * 100, 1) : null;
+  }
+  return {
+    metricId: metric.id || '',
+    name: metric.name,
+    unit: metric.unit,
+    valueType: inferMetricValueType(metric),
+    sourceKind: metric.source?.kind === 'app' ? 'app' : 'manual',
+    targetValue: typeof metric.targetValue === 'number' && Number.isFinite(metric.targetValue) ? metric.targetValue : null,
+    lowerBetter: Boolean(metric.lowerBetter),
+    n: overall?.n || 0,
+    overall,
+    baseline,
+    current,
+    withdrawal,
+    changeAbs,
+    changePercent,
+    firstValue: series.length ? series[0].value : null,
+    lastValue: series.length ? series[series.length - 1].value : null,
+    series,
+  };
+}
+
+export interface ExperimentRetrospectiveOutcome {
+  metricId: string;
+  name: string;
+  unit: string;
+  lowerBetter: boolean;
+  /** Замеров в окне «до старта». */
+  n: number;
+  before: NumericSummary | null;
+  current: NumericSummary | null;
+  changeAbs: number | null;
+  changePercent: number | null;
+}
+
+/** Сравнение с периодом до старта (например, поддержание до цикла). */
+export interface ExperimentRetrospectiveStat {
+  days: number;
+  startDate: string;
+  endDate: string;
+  outcomes: ExperimentRetrospectiveOutcome[];
+}
+
+/** Последний известный вес тела из данных приложения (для целей «на кг»). */
+export function latestBodyWeightKg(labData?: LabAppData, today?: string): number | null {
+  if (!labData) return null;
+  const series = resolveLabSourceSeries(labData, {
+    kind: 'app',
+    sourceId: 'body.metric',
+    bodyKey: 'body.weight',
+  });
+  let latest: { date: string; value: number } | null = null;
+  for (const point of series) {
+    if (typeof point.value !== 'number' || !Number.isFinite(point.value) || point.value <= 0) continue;
+    if (today && point.date > today) continue;
+    if (!latest || point.date >= latest.date) latest = { date: point.date, value: point.value };
+  }
+  return latest ? roundNumber(latest.value, 2) : null;
+}
+
+/** Итоговая цель фактора: обычная цель или цель на кг × последний вес. */
+export function resolveMetricTarget(
+  metric: Pick<ExperimentMetric, 'targetValue' | 'targetPerKg'>,
+  weightKg: number | null,
+): number | null {
+  if (typeof metric.targetValue === 'number' && Number.isFinite(metric.targetValue)) return metric.targetValue;
+  if (
+    metric.targetPerKg !== undefined &&
+    Number.isFinite(metric.targetPerKg) &&
+    metric.targetPerKg > 0 &&
+    weightKg !== null &&
+    weightKg > 0
+  ) {
+    return roundNumber(metric.targetPerKg * weightKg, 1);
+  }
+  return null;
+}
+
 export interface ComputeStatsOptions {
   today?: string;
   minPairs?: number;
   minGroup?: number;
   now?: Date;
+  /** Данные приложения — для сравнения с периодом до старта и целей на кг. */
+  labData?: LabAppData;
 }
 
 /**
@@ -1116,12 +1376,16 @@ function computeExperimentStatsInternal(
     }
   }
 
+  const additionalList = experiment.additionalMetrics || [];
+  const hasAnyOutcomeValue = (log: ExperimentDailyLog): boolean =>
+    outcomeNumericValue(experiment, log) !== null ||
+    additionalList.some((metric) => outcomeNumericForMetric(metric, log, false) !== null);
   const elapsedDates = elapsedDays > 0 ? experimentDays({ startDate, endDate: elapsedEnd }) : [];
   let loggedDays = 0;
   for (const date of elapsedDates) {
     const log = logs[date];
     if (!log) continue;
-    const hasOutcome = outcomeNumericValue(experiment, log) !== null;
+    const hasOutcome = hasAnyOutcomeValue(log);
     let hasFactor = false;
     for (const metric of metrics) {
       if (coerceMetricValue(metric, metricRawValue(log, metric)) !== null) {
@@ -1146,7 +1410,7 @@ function computeExperimentStatsInternal(
       if (value !== undefined) values.push(value);
       const log = logs[date];
       if (log) {
-        const hasOutcome = outcomeNumericValue(experiment, log) !== null;
+        const hasOutcome = hasAnyOutcomeValue(log);
         const hasFactor = metrics.some((metric) => coerceMetricValue(metric, metricRawValue(log, metric)) !== null);
         if (hasOutcome || hasFactor) logged += 1;
       }
@@ -1199,8 +1463,10 @@ function computeExperimentStatsInternal(
       ? outcomeMetric.targetValue
       : null;
 
+  const weightKg = latestBodyWeightKg(options.labData, today);
   const factorStats: ExperimentFactorStat[] = metrics.map((metric) => {
     const valueType = inferMetricValueType(metric);
+    const targetResolved = resolveMetricTarget(metric, weightKg);
     const base: ExperimentFactorStat = {
       metricId: metric.id || '',
       metricName: metric.name,
@@ -1211,6 +1477,10 @@ function computeExperimentStatsInternal(
       n: 0,
       coveragePercent: elapsedDays > 0 ? 0 : 0,
       targetValue: metric.targetValue ?? null,
+      targetPerKg: metric.targetPerKg ?? null,
+      targetResolved,
+      targetDays: null,
+      targetPercent: null,
       mean: null,
       note: '',
       numeric: null,
@@ -1220,6 +1490,15 @@ function computeExperimentStatsInternal(
       const series = factorBooleanByDate.get(metric.id || '') || new Map<string, boolean>();
       base.n = series.size;
       base.coveragePercent = elapsedDays > 0 ? roundNumber((Math.min(series.size, elapsedDays) / elapsedDays) * 100, 1) : 0;
+      if (series.size) {
+        const wantTrue =
+          metric.targetValue === undefined
+            ? Boolean(metric.required)
+            : !['нет', 'false', 'no', '0'].includes(String(metric.targetValue).trim().toLowerCase());
+        const matched = Array.from(series.values()).filter((value) => (wantTrue ? value : !value)).length;
+        base.targetDays = matched;
+        base.targetPercent = roundNumber((matched / series.size) * 100, 1);
+      }
       const trueValues: number[] = [];
       const falseValues: number[] = [];
       for (const [date, value] of series.entries()) {
@@ -1266,6 +1545,13 @@ function computeExperimentStatsInternal(
     base.n = series.size;
     base.coveragePercent = elapsedDays > 0 ? roundNumber((Math.min(series.size, elapsedDays) / elapsedDays) * 100, 1) : 0;
     base.mean = summarizeNumbers(Array.from(series.values()))?.mean ?? null;
+    if (series.size && targetResolved !== null) {
+      const matched = Array.from(series.values()).filter((value) =>
+        metric.lowerBetter ? value <= targetResolved : value >= targetResolved,
+      ).length;
+      base.targetDays = matched;
+      base.targetPercent = roundNumber((matched / series.size) * 100, 1);
+    }
     const xs: number[] = [];
     const ys: number[] = [];
     for (const [date, value] of series.entries()) {
@@ -1352,6 +1638,64 @@ function computeExperimentStatsInternal(
     totalMarks: Array.from(confounderDays.values()).reduce((sum, marks) => sum + marks.length, 0),
     items: confounderItems,
   };
+
+  const additionalOutcomes: ExperimentOutcomeStat[] = additionalList.map((metric) =>
+    computeAdditionalOutcomeStat(metric, logs, phases, startDate, endDate, design),
+  );
+
+  let retrospective: ExperimentRetrospectiveStat | null = null;
+  const comparisonDays = clampNumber(Math.round(Number(experiment.comparisonDays) || 0), 0, 90);
+  if (includeSensitivity && comparisonDays > 0) {
+    const beforeEnd = addDaysToKey(startDate, -1);
+    const beforeStart = addDaysToKey(startDate, -comparisonDays);
+    const defs: Array<{ metric: ExperimentMetric; current: NumericSummary | null; primary: boolean }> = [
+      { metric: outcomeMetric, current: currentSummary, primary: true },
+      ...additionalList.map((metric, index) => ({
+        metric,
+        current: additionalOutcomes[index]?.current || null,
+        primary: false,
+      })),
+    ];
+    const outcomes: ExperimentRetrospectiveOutcome[] = defs.map(({ metric, current, primary }) => {
+      const valueByDate = new Map<string, number>();
+      if (options.labData && metric.source?.kind === 'app') {
+        for (const point of resolveLabSourceSeries(options.labData, metric.source)) {
+          if (point.date < beforeStart || point.date > beforeEnd) continue;
+          if (typeof point.value === 'number' && Number.isFinite(point.value)) valueByDate.set(point.date, point.value);
+          else if (typeof point.value === 'boolean') valueByDate.set(point.date, point.value ? 1 : 0);
+        }
+      }
+      for (const date of Object.keys(logs)) {
+        if (date < beforeStart || date > beforeEnd) continue;
+        const value = outcomeNumericForMetric(metric, logs[date], primary);
+        if (value !== null) valueByDate.set(date, value);
+      }
+      const before = summarizeNumbers(Array.from(valueByDate.values()));
+      let changeAbs: number | null = null;
+      let changePercent: number | null = null;
+      if (before && current && before.n >= 1 && current.n >= 1) {
+        changeAbs = roundNumber(current.mean - before.mean, 2);
+        changePercent = before.mean !== 0 ? roundNumber((changeAbs / Math.abs(before.mean)) * 100, 1) : null;
+      }
+      return {
+        metricId: metric.id || '',
+        name: metric.name,
+        unit: metric.unit,
+        lowerBetter: Boolean(metric.lowerBetter),
+        n: before?.n || 0,
+        before,
+        current,
+        changeAbs,
+        changePercent,
+      };
+    });
+    retrospective = {
+      days: comparisonDays,
+      startDate: beforeStart,
+      endDate: beforeEnd,
+      outcomes,
+    };
+  }
 
   let sensitivity: ExperimentSensitivityStat;
   if (includeSensitivity) {
@@ -1490,6 +1834,8 @@ function computeExperimentStatsInternal(
       lastValue: outcomeSeries.length ? outcomeSeries[outcomeSeries.length - 1].value : null,
       series: outcomeSeries,
     },
+    additionalOutcomes,
+    retrospective,
     factors: factorStats,
     phases: phaseStats,
     flags,
@@ -1636,10 +1982,28 @@ export function describeStatsForAi(stats: ExperimentStats): string {
   const sensitivityLine = sensitivity
     ? `без явных исказителей: исключено дней=${sensitivity.excludedDays}, n=${sensitivity.outcomeN}, среднее=${fmt(sensitivity.overall?.mean)}, изменение=${fmt(sensitivity.changeAbs)} (${fmt(sensitivity.changePercent)}%), данных пока мало=${sensitivity.insufficientData ? 'да' : 'нет'}`
     : 'без явных исказителей: нет данных';
+  const additionalLine = (stats.additionalOutcomes || []).length
+    ? `дополнительные результаты: ${stats.additionalOutcomes
+        .map(
+          (item) =>
+            `«${item.name}» (${item.unit}): n=${item.n}, среднее=${fmt(item.overall?.mean)}, изменение к базе=${fmt(item.changeAbs)} (${fmt(item.changePercent)}%)`,
+        )
+        .join('; ')}`
+    : 'дополнительные результаты: нет';
+  const retrospectiveLine = stats.retrospective
+    ? `сравнение с периодом до старта (${stats.retrospective.startDate}..${stats.retrospective.endDate}): ${stats.retrospective.outcomes
+        .map(
+          (item) =>
+            `«${item.name}»: до=${fmt(item.before?.mean)} (n=${item.before?.n || 0}), сейчас=${fmt(item.current?.mean)}, изменение=${fmt(item.changeAbs)} (${fmt(item.changePercent)}%)`,
+        )
+        .join('; ')}`
+    : 'сравнение с периодом до старта: не задано';
   return [
     `design=${stats.design}; status=${stats.status}; период ${stats.startDate}..${stats.endDate}; прошло дней=${stats.elapsedDays}/${stats.durationDays}`,
     `результат="${outcome.name}" (${outcome.unit}), n=${outcome.n}, среднее=${fmt(outcome.overall?.mean)}, медиана=${fmt(outcome.overall?.median)}, мин=${fmt(outcome.overall?.min)}, макс=${fmt(outcome.overall?.max)}`,
     `база=${outcome.baseline ? `${fmt(outcome.baseline.mean)} (n=${outcome.baseline.n})` : 'нет'}; текущий=${outcome.current ? `${fmt(outcome.current.mean)} (n=${outcome.current.n})` : 'нет'}; изменение=${fmt(outcome.changeAbs)} (${fmt(outcome.changePercent)}%); цель=${fmt(outcome.targetValue)}`,
+    additionalLine,
+    retrospectiveLine,
     `пропуски: замеров результата ${outcome.n}, дней с любым замером ${stats.loggedDays}, пропущено дней без результата ${stats.missingOutcomeDays}; соблюдение ${fmt(stats.adherencePercent)}%`,
     `фазы: ${phases || 'нет'}`,
     `факторы: ${factors}`,

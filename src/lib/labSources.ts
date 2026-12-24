@@ -631,6 +631,8 @@ export interface LabAutofillResult {
   date: string;
   independentValues: Record<string, number | boolean>;
   dependentValue?: number | boolean;
+  /** Дополнительные результаты этого дня: упражнения, показатели InBody и т.п. */
+  additionalValues: Record<string, number | boolean>;
   sources: Record<string, 'app'>;
   matched: string[];
   missing: string[];
@@ -642,13 +644,14 @@ export interface LabAutofillResult {
  * Возвращает только то, что действительно есть в данных.
  */
 export function autofillExperimentForDate(
-  experiment: Pick<Experiment, 'dependentMetric' | 'independentMetrics'>,
+  experiment: Pick<Experiment, 'dependentMetric' | 'independentMetrics' | 'additionalMetrics'>,
   date: string,
   data: LabAppData,
 ): LabAutofillResult {
   const result: LabAutofillResult = {
     date,
     independentValues: {},
+    additionalValues: {},
     sources: {},
     matched: [],
     missing: [],
@@ -705,7 +708,32 @@ export function autofillExperimentForDate(
   } else if (outcome) {
     result.missing.push(outcome.name);
   }
-  result.hasAny = result.dependentValue !== undefined || Object.keys(result.independentValues).length > 0;
+
+  for (const metric of experiment.additionalMetrics || []) {
+    const key = metric.id || metric.name;
+    const metricSource = hasExplicitSource(metric) ? metric.source! : guessSourceForMetricName(metric.name, data);
+    const rawValue = metricSource ? labSourceValueOn(data, metricSource, date) : undefined;
+    if (rawValue === undefined) {
+      result.missing.push(metric.name);
+      continue;
+    }
+    if (metric.valueType === 'boolean') {
+      result.additionalValues[key] = typeof rawValue === 'boolean' ? rawValue : Number(rawValue) > 0;
+    } else {
+      const numeric = typeof rawValue === 'boolean' ? (rawValue ? 1 : 0) : Number(rawValue);
+      if (!Number.isFinite(numeric)) {
+        result.missing.push(metric.name);
+        continue;
+      }
+      result.additionalValues[key] = numeric;
+    }
+    result.sources[key] = 'app';
+    result.matched.push(metric.name);
+  }
+  result.hasAny =
+    result.dependentValue !== undefined ||
+    Object.keys(result.independentValues).length > 0 ||
+    Object.keys(result.additionalValues).length > 0;
   return result;
 }
 

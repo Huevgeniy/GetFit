@@ -11,7 +11,12 @@
  */
 import { getLastNotification, listAllUserStates, listCollectionForUsers, recordNotification } from './storage.ts';
 
-export type ReminderType = 'workout' | 'morning_log' | 'experiment' | `knowledge:${string}`;
+export type ReminderType =
+  | 'workout'
+  | 'morning_log'
+  | 'experiment'
+  | `experiment:${string}`
+  | `knowledge:${string}`;
 
 export interface ReminderDecision {
   userId: string;
@@ -147,6 +152,54 @@ function sameDay(iso: string | undefined, dateKey: string, offsetHours = tzOffse
   return shifted === dateKey;
 }
 
+/** Проверяет, пора ли напоминать про конкретный активный эксперимент. */
+function isExperimentReminderDue(
+  experiment: any,
+  clock: { hour: number; nowMinutes: number; weekday: number; dateKey: string },
+): boolean {
+  const e = experiment;
+  if (!e || e.status !== 'active') return false;
+  const reminders = e.reminders && typeof e.reminders === 'object' ? e.reminders : {};
+  if (reminders.enabled === false) return false;
+  // Старые эксперименты без дат остаются совместимыми.
+  if (e.startDate && clock.dateKey < String(e.startDate)) return false;
+  if (e.endDate && clock.dateKey > String(e.endDate)) return false;
+  const logs = e.dailyLogs && typeof e.dailyLogs === 'object' ? e.dailyLogs : {};
+  if (logs[clock.dateKey]) return false;
+
+  const schedule =
+    reminders.schedule === 'weekdays' || reminders.schedule === 'interval'
+      ? reminders.schedule
+      : 'daily';
+  if (schedule === 'weekdays') {
+    const days = Array.isArray(reminders.weekdays)
+      ? reminders.weekdays
+          .map((item: any) => Math.round(Number(item)))
+          .filter((day: number) => Number.isFinite(day) && day >= 1 && day <= 7)
+      : [];
+    if (days.length > 0 && !days.includes(clock.weekday)) return false;
+  } else if (schedule === 'interval') {
+    const rawInterval = Math.round(Number(reminders.intervalDays) || 2);
+    const interval = Math.max(1, Math.min(30, Number.isFinite(rawInterval) ? rawInterval : 2));
+    const anchor = /^\d{4}-\d{2}-\d{2}$/.test(String(e.startDate || ''))
+      ? String(e.startDate)
+      : clock.dateKey;
+    const anchorMs = Date.parse(`${anchor}T00:00:00Z`);
+    const todayMs = Date.parse(`${clock.dateKey}T00:00:00Z`);
+    if (Number.isFinite(anchorMs) && Number.isFinite(todayMs)) {
+      const diffDays = Math.round((todayMs - anchorMs) / (24 * HOUR_MS));
+      if (diffDays >= 0 && diffDays % interval !== 0) return false;
+    }
+  }
+
+  const scheduled = parseClock(reminders.time);
+  if (scheduled !== null) {
+    return clock.nowMinutes >= scheduled && clock.nowMinutes < scheduled + KNOWLEDGE_WINDOW_MINUTES;
+  }
+  // Без своего времени — старое общее вечернее окно (совместимость).
+  return inWindow(clock.hour, EXPERIMENT_WINDOW);
+}
+
 /** Что отправить этому пользователю прямо сейчас. */
 export function decideReminders(
   userId: string,
@@ -194,29 +247,32 @@ export function decideReminders(
     });
   }
 
-  // 3. Вечером напоминаем про активный эксперимент
+  // 3. Напоминания по активным экспериментам с учётом их времени и расписания
   const experiments = Array.isArray(options.experiments)
     ? options.experiments
     : Array.isArray(state.experiments)
       ? state.experiments
       : [];
-  const activeExperiment = experiments.find((e: any) => {
-    if (!e || e.status !== 'active') return false;
-    if (e.reminders && e.reminders.enabled === false) return false;
-    // Старые эксперименты без дат остаются совместимыми.
-    if (e.startDate && dateKey < String(e.startDate)) return false;
-    if (e.endDate && dateKey > String(e.endDate)) return false;
-    return true;
-  });
-  if (inWindow(hour, EXPERIMENT_WINDOW) && activeExperiment) {
-    const logs = activeExperiment.dailyLogs || {};
-    if (!logs[dateKey]) {
-      decisions.push({
-        userId,
-        type: 'experiment',
-        text: `🔬 Эксперимент «${activeExperiment.title || 'N=1'}»: день ${dateKey} ещё не отмечен.\nОтметь факторы в Лаборатории, пока день не закончился.`,
-      });
-    }
+  const dueExperiments = experiments
+    .filter((e: any) => isExperimentReminderDue(e, { hour, nowMinutes, weekday, dateKey }))
+    .slice(0, 20);
+  // Если активных исследований с напоминаниями несколько, у каждого свой
+  // тип — иначе «остывание» одного напоминания подавит другое в тот же день.
+  // Для единственного исследования оставляем прежний тип 'experiment'.
+  const multipleActive =
+    experiments.filter(
+      (e: any) => e && e.status === 'active' && !(e.reminders && e.reminders.enabled === false),
+    ).length > 1;
+  for (let index = 0; index < dueExperiments.length; index += 1) {
+    const activeExperiment = dueExperiments[index];
+    const reminderType: ReminderType = multipleActive
+      ? (`experiment:${String(activeExperiment.id || index).slice(0, 80)}` as ReminderType)
+      : 'experiment';
+    decisions.push({
+      userId,
+      type: reminderType,
+      text: `🔬 Эксперимент «${activeExperiment.title || 'N=1'}»: день ${dateKey} ещё не отмечен.\nОтметь факторы в Лаборатории, пока день не закончился.`,
+    });
   }
 
   // 4. Личные напоминания из базы знаний

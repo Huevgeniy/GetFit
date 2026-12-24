@@ -459,6 +459,7 @@ export function useResearchLab() {
         ? {
             ...existing,
             independentValues: { ...(existing.independentValues || {}) },
+            outcomeValues: { ...(existing.outcomeValues || {}) },
             sources: { ...(existing.sources || {}) },
           }
         : {};
@@ -470,6 +471,14 @@ export function useResearchLab() {
           ...(base.independentValues || {}),
           ...(log.independentValues || {}),
         },
+        ...(base.outcomeValues || log.outcomeValues
+          ? {
+              outcomeValues: {
+                ...(base.outcomeValues || {}),
+                ...(log.outcomeValues || {}),
+              },
+            }
+          : {}),
         sources: {
           ...(base.sources || {}),
           ...(log.sources || {}),

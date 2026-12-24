@@ -57,17 +57,35 @@ import {
   defaultBaselineDays,
   isExperimentDay,
   newLabId,
+  normalizeExperiment,
 } from '../lib/labModel';
 import type { LabResearchIdea } from '../lib/labCatalog';
 import type { LabAiAction } from '../lib/labAi';
+import {
+  applyProtocolChange,
+  assessExperimentChange,
+  buildRestartAttempt,
+  type LabChangeAssessment,
+  type LabChangeOptionId,
+} from '../lib/labChangeImpact';
+import {
+  conflictsForExperiment,
+  findLabConflicts,
+  mergeExperimentsPreview,
+  shiftExperimentStart,
+  type LabConflict,
+  type LabConflictOptionId,
+} from '../lib/labConflicts';
 import { useResearchLab } from '../hooks/useResearchLab';
 import { addBodyCustomMetric } from '../lib/bodyProgress';
 import { normalizeBodyProfile } from '../lib/bodyModel';
-import { LabBadge, formatLongDate, formatRuNumber, formatShortDate } from './lab/labUi';
+import { LabBadge, LabModal, formatLongDate, formatRuNumber, formatShortDate } from './lab/labUi';
 import { LabOverview, type LabTabId } from './lab/LabOverview';
 import { LabGuidePanel } from './lab/LabGuide';
 import { LabIdeasPanel } from './lab/LabIdeasPanel';
 import { LabAiComposer } from './lab/LabAiComposer';
+import { LabPlanPreview } from './lab/LabPlanPreview';
+import { LabConflictsPanel } from './lab/LabConflictsPanel';
 import {
   LabExperimentWizard,
   type LabExperimentWizardMode,
@@ -130,6 +148,17 @@ interface WizardState {
   linkedCycle?: LabLinkedCycle | null;
   prefill?: Experiment | null;
   protocolProfileId?: string;
+  /** Мастер открыт для правки ещё не запущенного исследования из предпросмотра. */
+  fromPlan?: boolean;
+}
+
+interface PendingChangeState {
+  current: Experiment;
+  candidate: Experiment;
+  assessment: LabChangeAssessment;
+  source: 'wizard' | 'ai';
+  /** Куда вернуть мастер при отмене существенного изменения. */
+  returnTo?: WizardState | null;
 }
 
 /** Собирает все попытки одной серии (по seriesId и связям repeatOf). */
@@ -294,6 +323,11 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
   const [tab, setTab] = useState<LabTabId>('overview');
   const [activeExperimentId, setActiveExperimentId] = useState<string | null>(null);
   const [wizard, setWizard] = useState<WizardState | null>(null);
+  const [pendingPlan, setPendingPlan] = useState<Experiment[] | null>(null);
+  const pendingPlanRef = useRef<Experiment[] | null>(pendingPlan);
+  pendingPlanRef.current = pendingPlan;
+  const [pendingChange, setPendingChange] = useState<PendingChangeState | null>(null);
+  const [dismissedConflicts, setDismissedConflicts] = useState<Set<string>>(() => new Set());
   const [checkin, setCheckin] = useState<{ ids: string[]; date: string } | null>(null);
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -356,6 +390,10 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
 
   const openEditExperiment = (experiment: Experiment) => {
     setWizard({ initial: experiment, mode: 'edit' });
+  };
+
+  const openPlanEdit = (experiment: Experiment, _index: number) => {
+    setWizard({ initial: experiment, mode: 'edit', fromPlan: true });
   };
 
   const openRepeatWizard = (experiment: Experiment) => {
@@ -531,7 +569,103 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
 
   const handleWizardSubmit = async (experiment: Experiment) => {
     const wizardState = wizard;
+
+    // Правка ещё не запущенного исследования из итогового предпросмотра:
+    // ничего не сохраняем в облако, только обновляем черновик в предпросмотре.
+    if (wizardState?.fromPlan) {
+      const list = pendingPlanRef.current || [];
+      const currentItem = list.find((item) => item.id === experiment.id);
+      if (!currentItem) {
+        notify('Исследование в предпросмотре не найдено.', 'error');
+        setWizard(null);
+        return;
+      }
+      const normalized = normalizeExperiment(
+        {
+          ...experiment,
+          id: currentItem.id,
+          status: currentItem.status === 'paused' ? 'paused' : experiment.status,
+          dailyLogs: {},
+          completedAt: undefined,
+          archivedAt: undefined,
+          createdAt: currentItem.createdAt,
+          updatedAt: new Date().toISOString(),
+        },
+        { today },
+      );
+      if (!normalized) {
+        const error = new Error('Не удалось сохранить изменения предпросмотра.');
+        notify(error.message, 'error');
+        throw error;
+      }
+      const nextList = list.map((item) => (item.id === currentItem.id ? normalized : item));
+      pendingPlanRef.current = nextList;
+      setPendingPlan(nextList);
+      setWizard(null);
+      notify('Изменения протокола в предпросмотре сохранены.', 'ok');
+      return;
+    }
+
     const exists = experimentsRef.current.some((item) => item.id === experiment.id);
+    const existing = exists
+      ? experimentsRef.current.find((item) => item.id === experiment.id) || null
+      : null;
+
+    // Редактирование уже сохранённого исследования: оцениваем последствия
+    // правки с учётом внесённых замеров.
+    if (exists && existing) {
+      const candidate = normalizeExperiment(
+        {
+          ...existing,
+          ...experiment,
+          id: existing.id,
+          createdAt: existing.createdAt || experiment.createdAt,
+          dailyLogs: existing.dailyLogs || {},
+          phases: undefined,
+        },
+        { today },
+      );
+      if (!candidate) {
+        const error = new Error('Не удалось сохранить исследование.');
+        notify(error.message, 'error');
+        throw error;
+      }
+      const assessment = assessExperimentChange(existing, candidate);
+      if (assessment.level === 'significant') {
+        setWizard(null);
+        setPendingChange({
+          current: existing,
+          candidate,
+          assessment,
+          source: 'wizard',
+          returnTo: wizardState,
+        });
+        return;
+      }
+      let saved: Experiment | null = null;
+      try {
+        saved = await upsertExperiment(applyProtocolChange(existing, candidate, assessment, today));
+      } catch (err: any) {
+        notify(err?.message || 'Не удалось сохранить исследование.', 'error');
+        throw err;
+      }
+      if (!saved) {
+        const error = new Error('Не удалось сохранить исследование.');
+        notify(error.message, 'error');
+        throw error;
+      }
+      setWizard(null);
+      setTab('experiments');
+      setActiveExperimentId(saved.id);
+      notify(
+        assessment.level === 'compatible'
+          ? 'Изменения сохранены; в истории протокола появилась отметка о смене.'
+          : 'Изменения сохранены.',
+        'ok',
+      );
+      return;
+    }
+
     const isRepeatCreation = !exists && wizardState?.mode === 'repeat' && Boolean(wizardState.repeatFrom);
     let target = experiment;
 
@@ -572,7 +706,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
 
     let saved: Experiment | null = null;
     try {
-      saved = exists ? await upsertExperiment(target) : await createExperiment(target);
+      saved = await createExperiment(target);
     } catch (err: any) {
       notify(err?.message || 'Не удалось сохранить исследование.', 'error');
       throw err;
@@ -586,15 +720,320 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
     setTab('experiments');
     setActiveExperimentId(saved.id);
     notify(
-      exists
-        ? 'Изменения сохранены.'
-        : isRepeatCreation
-          ? `Запущена попытка${saved.attemptNumber ? ` ${saved.attemptNumber}` : ''} серии «${saved.seriesTitle || saved.title}».`
-          : saved.status === 'active'
-            ? 'Исследование создано и запущено.'
-            : 'Черновик исследования сохранён.',
+      isRepeatCreation
+        ? `Запущена попытка${saved.attemptNumber ? ` ${saved.attemptNumber}` : ''} серии «${saved.seriesTitle || saved.title}».`
+        : saved.status === 'active'
+          ? 'Исследование создано и запущено.'
+          : 'Черновик исследования сохранён.',
       'ok',
     );
+  };
+
+  const handlePlanStart = async (items: Experiment[], status: 'active' | 'draft') => {
+    const nowIso = new Date().toISOString();
+    const drafts: Partial<Experiment>[] = [];
+    let postponedCount = 0;
+    for (const item of items) {
+      const paused = item.status === 'paused';
+      if (paused) postponedCount += 1;
+      const draft = normalizeExperiment(
+        {
+          ...item,
+          id: newLabId('exp'),
+          status: paused ? 'paused' : status,
+          dailyLogs: {},
+          phases: undefined,
+          baselineValue: undefined,
+          completedAt: undefined,
+          archivedAt: undefined,
+          aiConclusion: null,
+          aiConclusions: undefined,
+          reminders: item.reminders || { enabled: true, time: '20:00' },
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        { today },
+      );
+      if (draft) drafts.push(draft);
+    }
+    if (!drafts.length) {
+      notify('Не удалось подготовить исследования к запуску.', 'error');
+      return;
+    }
+    try {
+      let saved: Experiment[] = [];
+      if (drafts.length === 1) {
+        const one = await createExperiment(drafts[0]);
+        if (one) saved = [one];
+      } else {
+        const bundleTitle =
+          drafts.map((draft) => draft?.bundleTitle || '').find(Boolean) ||
+          `Пакет: ${drafts.length} исследований`;
+        saved = await createExperimentBatch(drafts, bundleTitle);
+      }
+      if (!saved.length) throw new Error('Не удалось сохранить исследования.');
+      const activeCount = saved.filter((item) => item.status === 'active').length;
+      pendingPlanRef.current = null;
+      setPendingPlan(null);
+      setTab('experiments');
+      setActiveExperimentId(saved[0].id);
+      notify(
+        saved.length === 1
+          ? saved[0].status === 'active'
+            ? 'Исследование создано и запущено.'
+            : saved[0].status === 'paused'
+              ? 'Исследование отложено и сохранено на паузе.'
+              : 'Черновик исследования сохранён.'
+          : `Сохранено исследований: ${saved.length}${activeCount ? `, запущено: ${activeCount}` : ''}${
+              postponedCount ? `, отложено: ${postponedCount}` : ''
+            }.`,
+        'ok',
+      );
+    } catch (err: any) {
+      notify(err?.message || 'Не удалось запустить исследования.', 'error');
+    }
+  };
+
+  const restartExperimentAttempt = async (
+    source: Experiment,
+    options: { edited?: Experiment; note?: string } = {},
+  ): Promise<Experiment | null> => {
+    const all = experimentsRef.current;
+    const fresh = all.find((item) => item.id === source.id) || source;
+    const seriesId = fresh.seriesId || newLabId('ser');
+    const seriesTitle = fresh.seriesTitle || fresh.title;
+    const siblings = collectSeriesAttempts(all, { ...fresh, seriesId });
+    const maxAttempt = siblings.reduce((max, item) => {
+      const value = Number(item.attemptNumber);
+      return Number.isFinite(value) && value > max ? Math.round(value) : max;
+    }, 1);
+    const attemptNumber = Math.max(maxAttempt + 1, 2);
+    const completedAt = new Date().toISOString();
+    const ownAttempt = Number(fresh.attemptNumber);
+    const firstAttempt = Number.isFinite(ownAttempt) && ownAttempt >= 1 ? Math.round(ownAttempt) : 1;
+    const completed: Experiment =
+      normalizeExperiment(
+        {
+          ...fresh,
+          status: 'completed',
+          completedAt: fresh.completedAt && fresh.status === 'completed' ? fresh.completedAt : completedAt,
+          seriesId,
+          seriesTitle,
+          attemptNumber: firstAttempt,
+        },
+        { today },
+      ) || {
+        ...fresh,
+        status: 'completed',
+        completedAt,
+        seriesId,
+        seriesTitle,
+        attemptNumber: firstAttempt,
+      };
+    try {
+      const savedOld = await upsertExperiment(completed);
+      if (!savedOld) throw new Error('Не удалось сохранить прошлую попытку.');
+      const attempt = buildRestartAttempt(fresh, {
+        today,
+        ...(options.edited ? { edited: options.edited } : {}),
+        seriesId,
+        seriesTitle,
+        attemptNumber,
+        ...(options.note ? { note: options.note } : {}),
+      });
+      const created = await createExperiment(attempt);
+      if (!created) {
+        await upsertExperiment(fresh);
+        throw new Error('Не удалось запустить новую попытку.');
+      }
+      return created;
+    } catch (err: any) {
+      notify(err?.message || 'Не удалось перезапустить исследование.', 'error');
+      return null;
+    }
+  };
+
+  const resolvePendingChange = async (optionId: LabChangeOptionId) => {
+    const pending = pendingChange;
+    if (!pending) return;
+    setPendingChange(null);
+    const { current, candidate, assessment, returnTo } = pending;
+    if (optionId === 'cancel') {
+      if (returnTo) {
+        setWizard({
+          ...returnTo,
+          initial: candidate,
+          mode: 'edit',
+          prefill: null,
+          templateId: undefined,
+          fromPlan: false,
+        });
+      }
+      return;
+    }
+    if (optionId === 'continue') {
+      try {
+        const saved = await upsertExperiment(applyProtocolChange(current, candidate, assessment, today));
+        if (!saved) throw new Error('Не удалось сохранить изменение.');
+        setTab('experiments');
+        setActiveExperimentId(saved.id);
+        notify('Изменение сохранено: данные остались, протокол помечен как изменённый.', 'ok');
+      } catch (err: any) {
+        notify(err?.message || 'Не удалось сохранить изменение.', 'error');
+      }
+      return;
+    }
+    const created = await restartExperimentAttempt(current, { edited: candidate });
+    if (!created) return;
+    setTab('experiments');
+    setActiveExperimentId(created.id);
+    notify(
+      `Запущена новая попытка${created.attemptNumber ? ` ${created.attemptNumber}` : ''} серии «${
+        created.seriesTitle || created.title
+      }»; прошлые данные сохранены.`,
+      'ok',
+    );
+  };
+
+  const handleRestartExperiment = async (experiment: Experiment) => {
+    const created = await restartExperimentAttempt(experiment);
+    if (!created) return;
+    setTab('experiments');
+    setActiveExperimentId(created.id);
+    notify(
+      `Запущена новая попытка${created.attemptNumber ? ` ${created.attemptNumber}` : ''} серии «${
+        created.seriesTitle || created.title
+      }»; прошлые данные сохранены.`,
+      'ok',
+    );
+  };
+
+  const handleResolveConflict = async (
+    conflict: LabConflict,
+    optionId: LabConflictOptionId,
+  ) => {
+    const dismiss = () =>
+      setDismissedConflicts((prev) => {
+        const next = new Set(prev);
+        next.add(conflict.id);
+        return next;
+      });
+    if (optionId === 'proceed') {
+      dismiss();
+      notify(
+        'Оставили исследования параллельно. Отмечайте общий фактор как исказитель и помните, что вклад каждого протокола по отдельности не выделить.',
+        'info',
+      );
+      return;
+    }
+    if (optionId === 'alternate') {
+      dismiss();
+      notify(
+        'Чередуйте вмешательства по фазам или дням, чтобы не менять два домена одновременно; предупреждение закрыто.',
+        'info',
+      );
+      return;
+    }
+    const saved = experimentsRef.current;
+    const pending = pendingPlanRef.current || [];
+    const findAny = (id: string) =>
+      saved.find((item) => item.id === id) || pending.find((item) => item.id === id) || null;
+    const isSaved = (id: string) => saved.some((item) => item.id === id);
+    const updatePending = (updater: (list: Experiment[]) => Experiment[]) => {
+      const currentList = pendingPlanRef.current;
+      if (!currentList) return;
+      const next = updater(currentList);
+      pendingPlanRef.current = next;
+      setPendingPlan(next);
+    };
+    const [firstId, secondId] = conflict.experimentIds;
+    const first = findAny(firstId);
+    const second = findAny(secondId);
+    if (!first || !second) {
+      notify('Не удалось найти исследования для пересечения — возможно, они уже изменены.', 'info');
+      return;
+    }
+
+    if (optionId === 'merge') {
+      const merged = mergeExperimentsPreview(first, second, today);
+      const firstSaved = isSaved(first.id);
+      const secondSaved = isSaved(second.id);
+      try {
+        if (firstSaved) {
+          const savedMerged = await upsertExperiment(merged);
+          if (!savedMerged) throw new Error('Не удалось объединить исследования.');
+          if (!secondSaved) {
+            updatePending((list) => list.filter((item) => item.id !== second.id));
+          }
+        } else if (!secondSaved) {
+          updatePending((list) =>
+            list
+              .map((item) => (item.id === first.id ? merged : item))
+              .filter((item) => item.id !== second.id),
+          );
+        } else {
+          updatePending((list) => list.map((item) => (item.id === first.id ? merged : item)));
+        }
+        if (secondSaved) {
+          const completedSecond = await setExperimentStatus(second.id, 'completed');
+          if (!completedSecond) {
+            notify('Протокол объединён, но не удалось завершить второе исследование.', 'info');
+          }
+        }
+        notify(
+          `Протоколы объединены в «${first.title}»; результаты «${second.title}» добавлены дополнительными, данные второго исследования сохранены.`,
+          'ok',
+        );
+      } catch (err: any) {
+        notify(err?.message || 'Не удалось объединить исследования.', 'error');
+      }
+      return;
+    }
+
+    if (optionId === 'shift') {
+      const laterId = conflict.laterExperimentId;
+      const later = findAny(laterId);
+      if (!later) return;
+      const otherId = conflict.experimentIds.find((id) => id !== laterId);
+      const other = otherId ? findAny(otherId) : null;
+      const newStart = addDaysToKey(other?.endDate || conflict.overlapEnd, 1);
+      const shifted = shiftExperimentStart(later, newStart, today);
+      try {
+        if (isSaved(laterId)) {
+          const savedShifted = await upsertExperiment(shifted);
+          if (!savedShifted) throw new Error('Не удалось перенести старт.');
+        } else {
+          updatePending((list) => list.map((item) => (item.id === laterId ? shifted : item)));
+        }
+        notify(`Старт «${later.title}» перенесён на ${newStart}.`, 'ok');
+      } catch (err: any) {
+        notify(err?.message || 'Не удалось перенести старт.', 'error');
+      }
+      return;
+    }
+
+    if (optionId === 'postpone') {
+      const laterId = conflict.laterExperimentId;
+      const later = findAny(laterId);
+      if (!later) return;
+      try {
+        if (isSaved(laterId)) {
+          const pausedSaved = await setExperimentStatus(laterId, 'paused');
+          if (!pausedSaved) throw new Error('Не удалось поставить на паузу.');
+          notify(`Исследование «${later.title}» поставлено на паузу.`, 'info');
+        } else {
+          updatePending((list) =>
+            list.map((item) => (item.id === laterId ? { ...item, status: 'paused' } : item)),
+          );
+          notify(
+            `Исследование «${later.title}» отложено: при запуске оно сохранится на паузе.`,
+            'info',
+          );
+        }
+      } catch (err: any) {
+        notify(err?.message || 'Не удалось отложить исследование.', 'error');
+      }
+    }
   };
 
   const handleCheckinSave = async (payload: LabCheckinSavePayload) => {
@@ -604,6 +1043,9 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
       {
         ...(payload.dependentValue !== undefined ? { dependentValue: payload.dependentValue } : {}),
         independentValues: payload.independentValues || {},
+        ...(payload.outcomeValues && Object.keys(payload.outcomeValues).length
+          ? { outcomeValues: payload.outcomeValues }
+          : {}),
         ...(payload.notes ? { notes: payload.notes } : {}),
         ...(payload.sources ? { sources: payload.sources } : {}),
         confounders: Array.isArray(payload.confounders) ? payload.confounders : [],
@@ -797,29 +1239,36 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
     if (action.type === 'create_experiment') {
       const draft = action.experiment as unknown as Partial<Experiment>;
       const bundleId = draft.bundleId || (draft.bundleTitle ? newLabId('bnd') : undefined);
-      const saved = await createExperiment({
-        ...draft,
-        ...(bundleId ? { bundleId } : {}),
-        id: undefined,
-        createdAt: undefined,
-        updatedAt: undefined,
-        completedAt: undefined,
-        archivedAt: undefined,
-        baselineValue: undefined,
-        aiConclusion: null,
-        aiConclusions: undefined,
-        dailyLogs: {},
-        reminders: { enabled: true, time: '20:00' },
-        phases: undefined,
-      });
-      if (!saved) return { ok: false, message: 'Не удалось создать исследование.' };
-      setTab('experiments');
+      const nowIso = new Date().toISOString();
+      const normalized = normalizeExperiment(
+        {
+          ...draft,
+          id: draft.id || newLabId('exp'),
+          ...(bundleId ? { bundleId } : {}),
+          status: draft.status === 'active' ? 'active' : 'draft',
+          dailyLogs: {},
+          phases: undefined,
+          baselineValue: undefined,
+          completedAt: undefined,
+          archivedAt: undefined,
+          aiConclusion: null,
+          aiConclusions: undefined,
+          reminders: draft.reminders || { enabled: true, time: '20:00' },
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        { today },
+      );
+      if (!normalized) return { ok: false, message: 'Не удалось подготовить исследование.' };
+      const nextPlan = [...(pendingPlanRef.current || []), normalized];
+      pendingPlanRef.current = nextPlan;
+      setPendingPlan(nextPlan);
       return {
         ok: true,
-        experimentId: saved.id,
-        message: `Создано исследование «${saved.title}»${saved.status === 'draft' ? ' (черновик)' : ''}${
-          saved.bundleTitle ? ` в пакете «${saved.bundleTitle}»` : ''
-        }.`,
+        experimentId: normalized.id,
+        message: `Исследование «${normalized.title}» готово к запуску — проверьте итоговый экран.${
+          normalized.bundleTitle ? ` Пакет: «${normalized.bundleTitle}».` : ''
+        }`,
       };
     }
 
@@ -878,12 +1327,22 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
       if (patch.status === 'completed' && !merged.completedAt) {
         merged.completedAt = new Date().toISOString();
       }
-      const saved = await upsertExperiment(merged);
+      const candidate = normalizeExperiment(merged as Experiment, { today });
+      if (!candidate) return { ok: false, message: 'Не удалось обновить исследование.' };
+      const assessment = assessExperimentChange(current, candidate);
+      if (assessment.level === 'significant') {
+        setPendingChange({ current, candidate, assessment, source: 'ai' });
+        return { ok: true, experimentId: current.id, message: assessment.summary };
+      }
+      const saved = await upsertExperiment(applyProtocolChange(current, candidate, assessment, today));
       if (!saved) return { ok: false, message: 'Не удалось обновить исследование.' };
       return {
         ok: true,
         experimentId: saved.id,
-        message: `Исследование «${saved.title}» обновлено.`,
+        message:
+          assessment.level === 'compatible'
+            ? `Исследование «${saved.title}» обновлено; в истории протокола появилась отметка о смене.`
+            : `Исследование «${saved.title}» обновлено.`,
       };
     }
 
@@ -906,10 +1365,16 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
         const key = metric.id || metric.name;
         if (Object.prototype.hasOwnProperty.call(independentValues, key)) sources[key] = 'ai';
       }
+      const outcomeValues = action.outcomeValues || {};
+      for (const metric of current.additionalMetrics || []) {
+        const key = metric.id || metric.name;
+        if (Object.prototype.hasOwnProperty.call(outcomeValues, key)) sources[key] = 'ai';
+      }
       const confounders = Array.isArray(action.confounders) ? action.confounders : [];
       const log: Partial<ExperimentDailyLog> = {
         ...(action.dependentValue !== undefined ? { dependentValue: action.dependentValue } : {}),
         independentValues,
+        ...(Object.keys(outcomeValues).length ? { outcomeValues } : {}),
         ...(action.notes ? { notes: action.notes } : {}),
         ...(Object.keys(sources).length ? { sources } : {}),
         ...(confounders.length ? { confounders } : {}),
@@ -917,6 +1382,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
       if (
         log.dependentValue === undefined &&
         !Object.keys(independentValues).length &&
+        !Object.keys(outcomeValues).length &&
         !log.notes &&
         !confounders.length
       ) {
@@ -985,10 +1451,10 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
   const statsByExperiment = useMemo(() => {
     const map: Record<string, ReturnType<typeof computeExperimentStats>> = {};
     for (const experiment of safeExperiments) {
-      map[experiment.id] = computeExperimentStats(experiment, { today });
+      map[experiment.id] = computeExperimentStats(experiment, { today, labData });
     }
     return map;
-  }, [safeExperiments, today]);
+  }, [safeExperiments, today, labData]);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -1011,6 +1477,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
         experiment.hypothesis,
         experiment.notes || '',
         experiment.dependentMetric?.name || '',
+        ...(experiment.additionalMetrics || []).map((metric) => metric.name),
         ...(experiment.independentMetrics || []).map((metric) => metric.name),
         ...(experiment.tags || []),
       ]
@@ -1030,6 +1497,11 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
   const activeExperiment = activeExperimentId
     ? safeExperiments.find((item) => item.id === activeExperimentId) || null
     : null;
+
+  const labConflicts = useMemo(
+    () => findLabConflicts(safeExperiments, { today }).filter((conflict) => !dismissedConflicts.has(conflict.id)),
+    [safeExperiments, today, dismissedConflicts],
+  );
 
   useEffect(() => {
     if (activeExperimentId && !activeExperiment) {
@@ -1165,6 +1637,9 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
           onAnalyzeSeries={(experiment) => void analyzeExperiment(experiment.id, { kind: 'series' })}
           onOpenProgress={progressOpener}
           onNotify={notify}
+          conflicts={conflictsForExperiment(labConflicts, activeExperiment.id)}
+          onResolveConflict={handleResolveConflict}
+          onRestart={handleRestartExperiment}
         />
       ) : tab === 'overview' ? (
         <div className="space-y-4">
@@ -1179,6 +1654,8 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
             onCheckin={(ids, date) => openCheckin(ids, date || today)}
             onOpenExperiment={openExperiment}
             onGoTab={switchTab}
+            conflicts={labConflicts}
+            onResolveConflict={handleResolveConflict}
           />
           <LabIdeasPanel
             user={safeUser}
@@ -1366,7 +1843,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
           {filteredExperiments.length > 0 && (
             <div className="space-y-3">
               {filteredExperiments.map((experiment) => {
-                const stats = statsByExperiment[experiment.id] || computeExperimentStats(experiment, { today });
+                const stats = statsByExperiment[experiment.id] || computeExperimentStats(experiment, { today, labData });
                 const percent = progressPercent(experiment, stats);
                 const canCheckinToday = isExperimentDay(experiment, today);
                 const resultPreview =
@@ -1571,6 +2048,108 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* Итоговый предпросмотр перед запуском (после ИИ или пакета) */}
+      {pendingPlan && pendingPlan.length > 0 && !wizard && !pendingChange && (
+        <LabPlanPreview
+          experiments={pendingPlan}
+          existingExperiments={safeExperiments}
+          labData={labData}
+          today={today}
+          onStart={handlePlanStart}
+          onEdit={openPlanEdit}
+          onClose={() => {
+            pendingPlanRef.current = null;
+            setPendingPlan(null);
+          }}
+          onResolveConflict={handleResolveConflict}
+          dismissedConflictIds={Array.from(dismissedConflicts)}
+        />
+      )}
+
+      {/* Диалог существенного изменения протокола */}
+      {pendingChange && (
+        <LabModal
+          title={pendingChange.assessment.levelLabel}
+          subtitle="Приложение оценило, как правка повлияет на уже внесённые данные."
+          icon={<AlertTriangle className="w-4 h-4 text-amber-400" />}
+          onClose={() => void resolvePendingChange('cancel')}
+          maxWidthClass="max-w-xl"
+          footer={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {pendingChange.assessment.options.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  data-change-option={option.id}
+                  {...(option.id === 'continue' ? { 'data-change-continue': '' } : {})}
+                  {...(option.id === 'restart' ? { 'data-change-restart': '' } : {})}
+                  {...(option.id === 'cancel' ? { 'data-change-cancel': '' } : {})}
+                  title={option.description}
+                  onClick={() => void resolvePendingChange(option.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                    option.id === 'continue'
+                      ? 'bg-cyan-500/15 text-cyan-200 border-cyan-500/40 hover:bg-cyan-500/25'
+                      : option.id === 'restart'
+                        ? 'bg-emerald-500 text-slate-950 border-emerald-400 hover:bg-emerald-400'
+                        : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          }
+        >
+          <div
+            className="space-y-3"
+            data-change-dialog
+            data-change-level={pendingChange.assessment.level}
+            data-change-source={pendingChange.source}
+          >
+            <p data-change-summary className="text-xs text-amber-100 leading-relaxed">
+              {pendingChange.assessment.summary}
+            </p>
+            <div className="space-y-2">
+              {pendingChange.assessment.items.map((item) => (
+                <div
+                  key={item.field}
+                  data-change-item={item.field}
+                  data-change-item-level={item.level}
+                  className={`p-2.5 rounded-xl border space-y-1 ${
+                    item.level === 'significant'
+                      ? 'bg-amber-500/10 border-amber-500/30'
+                      : 'bg-slate-950/60 border-slate-800'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-[11px] font-bold text-white">{item.label}</span>
+                    <span className="text-[10px] text-slate-400">
+                      {item.level === 'significant' ? 'существенно' : item.level === 'compatible' ? 'совместимо' : 'косметика'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-300 leading-relaxed">
+                    Было: {item.before} → Стало: {item.after}
+                  </div>
+                  <p className="text-[10px] text-slate-400 leading-relaxed">{item.reason}</p>
+                </div>
+              ))}
+            </div>
+            <div className="space-y-1.5 pt-1">
+              {pendingChange.assessment.options.map((option) => (
+                <div
+                  key={option.id}
+                  data-change-hint={option.id}
+                  className="p-2 rounded-lg bg-slate-950/50 border border-slate-800 text-[11px] leading-relaxed"
+                >
+                  <span className="font-bold text-slate-100">{option.label}.</span>{' '}
+                  <span className="text-slate-400">{option.description}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </LabModal>
       )}
 
       {/* Мастер создания/редактирования/повтора/цикла/темы */}

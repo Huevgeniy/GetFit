@@ -10,7 +10,9 @@ import type {
   CustomMetric,
   Experiment,
   ExperimentDesign,
+  ExperimentMetric,
   ExperimentMetricValueType,
+  ExperimentReminderSettings,
 } from '../types';
 import {
   EXPERIMENT_DESIGNS,
@@ -54,6 +56,8 @@ export interface LabAiMetricDraft {
   lowerBetter?: boolean;
   required?: boolean;
   targetValue?: number | string;
+  /** Цель на кг веса (например, белок 1.6 г/кг). */
+  targetPerKg?: number;
 }
 
 export interface LabAiExperimentDraft {
@@ -70,7 +74,18 @@ export interface LabAiExperimentDraft {
   /** Для create разрешены только черновик и активный эксперимент. */
   status?: 'draft' | 'active';
   dependentMetric: LabAiMetricDraft;
+  /** Дополнительные результаты: другие упражнения, показатели InBody и т.п. */
+  additionalMetrics?: LabAiMetricDraft[];
   independentMetrics?: LabAiMetricDraft[];
+  /** Окно сравнения до старта (дней), например месяц поддержания до цикла. */
+  comparisonDays?: number;
+  reminders?: {
+    enabled?: boolean;
+    time?: string;
+    schedule?: 'daily' | 'weekdays' | 'interval';
+    weekdays?: number[];
+    intervalDays?: number;
+  };
   /** Пакет исследований, серия/повтор и связь с циклом. */
   bundleId?: string;
   bundleTitle?: string;
@@ -94,6 +109,11 @@ export interface LabAiExperimentPatch {
   tags?: string[];
   notes?: string;
   status?: 'draft' | 'active' | 'paused' | 'completed';
+  dependentMetric?: ExperimentMetric;
+  independentMetrics?: ExperimentMetric[];
+  additionalMetrics?: ExperimentMetric[];
+  comparisonDays?: number;
+  reminders?: ExperimentReminderSettings;
 }
 
 export interface LabAiCreateExperimentAction {
@@ -118,6 +138,8 @@ export interface LabAiLogCheckinAction {
   date?: string;
   dependentValue?: number | boolean | string;
   independentValues?: Record<string, number | boolean | string>;
+  /** Дополнительные результаты: ключ — id или название из additionalMetrics. */
+  outcomeValues?: Record<string, number | boolean | string>;
   notes?: string;
   /** Исказители дня (id из справочника). */
   confounders?: string[];
@@ -278,9 +300,31 @@ function metricDraftToRaw(raw: LabAiMetricDraft, role: 'outcome' | 'factor', ind
     type: cleanText(raw.type, 32),
     source: sourceFromDraft(raw),
     targetValue: raw.targetValue,
+    targetPerKg: raw.targetPerKg,
     required: raw.required,
     lowerBetter: raw.lowerBetter,
     __index: index,
+  };
+}
+
+function sanitizeReminders(raw: any): { enabled: boolean; time: string; schedule?: 'daily' | 'weekdays' | 'interval'; weekdays?: number[]; intervalDays?: number } {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(source.time || '')) ? String(source.time) : '20:00';
+  const schedule = ['daily', 'weekdays', 'interval'].includes(String(source.schedule))
+    ? (String(source.schedule) as 'daily' | 'weekdays' | 'interval')
+    : 'daily';
+  const weekdayList: number[] = (Array.isArray(source.weekdays) ? source.weekdays : [])
+    .map((day: any) => Math.round(Number(day)))
+    .filter((day: number) => Number.isFinite(day) && day >= 1 && day <= 7);
+  const weekdays = Array.from(new Set<number>(weekdayList)).sort((a, b) => a - b);
+  const intervalRaw = Math.round(Number(source.intervalDays));
+  const intervalDays = Number.isFinite(intervalRaw) && intervalRaw >= 1 && intervalRaw <= 30 ? intervalRaw : 2;
+  return {
+    enabled: source.enabled !== false,
+    time,
+    ...(schedule !== 'daily' ? { schedule } : {}),
+    ...(schedule === 'weekdays' && weekdays.length ? { weekdays } : {}),
+    ...(schedule === 'interval' ? { intervalDays } : {}),
   };
 }
 
@@ -304,11 +348,22 @@ function experimentDraftToExperiment(
   const design: ExperimentDesign = EXPERIMENT_DESIGNS.includes(draft.design as ExperimentDesign)
     ? (draft.design as ExperimentDesign)
     : 'continuous';
+  const additionalMetrics: any[] = [];
+  for (let i = 0; i < (draft.additionalMetrics || []).length && additionalMetrics.length < 5; i += 1) {
+    const metric = metricDraftToRaw((draft.additionalMetrics || [])[i], 'outcome', i + 1);
+    if (!metric) continue;
+    if (String(metric.name).toLowerCase() === String(dependentRaw.name).toLowerCase()) continue;
+    if (additionalMetrics.some((item) => String(item.name).toLowerCase() === String(metric.name).toLowerCase())) continue;
+    additionalMetrics.push(metric);
+  }
   const factors: any[] = [];
   for (let i = 0; i < (draft.independentMetrics || []).length && factors.length < 5; i += 1) {
     const metric = metricDraftToRaw((draft.independentMetrics || [])[i], 'factor', i);
     if (metric) factors.push(metric);
   }
+  const rawComparison = Math.round(Number(draft.comparisonDays));
+  const comparisonDays =
+    Number.isFinite(rawComparison) && rawComparison > 0 ? clampNumber(rawComparison, 1, 90) : 0;
   const bundleId = cleanId(draft.bundleId);
   const bundleTitle = cleanText(draft.bundleTitle, 140);
   const seriesId = cleanId(draft.seriesId);
@@ -343,7 +398,9 @@ function experimentDraftToExperiment(
       notes: cleanMultiline(draft.notes, 2000),
       status: draft.status === 'active' ? 'active' : 'draft',
       dependentMetric: dependentRaw,
+      ...(additionalMetrics.length ? { additionalMetrics } : {}),
       independentMetrics: factors,
+      ...(comparisonDays > 0 ? { comparisonDays } : {}),
       ...(bundleId ? { bundleId } : {}),
       ...(bundleTitle ? { bundleTitle } : {}),
       ...(seriesId ? { seriesId } : {}),
@@ -353,7 +410,7 @@ function experimentDraftToExperiment(
       ...(changeNote ? { changeNote } : {}),
       ...(linkedCycleId ? { linkedCycleId } : {}),
       dailyLogs: {},
-      reminders: { enabled: true, time: '20:00' },
+      reminders: sanitizeReminders(draft.reminders),
       createdAt: (context.now || new Date()).toISOString(),
       updatedAt: (context.now || new Date()).toISOString(),
     },
@@ -383,7 +440,12 @@ function sanitizeCreateExperiment(
       notes: experiment.notes,
       status: experiment.status === 'active' ? 'active' : 'draft',
       dependentMetric: experiment.dependentMetric,
+      ...(experiment.additionalMetrics?.length
+        ? { additionalMetrics: experiment.additionalMetrics }
+        : {}),
       independentMetrics: experiment.independentMetrics,
+      ...(experiment.comparisonDays ? { comparisonDays: experiment.comparisonDays } : {}),
+      ...(experiment.reminders ? { reminders: experiment.reminders } : {}),
       ...(experiment.bundleId ? { bundleId: experiment.bundleId } : {}),
       ...(experiment.bundleTitle ? { bundleTitle: experiment.bundleTitle } : {}),
       ...(experiment.seriesId ? { seriesId: experiment.seriesId } : {}),
@@ -395,6 +457,69 @@ function sanitizeCreateExperiment(
     } as any,
     rationale: cleanText(raw?.rationale, 400) || undefined,
   };
+}
+
+function normalizePatchMetric(
+  rawDraft: any,
+  base: ExperimentMetric | undefined,
+  role: 'outcome' | 'factor',
+  index: number,
+): ExperimentMetric | null {
+  const draft =
+    typeof rawDraft === 'string'
+      ? { name: rawDraft }
+      : rawDraft && typeof rawDraft === 'object'
+        ? rawDraft
+        : null;
+  if (!draft || !cleanText(draft.name, 80)) return null;
+  const has = (key: string) => draft[key] !== undefined;
+  const merged: any = base ? { ...base, ...draft } : { ...draft };
+  if (base) {
+    const hasSourceObject = has('source') && draft.source && typeof draft.source === 'object';
+    const hasFlatSource = [
+      'sourceId',
+      'exercise',
+      'variantId',
+      'bodyKey',
+      'customMetricId',
+      'labMetricId',
+      'performanceMetric',
+    ].some(has);
+    if (!hasSourceObject) {
+      // Если модель не уточнила источник, сохраняем прежний источник фактора.
+      if (hasFlatSource) delete merged.source;
+      else merged.source = base.source;
+    }
+  }
+  const raw = metricDraftToRaw(merged, role, index);
+  if (!raw) return null;
+  if (base?.id) raw.id = base.id;
+  return normalizeExperimentMetric(raw, index, role);
+}
+
+function metricListFromPatch(
+  rawList: unknown,
+  existing: ExperimentMetric[] | undefined,
+  role: 'outcome' | 'factor',
+  max: number,
+): ExperimentMetric[] | null {
+  if (!Array.isArray(rawList)) return null;
+  const result: ExperimentMetric[] = [];
+  const used = new Set<string>();
+  for (let i = 0; i < rawList.length && result.length < max; i += 1) {
+    const rawDraft = rawList[i];
+    const name =
+      typeof rawDraft === 'string'
+        ? cleanText(rawDraft, 80).toLowerCase()
+        : cleanText(rawDraft?.name, 80).toLowerCase();
+    if (!name || used.has(name)) continue;
+    const base = (existing || []).find((metric) => metric.name.toLowerCase() === name);
+    const metric = normalizePatchMetric(rawDraft, base, role, i);
+    if (!metric) continue;
+    used.add(name);
+    result.push(metric);
+  }
+  return result;
 }
 
 function sanitizeUpdateExperiment(
@@ -433,6 +558,53 @@ function sanitizeUpdateExperiment(
   if (notes) patch.notes = notes;
   if (['draft', 'active', 'paused', 'completed'].includes(String(source.status))) {
     patch.status = source.status;
+  }
+  if (source.dependentMetric !== undefined) {
+    const currentMetric = experiment.dependentMetric;
+    const draftName =
+      typeof source.dependentMetric === 'string'
+        ? cleanText(source.dependentMetric, 80).toLowerCase()
+        : cleanText(source.dependentMetric?.name, 80).toLowerCase();
+    const base =
+      currentMetric && draftName && currentMetric.name.toLowerCase() === draftName
+        ? currentMetric
+        : undefined;
+    const metric = normalizePatchMetric(source.dependentMetric, base, 'outcome', 0);
+    if (metric) patch.dependentMetric = metric;
+  }
+  if (source.independentMetrics !== undefined) {
+    const metrics = metricListFromPatch(
+      source.independentMetrics,
+      experiment.independentMetrics,
+      'factor',
+      10,
+    );
+    if (metrics) patch.independentMetrics = metrics;
+  }
+  if (source.additionalMetrics !== undefined) {
+    const metrics = metricListFromPatch(
+      source.additionalMetrics,
+      experiment.additionalMetrics,
+      'outcome',
+      6,
+    );
+    if (metrics) {
+      const dependentName = (patch.dependentMetric || experiment.dependentMetric)?.name.toLowerCase();
+      patch.additionalMetrics = metrics.filter(
+        (metric) => metric.name.toLowerCase() !== dependentName,
+      );
+    }
+  }
+  if (
+    source.comparisonDays !== undefined &&
+    source.comparisonDays !== null &&
+    source.comparisonDays !== '' &&
+    Number.isFinite(Number(source.comparisonDays))
+  ) {
+    patch.comparisonDays = clampNumber(Math.round(Number(source.comparisonDays)), 0, 90);
+  }
+  if (source.reminders && typeof source.reminders === 'object') {
+    patch.reminders = sanitizeReminders(source.reminders);
   }
   if (!Object.keys(patch).length) return null;
   // Даты не должны разваливать период: если патч ломает порядок, снимаем
@@ -480,9 +652,26 @@ function sanitizeLogCheckin(raw: any, context: LabAiContext): LabAiLogCheckinAct
     const coerced = coerceMetricValue(experiment.dependentMetric, raw.dependentValue);
     if (coerced !== null) dependentValue = coerced;
   }
+  const outcomeValues: Record<string, number | boolean | string> = {};
+  const rawOutcomes =
+    raw?.outcomeValues && typeof raw.outcomeValues === 'object' ? raw.outcomeValues : {};
+  for (const metric of experiment.additionalMetrics || []) {
+    const keys = [metric.id, metric.name].filter(Boolean) as string[];
+    const rawValue = keys.map((key) => rawOutcomes[key]).find((value) => value !== undefined);
+    if (rawValue === undefined) continue;
+    const coerced = coerceMetricValue(metric, rawValue);
+    if (coerced === null) continue;
+    outcomeValues[metric.id || metric.name] = coerced;
+  }
   const notes = cleanMultiline(raw?.notes, 500);
   const confounders = normalizeConfounders(raw?.confounders);
-  if (dependentValue === undefined && !Object.keys(independentValues).length && !notes && !confounders.length) {
+  if (
+    dependentValue === undefined &&
+    !Object.keys(independentValues).length &&
+    !Object.keys(outcomeValues).length &&
+    !notes &&
+    !confounders.length
+  ) {
     return null;
   }
   return {
@@ -492,6 +681,7 @@ function sanitizeLogCheckin(raw: any, context: LabAiContext): LabAiLogCheckinAct
     date,
     ...(dependentValue !== undefined ? { dependentValue } : {}),
     ...(Object.keys(independentValues).length ? { independentValues } : {}),
+    ...(Object.keys(outcomeValues).length ? { outcomeValues } : {}),
     ...(notes ? { notes } : {}),
     ...(confounders.length ? { confounders } : {}),
     rationale: cleanText(raw?.rationale, 400) || undefined,
@@ -631,13 +821,31 @@ export function describeLabAiAction(
   if (action.type === 'create_experiment') {
     const draft = action.experiment;
     const factors = (draft.independentMetrics || []).map((metric) => metric.name).join(', ');
+    const additional = (draft.additionalMetrics || []).map((metric) => metric.name).join(', ');
     const lines = [
       `Гипотеза: ${draft.hypothesis || 'не указана'}`,
       `Дизайн: ${draft.design || 'continuous'}, ${draft.startDate || 'сегодня'} — ${draft.endDate || '—'}`,
       `Результат: ${draft.dependentMetric?.name || '—'}${draft.dependentMetric?.unit ? ` (${draft.dependentMetric.unit})` : ''}`,
-      `Факторы: ${factors || 'нет'}`,
-      `Статус: ${draft.status === 'active' ? 'активный' : 'черновик'}`,
     ];
+    if (additional) lines.push(`Дополнительные результаты: ${additional}`);
+    lines.push(`Факторы: ${factors || 'нет'}`);
+    if (draft.comparisonDays) {
+      lines.push(`Сравнение с периодом до старта: ${draft.comparisonDays} дн.`);
+    }
+    if (draft.reminders) {
+      const schedule =
+        draft.reminders.schedule === 'weekdays'
+          ? `по дням недели (${(draft.reminders.weekdays || []).join(', ') || 'будни'})`
+          : draft.reminders.schedule === 'interval'
+            ? `раз в ${draft.reminders.intervalDays || 2} дн.`
+            : 'ежедневно';
+      lines.push(
+        draft.reminders.enabled === false
+          ? 'Напоминания: выключены'
+          : `Напоминания: ${draft.reminders.time || '20:00'}, ${schedule}`,
+      );
+    }
+    lines.push(`Статус: ${draft.status === 'active' ? 'активный' : 'черновик'}`);
     if (draft.bundleTitle || draft.bundleId) {
       lines.push(`Пакет: ${draft.bundleTitle || draft.bundleId}`);
     }
@@ -667,6 +875,41 @@ export function describeLabAiAction(
     }
     if (patch.status) lines.push(`Статус: ${patch.status}`);
     if (patch.notes) lines.push(`Заметки: ${patch.notes}`);
+    if (patch.dependentMetric) {
+      lines.push(
+        `Основной результат: ${patch.dependentMetric.name}${patch.dependentMetric.unit ? ` (${patch.dependentMetric.unit})` : ''}`,
+      );
+    }
+    if (patch.additionalMetrics) {
+      lines.push(
+        `Дополнительные результаты: ${patch.additionalMetrics.map((metric) => metric.name).join(', ') || 'нет'}`,
+      );
+    }
+    if (patch.independentMetrics) {
+      lines.push(
+        `Факторы: ${patch.independentMetrics.map((metric) => metric.name).join(', ') || 'нет'}`,
+      );
+    }
+    if (patch.comparisonDays !== undefined) {
+      lines.push(
+        patch.comparisonDays > 0
+          ? `Сравнение с периодом до старта: ${patch.comparisonDays} дн.`
+          : 'Сравнение с периодом до старта: выключено',
+      );
+    }
+    if (patch.reminders) {
+      const schedule =
+        patch.reminders.schedule === 'weekdays'
+          ? `по дням недели (${(patch.reminders.weekdays || []).join(', ') || 'будни'})`
+          : patch.reminders.schedule === 'interval'
+            ? `раз в ${patch.reminders.intervalDays || 2} дн.`
+            : 'ежедневно';
+      lines.push(
+        patch.reminders.enabled === false
+          ? 'Напоминания: выключены'
+          : `Напоминания: ${patch.reminders.time || '20:00'}, ${schedule}`,
+      );
+    }
     return {
       title: `Изменить «${experiment?.title || action.experimentId}»`,
       lines: lines.length ? lines : ['Изменения без текстового описания'],
@@ -684,6 +927,12 @@ export function describeLabAiAction(
     }
     for (const [key, value] of Object.entries(action.independentValues || {})) {
       const metric = (experiment?.independentMetrics || []).find(
+        (item) => item.id === key || item.name === key,
+      );
+      lines.push(`${metric?.name || key}: ${formatValue(value)} ${metric?.unit || ''}`.trim());
+    }
+    for (const [key, value] of Object.entries(action.outcomeValues || {})) {
+      const metric = (experiment?.additionalMetrics || []).find(
         (item) => item.id === key || item.name === key,
       );
       lines.push(`${metric?.name || key}: ${formatValue(value)} ${metric?.unit || ''}`.trim());
@@ -736,13 +985,15 @@ export const LAB_AI_SYSTEM_INSTRUCTION = `Ты — ИИ-исследовател
 4. Удаление запрещено. Не предлагай действий удаления.
 5. Для нового исследования статус только "draft" (черновик) или "active" (если пользователь явно просит начать сегодня).
 6. Используй реальные источники приложения: sourceId из списка доступных источников. Если подходящего источника нет — оставь sourceId пустым (ручной ввод).
-7. Для одного исследования — не больше 3 факторов. Даты в формате YYYY-MM-DD. Сегодняшняя дата передана в контексте.
-8. Если пользователь не указал результат, срок или хотя бы один фактор — задай один короткий уточняющий вопрос (ask_clarification), не придумывай за него.
+7. Для одного исследования — до 6 факторов; для составного протокола (цикл + питание + сон + добавки) перечисляй все компоненты факторами с целями (targetValue или targetPerKg, например белок 1.6 г/кг). Даты в формате YYYY-MM-DD. Сегодняшняя дата передана в контексте.
+8. Если пользователь описал идею словами — НЕ задавай уточняющих вопросов по мелочам: сам заполни всё, что нужно, разумными значениями (старт — сегодня или из его слов, срок — по ориентирам ниже, результат, факторы, цели, напоминания 20:00 ежедневно, статус draft). Уточняющий вопрос (ask_clarification) задавай только если совершенно непонятно, какой результат измерять (или пользователь прямо просит помочь выбрать). В reply кратко скажи, что подставил, и что всё можно поправить перед запуском.
 9. Замер (log_checkin) можно предложить только для существующего эксперимента и только с теми значениями, которые пользователь назвал или которые явно есть в переданных данных. Ничего не додумывай. Исказители (confounders) указывай только если пользователь сам назвал их или они явно следуют из его слов/заметки, и только id из справочника ниже.
-10. За один ответ можно вернуть не больше 8 действий. Если пользователь просит проверить несколько тем или запустить пакет, верни до 8 действий create_experiment с общим названием пакета в bundleTitle (остальные параметры у каждого свои). Не дублируй одну и ту же тему.
+10. За один ответ можно вернуть не больше 8 действий. Если пользователь просит проверить несколько тем или запустить пакет, верни до 8 действий create_experiment с общим названием пакета в bundleTitle (остальные параметры у каждого свои). Не дублируй одну и ту же тему. Если речь об одном составном протоколе (например, цикл жима + питание + сон + добавки + InBody) — это ОДНО исследование create_experiment: основной результат — жим, дополнительные результаты — другие упражнения и показатели InBody в additionalMetrics, компоненты — в independentMetrics, сравнение с периодом поддержания до цикла — comparisonDays (обычно 28–42).
 11. Повтор исследования: укажи repeatOf (id исходного исследования из контекста), attemptNumber (следующий номер попытки), seriesTitle (название серии), changeNote (что меняется в протоколе, если меняется) и при необходимости linkedCycleId из контекста. Не придумывай несуществующие id.
 12. Отвечай по-русски, коротко и по делу. В reply — 1–3 предложения.
 13. Срок и дизайн подбирай под вмешательство, а не шаблонно: сверяйся с ориентирами ниже. Слишком короткий для темы срок честно назови в reply или rationale.
+14. Показатели InBody и упражнения бери из реальных источников: sourceId "body.metric" с bodyKey (например body.weight, body.fatPercent, body.skeletalMuscleMass, body.fatMass, body.water) и sourceId "exercise.one_rep_max"/"exercise.max_weight" с exercise (название упражнения). Для фактора цикла/программы тренировок подойдёт sourceId "workout.count" или "workout.tonnage".
+15. Напоминания задавай в reminders: {"time":"20:00","schedule":"daily|weekdays|interval","weekdays":[1,3,5],"intervalDays":2,"enabled":true}. Если пользователь просит напоминать по расписанию — выставь его.
 
 ${LAB_AI_PROTOCOL_GUIDANCE}
 
@@ -770,9 +1021,18 @@ ${LAB_CONFOUNDERS.map((item) => `${item.id} — ${item.label}`).join('; ')}.
         "attemptNumber": 2,
         "changeNote": "необязательно: что изменилось в протоколе",
         "linkedCycleId": "необязательно: id цикла из контекста",
+        "comparisonDays": 28,
+        "reminders": {"enabled": true, "time": "20:00", "schedule": "daily"},
         "dependentMetric": {"name": "Результат", "unit": "кг", "valueType": "number", "type": "performance", "sourceId": "exercise.one_rep_max", "exercise": "Жим лёжа"},
+        "additionalMetrics": [
+          {"name": "Присед 1ПМ", "unit": "кг", "valueType": "number", "type": "performance", "sourceId": "exercise.one_rep_max", "exercise": "Присед"},
+          {"name": "Процент жира", "unit": "%", "valueType": "number", "type": "physical", "sourceId": "body.metric", "bodyKey": "body.fatPercent"}
+        ],
         "independentMetrics": [
-          {"name": "Сон", "unit": "ч", "valueType": "number", "type": "sleep", "sourceId": "sleep.duration"}
+          {"name": "Сон", "unit": "ч", "valueType": "number", "type": "sleep", "sourceId": "sleep.duration"},
+          {"name": "Белок", "unit": "г", "valueType": "number", "type": "nutrition", "sourceId": "nutrition.protein", "targetPerKg": 1.6},
+          {"name": "Калории", "unit": "ккал", "valueType": "number", "type": "nutrition", "sourceId": "nutrition.calories", "targetValue": 2800},
+          {"name": "Добавки", "unit": "да/нет", "valueType": "boolean", "type": "supplement", "required": true}
         ]
       },
       "rationale": "почему так"

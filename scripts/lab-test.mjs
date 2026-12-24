@@ -39,7 +39,12 @@ execFileSync(
     'src/lib/labCatalog.ts',
     'src/lib/labSources.ts',
     'src/lib/labAi.ts',
+    'src/lib/labConflicts.ts',
+    'src/lib/labChangeImpact.ts',
+    'src/lib/labPlan.ts',
     'src/components/lab/LabOverview.tsx',
+    'src/components/lab/LabConflictsPanel.tsx',
+    'src/components/lab/LabPlanPreview.tsx',
     'src/components/lab/LabFieldHelp.tsx',
     'src/components/lab/LabGuide.tsx',
     'src/components/lab/LabAiComposer.tsx',
@@ -2163,6 +2168,719 @@ const progressTargets = {
   manual: labUi.progressTargetForSource({ kind: 'manual' }, {}),
 };
 check('переход в Прогресс: вес и упражнение ведут к нужному графику', progressTargets.sleep === null && progressTargets.weight?.bodyMetricKey === 'body.weight' && progressTargets.exercise?.variantName === 'Жим лёжа' && progressTargets.exercise?.strengthMetric === 'one_rep_max' && progressTargets.exerciseVariant?.variantId === 'pv_bench' && progressTargets.exerciseVariant?.strengthMetric === 'one_rep_max' && progressTargets.manual === null, JSON.stringify(progressTargets));
+
+/* ------------------------------------------------------------------ */
+/* 12. Составной протокол, пересечения, правки и предпросмотр плана      */
+/* ------------------------------------------------------------------ */
+const conflictsMod = require_(path.join(outDir, 'lib', 'labConflicts.js'));
+const changeMod = require_(path.join(outDir, 'lib', 'labChangeImpact.js'));
+const planMod = require_(path.join(outDir, 'lib', 'labPlan.js'));
+const planPreviewMod = require_(path.join(outDir, 'components', 'lab', 'LabPlanPreview.js'));
+
+const compositeExperiment = lab.normalizeExperiment(
+  {
+    id: 'exp_composite',
+    title: 'Цикл Смолова: жим + питание + сон + добавки + InBody',
+    hypothesis: 'Если цикл жима идёт с белком, сном и добавками, жим вырастет сильнее, чем за период поддержания.',
+    design: 'continuous',
+    startDate: '2026-03-11',
+    durationDays: 28,
+    status: 'active',
+    seriesId: 'ser_comp',
+    seriesTitle: 'Цикл Смолова — жим',
+    attemptNumber: 2,
+    reminders: { enabled: true, time: '20:30', schedule: 'weekdays', weekdays: [1, 3, 5, 9] },
+    comparisonDays: 14,
+    protocolChanges: [
+      { date: '2026-03-12', note: 'Добавлен белок 1.6 г/кг', significant: false },
+    ],
+    dependentMetric: {
+      id: 'out_bench',
+      name: 'Жим лёжа 1ПМ',
+      unit: 'кг',
+      type: 'performance',
+      valueType: 'number',
+      source: { kind: 'manual' },
+    },
+    additionalMetrics: [
+      { id: 'add_squat', name: 'Приседания 1ПМ', unit: 'кг', type: 'performance', valueType: 'number' },
+      { id: 'add_fat', name: 'Процент жира (InBody)', unit: '%', type: 'physical', valueType: 'number', lowerBetter: true },
+      { id: 'add_weight', name: 'Вес тела', unit: 'кг', type: 'physical', valueType: 'number', source: { kind: 'app', sourceId: 'body.metric', bodyKey: 'body.weight' } },
+      { id: 'add_sleep', name: 'Сон', unit: 'ч', type: 'recovery', valueType: 'number', source: { kind: 'app', sourceId: 'sleep.duration' } },
+    ],
+    independentMetrics: [
+      { id: 'f_protein', name: 'Белок', unit: 'г', type: 'nutrition', valueType: 'number', targetPerKg: 1.6 },
+      { id: 'f_sleep', name: 'Сон', unit: 'ч', type: 'recovery', valueType: 'number', targetValue: 7.5, source: { kind: 'app', sourceId: 'sleep.duration' } },
+      { id: 'f_creatine', name: 'Креатин', unit: 'г', type: 'supplement', valueType: 'number', targetValue: 5 },
+    ],
+    dailyLogs: {
+      '2026-03-09': {
+        dependentValue: 98,
+        independentValues: { f_protein: 120, f_sleep: 7.2, f_creatine: 5 },
+        outcomeValues: { add_squat: 138 },
+      },
+      '2026-03-11': {
+        dependentValue: 100,
+        independentValues: { f_protein: 130, f_sleep: 8, f_creatine: 5 },
+        outcomeValues: { add_squat: 140, add_fat: 18, add_weight: 80.2, add_sleep: 7.8 },
+      },
+      '2026-03-12': {
+        dependentValue: 102,
+        independentValues: { f_protein: 132, f_sleep: 7.7, f_creatine: 5 },
+        outcomeValues: { add_squat: 142, add_fat: 17.5, add_weight: 80.1, add_sleep: 7.7 },
+      },
+      '2026-03-13': {
+        dependentValue: 104,
+        independentValues: { f_protein: 129, f_sleep: 7.6, f_creatine: 5 },
+        outcomeValues: { add_squat: 144, add_fat: 17, add_weight: 80, add_sleep: 7.6 },
+      },
+    },
+  },
+  { today: '2026-03-13', now: FIXED_NOW },
+);
+check(
+  'Составной протокол нормализуется: доп. результаты, окно сравнения, цель на кг и расписание',
+  compositeExperiment &&
+    compositeExperiment.additionalMetrics.length === 4 &&
+    compositeExperiment.comparisonDays === 14 &&
+    compositeExperiment.independentMetrics[0].targetPerKg === 1.6 &&
+    compositeExperiment.reminders.schedule === 'weekdays' &&
+    compositeExperiment.reminders.weekdays.join(',') === '1,3,5' &&
+    compositeExperiment.protocolChanges.length === 1 &&
+    compositeExperiment.protocolChanges[0].significant === undefined &&
+    compositeExperiment.endDate === '2026-04-07',
+  JSON.stringify({
+    add: compositeExperiment?.additionalMetrics?.length,
+    cmp: compositeExperiment?.comparisonDays,
+    perKg: compositeExperiment?.independentMetrics?.[0]?.targetPerKg,
+    rem: compositeExperiment?.reminders,
+    end: compositeExperiment?.endDate,
+  }),
+);
+
+const compositeStats = lab.computeExperimentStats(compositeExperiment, {
+  today: '2026-03-13',
+  now: FIXED_NOW,
+  labData,
+});
+check(
+  'Статистика составного протокола: основной и дополнительные результаты считаются отдельно',
+  compositeStats.outcome.n === 3 &&
+    compositeStats.outcome.overall.mean === 102 &&
+    compositeStats.additionalOutcomes.length === 4 &&
+    compositeStats.additionalOutcomes[0].n === 3 &&
+    compositeStats.additionalOutcomes[0].overall.mean === 142 &&
+    compositeStats.additionalOutcomes[1].lowerBetter === true &&
+    compositeStats.additionalOutcomes[1].overall.mean === 17.5,
+  JSON.stringify(compositeStats.additionalOutcomes.map((item) => ({ id: item.metricId, n: item.n, mean: item.overall?.mean }))),
+);
+const proteinStat = compositeStats.factors.find((factor) => factor.metricId === 'f_protein');
+check(
+  'Цель фактора на кг пересчитывается от последнего веса (1.6 г/кг × 80.1 кг)',
+  proteinStat?.targetPerKg === 1.6 &&
+    proteinStat?.targetResolved === 128.2 &&
+    proteinStat?.targetDays === 3 &&
+    proteinStat?.targetPercent === 100 &&
+    lab.latestBodyWeightKg(labData, '2026-03-13') === 80.1,
+  JSON.stringify({ perKg: proteinStat?.targetPerKg, resolved: proteinStat?.targetResolved, days: proteinStat?.targetDays, pct: proteinStat?.targetPercent }),
+);
+check(
+  'Ретроспектива: окно до старта берёт данные приложения и логи, только если задано comparisonDays',
+  compositeStats.retrospective?.days === 14 &&
+    compositeStats.retrospective.startDate === '2026-02-25' &&
+    compositeStats.retrospective.endDate === '2026-03-10' &&
+    compositeStats.retrospective.outcomes.length === 5 &&
+    compositeStats.retrospective.outcomes[0].before?.mean === 98 &&
+    compositeStats.retrospective.outcomes[0].current?.mean === 102 &&
+    compositeStats.retrospective.outcomes[0].changeAbs === 4,
+  JSON.stringify(compositeStats.retrospective?.outcomes?.map((item) => ({ id: item.metricId, n: item.n, before: item.before?.mean, cur: item.current?.mean }))),
+);
+const retroWeight = compositeStats.retrospective?.outcomes.find((item) => item.metricId === 'add_weight');
+const retroSleep = compositeStats.retrospective?.outcomes.find((item) => item.metricId === 'add_sleep');
+check(
+  'Ретроспектива: вес тела и сон из приложения сравниваются с текущими значениями',
+  retroWeight?.before?.n === 2 &&
+    retroWeight?.before?.mean === 80.3 &&
+    retroWeight?.current?.mean === 80.1 &&
+    retroSleep?.before?.n === 2 &&
+    retroSleep?.before?.mean === 6.88 &&
+    retroSleep?.current?.mean === 7.7,
+  JSON.stringify({ weight: retroWeight, sleep: retroSleep && { n: retroSleep.n, before: retroSleep.before?.mean, current: retroSleep.current?.mean } }),
+);
+const noComparisonStats = lab.computeExperimentStats(
+  { ...compositeExperiment, comparisonDays: undefined },
+  { today: '2026-03-13', now: FIXED_NOW, labData },
+);
+check('Без окна сравнения ретроспектива не считается', noComparisonStats.retrospective === null);
+
+const compositeLabData = {
+  ...labData,
+  user: {
+    ...labData.user,
+    bodyProfile: {
+      measurements: [
+        ...labData.user.bodyProfile.measurements,
+        { id: 'bm_val3', date: '2026-03-12', weightKg: 80.0, createdAt: '2026-03-12T08:00:00.000Z' },
+      ],
+    },
+  },
+  sleepRecords: [
+    ...labData.sleepRecords,
+    { id: 's3', date: '2026-03-12', bedtime: '23:00', wakeTime: '06:45', durationHours: 7.7, qualityScore: 8, feeling: 'rested' },
+  ],
+};
+const autoComposite = sources.autofillExperimentForDate(compositeExperiment, '2026-03-12', compositeLabData);
+check(
+  'Автозаполнение: дополнительные результаты из приложения и логи',
+  autoComposite.additionalValues.add_sleep === 7.7 &&
+    autoComposite.additionalValues.add_weight === 80 &&
+    autoComposite.sources.add_sleep === 'app' &&
+    autoComposite.sources.add_weight === 'app' &&
+    autoComposite.matched.includes('Вес тела') &&
+    autoComposite.additionalValues.add_squat === undefined &&
+    autoComposite.missing.includes('Приседания 1ПМ'),
+  JSON.stringify({ add: autoComposite.additionalValues, missing: autoComposite.missing }),
+);
+
+// План и форматирование напоминаний
+const plan = planMod.describeExperimentPlan(compositeExperiment, { labData, today: '2026-03-13' });
+const proteinPlan = plan.factors.find((factor) => factor.name === 'Белок');
+check(
+  'План исследования: цель на кг, окно сравнения, составной протокол и совокупный эффект',
+  proteinPlan?.targetText === '128,2 г (1,6 на кг веса)' &&
+    plan.additionalOutcomes.length === 4 &&
+    plan.comparisonText.includes('окном за 14 дн. до старта') &&
+    plan.compositeNote?.includes('Составной протокол: 3 фактор(ов) и 5 результат(ов)') &&
+    plan.compositeNote?.includes('совокупный эффект') &&
+    !plan.compositeNote.includes('%') &&
+    !plan.comparisonText.includes('%') &&
+    plan.remindersText === 'В 20:30 по дням: пн, ср, пт',
+  JSON.stringify({ target: proteinPlan?.targetText, cmp: plan.comparisonText, comp: plan.compositeNote, rem: plan.remindersText }),
+);
+check(
+  'Форматирование напоминаний: ежедневно, по интервалу, выключены',
+  planMod.formatExperimentReminders({ reminders: { enabled: true, time: '09:00', schedule: 'interval', intervalDays: 3 } }) === 'В 09:00, раз в 3 дн.' &&
+    planMod.formatExperimentReminders({ reminders: { enabled: true, time: '21:00' } }) === 'В 21:00, ежедневно' &&
+    planMod.formatExperimentReminders({ reminders: { enabled: false, time: '09:00' } }) === 'Напоминания выключены',
+);
+
+// Оценка правок и перезапуск
+const cosmeticCandidate = { ...compositeExperiment, title: 'Новое название', notes: 'Только текст' };
+const cosmeticAssessment = changeMod.assessExperimentChange(compositeExperiment, cosmeticCandidate);
+check(
+  'Оценка правок: косметическая правка сохраняется сразу',
+  cosmeticAssessment.level === 'cosmetic' &&
+    cosmeticAssessment.hadLogs === true &&
+    cosmeticAssessment.dataDays === 4 &&
+    cosmeticAssessment.options.length === 1 &&
+    cosmeticAssessment.options[0].id === 'continue' &&
+    cosmeticAssessment.items.some((item) => item.field === 'title' && item.level === 'cosmetic'),
+  JSON.stringify({ level: cosmeticAssessment.level, options: cosmeticAssessment.options.map((o) => o.id), items: cosmeticAssessment.items.map((i) => i.field) }),
+);
+const cosmeticApplied = changeMod.applyProtocolChange(compositeExperiment, cosmeticCandidate, cosmeticAssessment, '2026-03-13');
+check(
+  'Косметическая правка не дописывает историю протокола',
+  (cosmeticApplied.protocolChanges || []).length === compositeExperiment.protocolChanges.length &&
+    Object.keys(cosmeticApplied.dailyLogs).length === 4,
+);
+const extraWaterFactor = lab.normalizeExperimentMetric(
+  { id: 'f_water', name: 'Вода', unit: 'л', type: 'nutrition', valueType: 'number', targetValue: 2.5 },
+  3,
+  'factor',
+);
+const compatibleCandidate = {
+  ...compositeExperiment,
+  independentMetrics: [...compositeExperiment.independentMetrics, extraWaterFactor],
+  dailyLogs: {},
+};
+const compatibleAssessment = changeMod.assessExperimentChange(compositeExperiment, compatibleCandidate);
+const compatibleApplied = changeMod.applyProtocolChange(
+  compositeExperiment,
+  compatibleCandidate,
+  compatibleAssessment,
+  '2026-03-13',
+);
+const lastCompatibleChange = compatibleApplied.protocolChanges[compatibleApplied.protocolChanges.length - 1];
+check(
+  'Оценка правок: совместимая правка (новый фактор) сохраняет данные и пишет отметку в историю',
+  compatibleAssessment.level === 'compatible' &&
+    compatibleAssessment.options.length === 1 &&
+    compatibleAssessment.items.some((item) => item.field === 'factors' && item.level === 'compatible') &&
+    compatibleApplied.protocolChanges.length === compositeExperiment.protocolChanges.length + 1 &&
+    lastCompatibleChange.significant === undefined &&
+    lastCompatibleChange.note.includes('Факторы') &&
+    Object.keys(compatibleApplied.dailyLogs).length === 4 &&
+    compatibleApplied.dailyLogs['2026-03-11']?.dependentValue === 100,
+  JSON.stringify({ level: compatibleAssessment.level, note: lastCompatibleChange, logs: Object.keys(compatibleApplied.dailyLogs) }),
+);
+const significantCandidate = {
+  ...compositeExperiment,
+  dependentMetric: { ...compositeExperiment.dependentMetric, name: 'Жим лёжа в Смите' },
+};
+const significantAssessment = changeMod.assessExperimentChange(compositeExperiment, significantCandidate);
+check(
+  'Оценка правок: смена основного результата после внесения данных — существенная',
+  significantAssessment.level === 'significant' &&
+    significantAssessment.options.map((option) => option.id).join(',') === 'continue,restart,cancel' &&
+    significantAssessment.items.some((item) => item.field === 'dependentMetric' && item.level === 'significant') &&
+    significantAssessment.summary.includes('Уже внесено дней: 4'),
+  JSON.stringify({ level: significantAssessment.level, ids: significantAssessment.options.map((o) => o.id), summary: significantAssessment.summary }),
+);
+const continuedApplied = changeMod.applyProtocolChange(
+  compositeExperiment,
+  significantCandidate,
+  significantAssessment,
+  '2026-03-13',
+);
+const lastSignificantChange = continuedApplied.protocolChanges[continuedApplied.protocolChanges.length - 1];
+check(
+  '«Продолжить с изменением» сохраняет данные и помечает существенную правку',
+  continuedApplied.dependentMetric.name === 'Жим лёжа в Смите' &&
+    Object.keys(continuedApplied.dailyLogs).length === 4 &&
+    lastSignificantChange.significant === true &&
+    lastSignificantChange.note.includes('Основной результат'),
+  JSON.stringify(lastSignificantChange),
+);
+const restarted = changeMod.buildRestartAttempt(compositeExperiment, { today: '2026-03-14' });
+check(
+  'Перезапуск с сохранением: новая попытка серии с чистыми отметками и прошлым протоколом',
+  restarted.id !== compositeExperiment.id &&
+    restarted.status === 'active' &&
+    restarted.startDate === '2026-03-14' &&
+    restarted.endDate === '2026-04-10' &&
+    restarted.durationDays === 28 &&
+    restarted.repeatOf === compositeExperiment.id &&
+    restarted.seriesId === 'ser_comp' &&
+    restarted.seriesTitle === 'Цикл Смолова — жим' &&
+    restarted.attemptNumber === 3 &&
+    Object.keys(restarted.dailyLogs).length === 0 &&
+    restarted.protocolChanges.length === 1 &&
+    restarted.protocolChanges[0].significant === true &&
+    restarted.dependentMetric.name === compositeExperiment.dependentMetric.name,
+  JSON.stringify({ id: restarted.id, start: restarted.startDate, end: restarted.endDate, att: restarted.attemptNumber, logs: Object.keys(restarted.dailyLogs), changes: restarted.protocolChanges }),
+);
+const restartedEdited = changeMod.buildRestartAttempt(compositeExperiment, {
+  today: '2026-03-14',
+  edited: { ...compositeExperiment, title: 'Изменённый протокол', durationDays: 21 },
+});
+check(
+  'Перезапуск с изменённым протоколом берёт новые параметры',
+  restartedEdited.title === 'Изменённый протокол' &&
+    restartedEdited.durationDays === 21 &&
+    restartedEdited.endDate === '2026-04-03' &&
+    Object.keys(restartedEdited.dailyLogs).length === 0,
+  JSON.stringify({ title: restartedEdited.title, days: restartedEdited.durationDays, end: restartedEdited.endDate }),
+);
+
+// Пересечения исследований
+const conflictNew = lab.normalizeExperiment(
+  {
+    id: 'exp_new',
+    title: 'Новый жим',
+    startDate: '2026-03-12',
+    durationDays: 14,
+    status: 'active',
+    dependentMetric: { name: 'Жим лёжа 1ПМ', unit: 'кг', type: 'performance', valueType: 'number' },
+    independentMetrics: [{ name: 'Сон', unit: 'ч', type: 'recovery', valueType: 'number' }],
+  },
+  { today: '2026-03-13' },
+);
+const sameOutcomeConflicts = conflictsMod.findLabConflicts([compositeExperiment, conflictNew], { today: '2026-03-13' });
+const sameOutcomeConflict = sameOutcomeConflicts[0];
+check(
+  'Пересечения: одновременные исследования с одним результатом предупреждают и объясняют почему',
+  sameOutcomeConflicts.length === 1 &&
+    sameOutcomeConflict.kind === 'same_outcome' &&
+    sameOutcomeConflict.severity === 'high' &&
+    sameOutcomeConflict.sharedMetrics.join(',') === 'Жим лёжа 1ПМ' &&
+    sameOutcomeConflict.laterExperimentId === 'exp_new' &&
+    sameOutcomeConflict.overlapDays === 14 &&
+    sameOutcomeConflict.overlapStart === '2026-03-12' &&
+    sameOutcomeConflict.overlapEnd === '2026-03-25' &&
+    sameOutcomeConflict.reason.includes('один результат') &&
+    sameOutcomeConflict.options.map((option) => option.id).join(',') === 'merge,shift,postpone,proceed',
+  JSON.stringify({ kind: sameOutcomeConflict?.kind, opts: sameOutcomeConflict?.options?.map((o) => o.id), shared: sameOutcomeConflict?.sharedMetrics }),
+);
+const sequentialNew = lab.normalizeExperiment(
+  {
+    id: 'exp_seq',
+    title: 'Жим после цикла',
+    startDate: '2026-04-08',
+    durationDays: 10,
+    status: 'active',
+    dependentMetric: { name: 'Жим лёжа 1ПМ', unit: 'кг', type: 'performance', valueType: 'number' },
+  },
+  { today: '2026-04-08' },
+);
+check(
+  'Пересечения: последовательные исследования без наложения дат не конфликтуют',
+  conflictsMod.findLabConflicts([compositeExperiment, sequentialNew], { today: '2026-03-13' }).length === 0,
+);
+const sharedFactorA = lab.normalizeExperiment({
+  id: 'exp_sf_a',
+  title: 'Креатин и жим',
+  startDate: '2026-03-01',
+  endDate: '2026-03-20',
+  status: 'active',
+  dependentMetric: { name: 'Жим лёжа', unit: 'кг', valueType: 'number' },
+  independentMetrics: [{ name: 'Креатин', unit: 'г', type: 'supplement', valueType: 'number' }],
+});
+const sharedFactorB = lab.normalizeExperiment({
+  id: 'exp_sf_b',
+  title: 'Креатин и присед',
+  startDate: '2026-03-05',
+  endDate: '2026-03-25',
+  status: 'active',
+  dependentMetric: { name: 'Приседания', unit: 'кг', valueType: 'number' },
+  independentMetrics: [{ name: 'Креатин', unit: 'г', type: 'supplement', valueType: 'number' }],
+});
+const sharedFactorConflict = conflictsMod.findLabConflicts([sharedFactorA, sharedFactorB])[0];
+check(
+  'Пересечения: общий фактор в двух исследованиях',
+  sharedFactorConflict?.kind === 'shared_factor' &&
+    sharedFactorConflict.severity === 'medium' &&
+    sharedFactorConflict.sharedMetrics.join(',') === 'Креатин' &&
+    sharedFactorConflict.laterExperimentId === 'exp_sf_b',
+  JSON.stringify({ kind: sharedFactorConflict?.kind, shared: sharedFactorConflict?.sharedMetrics }),
+);
+const outcomeFactorA = lab.normalizeExperiment({
+  id: 'exp_of_a',
+  title: 'Сон и кофеин',
+  startDate: '2026-03-01',
+  endDate: '2026-03-20',
+  status: 'active',
+  dependentMetric: { name: 'Качество сна', unit: 'баллы', valueType: 'number' },
+  independentMetrics: [{ name: 'Кофеин', unit: 'мг', valueType: 'number' }],
+});
+const outcomeFactorB = lab.normalizeExperiment({
+  id: 'exp_of_b',
+  title: 'Кофеин и жим',
+  startDate: '2026-03-05',
+  endDate: '2026-03-20',
+  status: 'active',
+  dependentMetric: { name: 'Жим лёжа', unit: 'кг', valueType: 'number' },
+  independentMetrics: [{ name: 'Качество сна', unit: 'баллы', valueType: 'number' }],
+});
+const outcomeFactorConflict = conflictsMod.findLabConflicts([outcomeFactorA, outcomeFactorB])[0];
+check(
+  'Пересечения: результат одного исследования — фактор другого',
+  outcomeFactorConflict?.kind === 'outcome_is_factor' &&
+    outcomeFactorConflict.sharedMetrics.includes('Качество сна') &&
+    outcomeFactorConflict.options.some((option) => option.id === 'merge'),
+  JSON.stringify({ kind: outcomeFactorConflict?.kind, shared: outcomeFactorConflict?.sharedMetrics }),
+);
+const domainCycle = lab.normalizeExperiment({
+  id: 'exp_dom_cycle',
+  title: 'Цикл Смолова: набор массы',
+  tags: ['цикл'],
+  startDate: '2026-03-01',
+  durationDays: 28,
+  status: 'active',
+  dependentMetric: { name: 'Жим лёжа', unit: 'кг', valueType: 'number' },
+  independentMetrics: [{ name: 'Белок', unit: 'г', type: 'nutrition', valueType: 'number' }],
+});
+const domainCut = lab.normalizeExperiment({
+  id: 'exp_dom_cut',
+  title: 'Похудение к лету',
+  notes: 'Дефицит калорий и сушка',
+  startDate: '2026-03-15',
+  durationDays: 21,
+  status: 'active',
+  dependentMetric: { name: 'Вес тела', unit: 'кг', valueType: 'number' },
+  independentMetrics: [{ name: 'Шаги', unit: 'шагов', valueType: 'number' }],
+});
+const domainConflict = conflictsMod.findLabConflicts([domainCycle, domainCut])[0];
+const domainNoTagConflict = conflictsMod.findLabConflicts(
+  [{ ...domainCycle, tags: [] }, domainCut],
+  { today: '2026-03-10' },
+)[0];
+check(
+  'Пересечения доменов: противоположные цели и варианты «объединить / чередовать / перенести / отложить / оставить»',
+  domainConflict?.kind === 'domain_conflict' &&
+    domainConflict.severity === 'high' &&
+    domainConflict.options.map((option) => option.id).join(',') === 'merge,alternate,shift,postpone,proceed' &&
+    domainNoTagConflict?.kind === 'domain_conflict' &&
+    domainNoTagConflict.options.map((option) => option.id).join(',') === 'alternate,shift,postpone,proceed' &&
+    domainConflict.reason.includes('профицит') &&
+    domainConflict.reason.includes('дефицит'),
+  JSON.stringify({ kind: domainConflict?.kind, opts: domainConflict?.options?.map((o) => o.id), noTag: domainNoTagConflict?.options?.map((o) => o.id), reason: domainConflict?.reason }),
+);
+check(
+  'Конфликты для карточки исследования фильтруются по id',
+  conflictsMod.conflictsForExperiment([sameOutcomeConflict], 'exp_new').length === 1 &&
+    conflictsMod.conflictsForExperiment([sameOutcomeConflict], 'exp_none').length === 0,
+);
+
+const mergeSecondary = lab.normalizeExperiment({
+  id: 'exp_merge2',
+  title: 'Приседания и вода',
+  startDate: '2026-03-12',
+  durationDays: 14,
+  status: 'active',
+  dependentMetric: { id: 'out_deadlift', name: 'Тяга становая 1ПМ', unit: 'кг', type: 'performance', valueType: 'number' },
+  independentMetrics: [
+    { name: 'Вода', unit: 'л', type: 'nutrition', valueType: 'number' },
+    { name: 'Сон', unit: 'ч', type: 'recovery', valueType: 'number' },
+  ],
+  dailyLogs: { '2026-03-12': { dependentValue: 150 } },
+});
+const mergedPreview = conflictsMod.mergeExperimentsPreview(compositeExperiment, mergeSecondary, '2026-03-13');
+check(
+  'Объединение: основной результат остаётся, доп. результат добавляется, факторы и заметки сводятся без дублей',
+  mergedPreview.id === compositeExperiment.id &&
+    mergedPreview.title === compositeExperiment.title &&
+    mergedPreview.dependentMetric.name === 'Жим лёжа 1ПМ' &&
+    mergedPreview.additionalMetrics.length === 5 &&
+    mergedPreview.additionalMetrics.some((metric) => metric.name === 'Тяга становая 1ПМ' && metric.id !== 'out_deadlift') &&
+    mergedPreview.independentMetrics.length === 4 &&
+    mergedPreview.independentMetrics.filter((metric) => metric.name === 'Сон').length === 1 &&
+    mergedPreview.independentMetrics.some((metric) => metric.name === 'Вода') &&
+    mergedPreview.notes.includes('Объединено с исследованием «Приседания и вода»') &&
+    mergedPreview.dailyLogs['2026-03-12']?.dependentValue === 102 &&
+    mergedPreview.protocolChanges.length === compositeExperiment.protocolChanges.length + 1 &&
+    mergedPreview.protocolChanges[mergedPreview.protocolChanges.length - 1].significant === true,
+  JSON.stringify({
+    add: mergedPreview.additionalMetrics.map((m) => `${m.name}:${m.id}`),
+    factors: mergedPreview.independentMetrics.map((m) => m.name),
+    notes: mergedPreview.notes.slice(-120),
+    change: mergedPreview.protocolChanges[mergedPreview.protocolChanges.length - 1],
+  }),
+);
+const shifted = conflictsMod.shiftExperimentStart(compositeExperiment, '2026-03-20', '2026-03-13');
+const shiftedInvalid = conflictsMod.shiftExperimentStart(compositeExperiment, '2026-02-30', '2026-03-13');
+check(
+  'Перенос старта сохраняет длительность, данные и пишет отметку',
+  shifted.startDate === '2026-03-20' &&
+    shifted.endDate === '2026-04-16' &&
+    shifted.durationDays === 28 &&
+    Object.keys(shifted.dailyLogs).length === 4 &&
+    shifted.protocolChanges.length === compositeExperiment.protocolChanges.length + 1 &&
+    shifted.protocolChanges[shifted.protocolChanges.length - 1].note.includes('Старт перенесён') &&
+    shiftedInvalid.startDate === compositeExperiment.startDate,
+  JSON.stringify({ start: shifted.startDate, end: shifted.endDate, notes: shifted.protocolChanges.length }),
+);
+
+// ИИ: черновик с дополнительными результатами, сравнением, целью на кг и расписанием
+const richAiDraft = labAi.sanitizeLabAiActions(
+  [
+    {
+      type: 'create_experiment',
+      experiment: {
+        title: 'Цикл + еда + сон',
+        design: 'continuous',
+        startDate: '2026-03-11',
+        durationDays: 56,
+        comparisonDays: 28,
+        status: 'active',
+        reminders: { enabled: true, time: '07:30', schedule: 'weekdays', weekdays: [1, 3, 5, 9], intervalDays: 99 },
+        dependentMetric: { name: 'Жим лёжа 1ПМ', unit: 'кг', type: 'performance', valueType: 'number' },
+        additionalMetrics: [
+          { name: 'Приседания 1ПМ', unit: 'кг', type: 'performance', valueType: 'number', sourceId: 'exercise.one_rep_max', exercise: 'Приседания' },
+          { name: 'Вес тела', unit: 'кг', type: 'physical', valueType: 'number', sourceId: 'body.metric', bodyKey: 'body.weight' },
+        ],
+        independentMetrics: [
+          { name: 'Белок', unit: 'г', type: 'nutrition', valueType: 'number', sourceId: 'nutrition.protein', targetPerKg: 1.6 },
+          { name: 'Сон', unit: 'ч', type: 'recovery', valueType: 'number', sourceId: 'sleep.duration', targetValue: 7.5 },
+        ],
+      },
+    },
+  ],
+  aiCtx,
+)[0];
+const richPreview = labAi.describeLabAiAction(richAiDraft, aiCtx);
+check(
+  'ИИ-действие: дополнительные результаты, цель на кг, окно сравнения и расписание сохраняются',
+  richAiDraft?.type === 'create_experiment' &&
+    richAiDraft.experiment.additionalMetrics.length === 2 &&
+    richAiDraft.experiment.additionalMetrics[0].source.kind === 'app' &&
+    richAiDraft.experiment.additionalMetrics[0].source.exercise === 'Приседания' &&
+    richAiDraft.experiment.comparisonDays === 28 &&
+    richAiDraft.experiment.independentMetrics[0].targetPerKg === 1.6 &&
+    richAiDraft.experiment.reminders.schedule === 'weekdays' &&
+    richAiDraft.experiment.reminders.weekdays.join(',') === '1,3,5' &&
+    richAiDraft.experiment.reminders.time === '07:30',
+  JSON.stringify({ add: richAiDraft?.experiment?.additionalMetrics, cmp: richAiDraft?.experiment?.comparisonDays, perKg: richAiDraft?.experiment?.independentMetrics?.[0]?.targetPerKg, rem: richAiDraft?.experiment?.reminders }),
+);
+check(
+  'ИИ-предпросмотр: доп. результаты, сравнение и напоминания видны до применения',
+  richPreview.lines.some((line) => line.includes('Дополнительные результаты: Приседания 1ПМ, Вес тела')) &&
+    richPreview.lines.some((line) => line.includes('Сравнение с периодом до старта: 28 дн.')) &&
+    richPreview.lines.some((line) => line.includes('Напоминания: 07:30, по дням недели (1, 3, 5)')),
+  JSON.stringify(richPreview.lines),
+);
+
+// SSR: предпросмотр плана и конфликты
+const planPreviewHtml = renderToString(
+  React.createElement(planPreviewMod.LabPlanPreview, {
+    experiments: [compositeExperiment],
+    existingExperiments: [conflictNew],
+    labData,
+    today: '2026-03-13',
+    onStart: noop,
+    onEdit: noop,
+    onClose: noop,
+    onResolveConflict: noop,
+  }),
+);
+const planPreviewText = htmlText(planPreviewHtml);
+check(
+  'Предпросмотр плана: «что получится», кнопки Начать/Черновик/Изменить, составной протокол и цель на кг',
+  planPreviewHtml.includes('data-plan-preview') &&
+    planPreviewHtml.includes('data-plan-start') &&
+    planPreviewHtml.includes('data-plan-save-draft') &&
+    planPreviewHtml.includes('data-plan-edit') &&
+    planPreviewHtml.includes('data-plan-item="exp_composite"') &&
+    planPreviewText.includes('Что получится за исследование') &&
+    planPreviewText.includes('Начать') &&
+    planPreviewText.includes('Сохранить черновик') &&
+    planPreviewText.includes('Изменить что-то') &&
+    planPreviewText.includes('1,6 на кг веса') &&
+    planPreviewText.includes('окном за 14 дн. до старта') &&
+    planPreviewText.includes('Составной протокол: 3 фактор(ов) и 5 результат(ов)') &&
+    planPreviewText.includes('совокупный эффект'),
+  planPreviewText.slice(0, 300),
+);
+check(
+  'Предпросмотр плана: показывает пересечение с другим исследованием и варианты действий',
+  planPreviewHtml.includes('data-lab-conflicts') &&
+    planPreviewHtml.includes('data-conflict-kind="same_outcome"') &&
+    planPreviewHtml.includes('data-conflict-action="merge"') &&
+    planPreviewHtml.includes('data-conflict-action="shift"') &&
+    planPreviewHtml.includes('data-conflict-action="proceed"') &&
+    planPreviewText.includes('Пересечения с другими исследованиями (1)'),
+);
+const dismissedPreviewHtml = renderToString(
+  React.createElement(planPreviewMod.LabPlanPreview, {
+    experiments: [compositeExperiment],
+    existingExperiments: [conflictNew],
+    labData,
+    today: '2026-03-13',
+    onStart: noop,
+    onEdit: noop,
+    onClose: noop,
+    onResolveConflict: noop,
+    dismissedConflictIds: [sameOutcomeConflict.id],
+  }),
+);
+check(
+  'Предпросмотр плана: осознанно оставленный параллельно конфликт скрывается',
+  !dismissedPreviewHtml.includes('data-lab-conflicts'),
+);
+
+// SSR: экран составного исследования
+const compositeScreenHtml = renderToString(
+  React.createElement(screenMod.LabExperimentScreen, {
+    experiment: compositeExperiment,
+    labData,
+    today: '2026-03-13',
+    aiAvailable: false,
+    conflicts: [sameOutcomeConflict],
+    onResolveConflict: noop,
+    onRestart: noop,
+    onBack: noop,
+    onCheckin: noop,
+    onEdit: noop,
+    onDuplicate: noop,
+    onSetStatus: noop,
+    onDelete: noop,
+    onDeleteLog: noop,
+    onAnalyze: noop,
+    onOpenProgress: noop,
+    onNotify: noop,
+  }),
+);
+const compositeScreenText = htmlText(compositeScreenHtml);
+check(
+  'Экран составного протокола: доп. результаты, ретроспектива, история протокола и перезапуск',
+  compositeScreenHtml.includes('data-additional-outcomes') &&
+    compositeScreenHtml.includes('data-additional-outcome="add_squat"') &&
+    compositeScreenHtml.includes('data-additional-outcome="add_fat"') &&
+    compositeScreenHtml.includes('data-retrospective') &&
+    compositeScreenHtml.includes('data-retrospective-outcome="out_bench"') &&
+    compositeScreenHtml.includes('data-retrospective-outcome="add_weight"') &&
+    compositeScreenHtml.includes('data-protocol-changes') &&
+    compositeScreenHtml.includes('data-restart-attempt') &&
+    compositeScreenText.includes('Дополнительные результаты') &&
+    compositeScreenText.includes('Сравнение с периодом до старта') &&
+    compositeScreenText.includes('История изменений протокола') &&
+    compositeScreenText.includes('Добавлен белок 1.6 г/кг') &&
+    compositeScreenText.includes('Перезапустить с сохранением') &&
+    compositeScreenText.includes('не доказывает причинность'),
+  compositeScreenText.slice(0, 320),
+);
+check(
+  'Экран составного протокола: пересечение показывается с кнопками действий',
+  compositeScreenHtml.includes('data-lab-conflicts') &&
+    compositeScreenHtml.includes('data-conflict-action="merge"') &&
+    compositeScreenHtml.includes('data-conflict-action="shift"'),
+);
+
+// SSR: чек-ин с дополнительными результатами
+const compositeCheckinHtml = renderToString(
+  React.createElement(checkinMod.LabCheckinModal, {
+    experiments: [compositeExperiment],
+    initialDate: '2026-03-12',
+    today: '2026-03-13',
+    labData,
+    onClose: noop,
+    onSave: noop,
+    onDeleteLog: noop,
+    onSaved: noop,
+  }),
+);
+const compositeCheckinText = htmlText(compositeCheckinHtml);
+check(
+  'Чек-ин: дополнительные результаты показываются с сохранёнными значениями',
+  compositeCheckinHtml.includes('data-checkin-additional-list') &&
+    compositeCheckinHtml.includes('data-checkin-additional="add_squat"') &&
+    compositeCheckinHtml.includes('data-checkin-additional="add_fat"') &&
+    compositeCheckinHtml.includes('data-checkin-additional="add_weight"') &&
+    compositeCheckinHtml.includes('data-checkin-additional="add_sleep"') &&
+    compositeCheckinHtml.includes('value="142"') &&
+    compositeCheckinHtml.includes('value="80.1"') &&
+    compositeCheckinText.includes('Дополнительные результаты') &&
+    compositeCheckinText.includes('Процент жира (InBody)'),
+  compositeCheckinText.slice(0, 280),
+);
+
+// SSR: мастер с новыми полями и ИИ-сборкой
+const compositeWizardHtml = renderToString(
+  React.createElement(wizardMod.LabExperimentWizard, {
+    initial: compositeExperiment,
+    mode: 'edit',
+    today: '2026-03-13',
+    labData,
+    onClose: noop,
+    onSubmit: noop,
+  }),
+);
+const compositeWizardText = htmlText(compositeWizardHtml);
+check(
+  'Мастер: блок «Собрать по описанию (ИИ)» и доп. результаты с целью на кг',
+  compositeWizardHtml.includes('data-wizard-ai') &&
+    compositeWizardHtml.includes('data-wizard-ai-input') &&
+    compositeWizardHtml.includes('data-wizard-ai-assemble') &&
+    compositeWizardHtml.includes('data-add-additional') &&
+    compositeWizardHtml.includes('data-additional-metrics') &&
+    (compositeWizardHtml.match(/data-additional-metric=/g) || []).length === 4 &&
+    compositeWizardText.includes('Собрать по описанию (ИИ)') &&
+    compositeWizardText.includes('Дополнительные результаты (упражнения, InBody)') &&
+    compositeWizardText.includes('Цель на кг веса') &&
+    compositeWizardHtml.includes('value="1.6"'),
+  compositeWizardText.slice(0, 280),
+);
+check(
+  'Мастер: окно сравнения до старта и расписание напоминаний',
+  compositeWizardHtml.includes('id="lab-wizard-comparison-days"') &&
+    compositeWizardHtml.includes('value="14"') &&
+    compositeWizardHtml.includes('id="lab-wizard-reminder-schedule"') &&
+    compositeWizardHtml.includes('data-reminder-weekday="1"') &&
+    compositeWizardHtml.includes('data-reminder-weekday="2"') &&
+    compositeWizardHtml.includes('data-reminder-weekday="3"') &&
+    compositeWizardHtml.includes('data-reminder-weekday="5"') &&
+    compositeWizardText.includes('Сравнить с периодом до старта, дней (0 — не сравнивать)'),
+  compositeWizardText.slice(0, 280),
+);
 
 fs.rmSync(outDir, { recursive: true, force: true });
 console.log(`\n${failures === 0 ? 'ВСЕ ПРОВЕРКИ ЛАБОРАТОРИИ ПРОЙДЕНЫ' : `ПРОВАЛОВ: ${failures}`}`);

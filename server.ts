@@ -3382,7 +3382,13 @@ app.post('/api/ai/lab', async (req, res) => {
         return [
           `id=${experiment.id}; статус=${experiment.status}; дизайн=${experiment.design}; «${experiment.title}»`,
           ...(meta.length ? [meta.join('; ')] : []),
-          `результат: ${experiment.dependentMetric?.name} (${experiment.dependentMetric?.unit || 'ед.'}), факторов: ${(experiment.independentMetrics || []).length}`,
+          `результат: ${experiment.dependentMetric?.name} (${experiment.dependentMetric?.unit || 'ед.'}), дополнительных результатов: ${(experiment.additionalMetrics || []).length}${
+            experiment.additionalMetrics?.length
+              ? ` (${experiment.additionalMetrics.map((metric: any) => metric.name).join(', ')})`
+              : ''
+          }, факторов: ${(experiment.independentMetrics || []).length}${
+            experiment.comparisonDays ? `, сравнение с ${experiment.comparisonDays} дн. до старта` : ''
+          }`,
           describeStatsForAi(stats),
         ].join('\n');
       })
@@ -3457,9 +3463,12 @@ ${message}
     });
 
     if (!aiResult.text) {
+      const hasProviderKey = Boolean(process.env.GEMINI_API_KEY || GROK_KEY || DEEPSEEK_KEY);
       return res.status(503).json({
         error: 'ai_unavailable',
-        message: 'ИИ-исследователь недоступен: на сервере не настроен ключ Gemini, Groq или DeepSeek. Ручные формы Лаборатории работают.',
+        message: hasProviderKey
+          ? 'ИИ-исследователь сейчас не ответил: провайдер вернул ошибку (баланс, лимит или сеть). Ручные формы Лаборатории работают.'
+          : 'ИИ-исследователь недоступен: на сервере не настроен ключ Gemini, Groq или DeepSeek. Ручные формы Лаборатории работают.',
       });
     }
 

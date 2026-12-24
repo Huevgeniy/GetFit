@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { CustomMetric, Experiment, ExperimentStatus } from '../../types';
 import type { LabAppData } from '../../lib/labSources';
+import type { LabConflict, LabConflictOptionId } from '../../lib/labConflicts';
 import {
   computeExperimentStats,
   EXPERIMENT_STATUS_LABELS,
@@ -32,6 +33,7 @@ import {
   formatRuNumber,
   formatShortDate,
 } from './labUi';
+import { LabConflictsPanel } from './LabConflictsPanel';
 
 export type LabTabId = 'overview' | 'experiments' | 'metrics' | 'links' | 'guide';
 
@@ -51,6 +53,8 @@ export interface LabOverviewProps {
   onCheckin: (experimentIds: string[], date?: string) => void;
   onOpenExperiment: (experimentId: string) => void;
   onGoTab: (tab: LabTabId) => void;
+  conflicts?: LabConflict[];
+  onResolveConflict?: (conflict: LabConflict, optionId: LabConflictOptionId) => void | Promise<void>;
 }
 
 const STATUS_TONES: Record<ExperimentStatus, 'cyan' | 'emerald' | 'amber' | 'slate' | 'violet'> = {
@@ -92,6 +96,8 @@ export const LabOverview: React.FC<LabOverviewProps> = ({
   onCheckin,
   onOpenExperiment,
   onGoTab,
+  conflicts,
+  onResolveConflict,
 }) => {
   const active = useMemo(
     () => experiments.filter((experiment) => experiment.status === 'active'),
@@ -105,9 +111,9 @@ export const LabOverview: React.FC<LabOverviewProps> = ({
     () =>
       active.map((experiment) => ({
         experiment,
-        stats: computeExperimentStats(experiment, { today }),
+        stats: computeExperimentStats(experiment, { today, labData }),
       })),
-    [active, today],
+    [active, today, labData],
   );
   const dueIds = useMemo(() => dueActive.map((experiment) => experiment.id), [dueActive]);
   const loggedToday = useMemo(
@@ -149,6 +155,13 @@ export const LabOverview: React.FC<LabOverviewProps> = ({
 
   return (
     <div id="tour-lab-overview" className="space-y-4">
+      {Array.isArray(conflicts) && conflicts.length > 0 && (
+        <LabConflictsPanel
+          conflicts={conflicts}
+          onResolve={onResolveConflict}
+          title="Пересечения активных исследований"
+        />
+      )}
       {/* Сегодня */}
       <section className="rounded-2xl bg-[#0e141b] border border-slate-800 overflow-hidden">
         <div className="p-3.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80">
@@ -215,7 +228,7 @@ export const LabOverview: React.FC<LabOverviewProps> = ({
             {dueActive.map((experiment) => {
               const logged = Boolean(experiment.dailyLogs?.[today]);
               const preview = logged ? todayLogPreview(experiment) : '';
-              const stats = computeExperimentStats(experiment, { today });
+              const stats = computeExperimentStats(experiment, { today, labData });
               const phase = stats.phases.find(
                 (item) => item.startDate <= today && today <= item.endDate,
               );

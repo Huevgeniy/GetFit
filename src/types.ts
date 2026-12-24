@@ -941,6 +941,8 @@ export interface ExperimentMetric {
   type: string;
   valueType?: ExperimentMetricValueType;
   targetValue?: number | string;
+  /** Цель на кг веса тела (например, белок 1,6 г/кг). Пересчитывается в граммы по последнему весу. */
+  targetPerKg?: number;
   baselineValue?: number | string;
   source?: ExperimentMetricSource;
   /** Обязателен ли фактор для ежедневного замера. */
@@ -949,10 +951,32 @@ export interface ExperimentMetric {
   lowerBetter?: boolean;
 }
 
+export type ExperimentReminderSchedule = 'daily' | 'weekdays' | 'interval';
+
+export interface ExperimentReminderSettings {
+  enabled: boolean;
+  time?: string;
+  /** Расписание напоминаний: каждый день, по дням недели или раз в N дней. */
+  schedule?: ExperimentReminderSchedule;
+  /** Дни недели 1–7 (пн–вс) для schedule=weekdays. */
+  weekdays?: number[];
+  /** Интервал в днях для schedule=interval. */
+  intervalDays?: number;
+}
+
+export interface ExperimentProtocolChange {
+  date: string;
+  note: string;
+  /** Существенное изменение протокола (дизайн, результат, сроки, факторы). */
+  significant?: boolean;
+}
+
 export interface ExperimentDailyLog {
   date: string; // 'YYYY-MM-DD'
   independentValues: Record<string, number | boolean | string>; // metric id/name -> value
   dependentValue?: number | boolean | string;
+  /** Дополнительные результаты исследования: id/название метрики -> значение. */
+  outcomeValues?: Record<string, number | boolean | string>;
   notes?: string;
   loggedAt?: string;
   /** Происхождение значений по ключу метрики (id метрики). */
@@ -1003,9 +1027,13 @@ export interface Experiment {
   expectedEffect?: string;
   tags?: string[];
   notes?: string;
-  reminders?: { enabled: boolean; time?: string };
+  reminders?: ExperimentReminderSettings;
   dependentMetric: ExperimentMetric; // e.g. "Жим лежа (1ПМ)", "Подтягивания"
+  /** Дополнительные результаты (например, другие упражнения и показатели InBody). */
+  additionalMetrics?: ExperimentMetric[];
   independentMetrics: ExperimentMetric[]; // e.g. Сон, Вода, Креатин, Кофеин
+  /** Сколько дней до старта сравнивать с текущим периодом (0 — не сравнивать). */
+  comparisonDays?: number;
   baselineValue?: number | string;
   dailyLogs: Record<string, ExperimentDailyLog>; // date -> log
   status: ExperimentStatus;
@@ -1041,6 +1069,8 @@ export interface Experiment {
   changeNote?: string;
   /** Связь исследования с циклом тренировок (TrainingBlock.id). */
   linkedCycleId?: string;
+  /** История изменений протокола (существенные правки и перезапуски). */
+  protocolChanges?: ExperimentProtocolChange[];
 }
 
 // ГРУППИРОВКА ТРЕНИРОВОК В ЦИКЛЫ (Periodization Blocks)

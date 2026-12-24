@@ -39,6 +39,7 @@ import type {
   ProgressOpenTarget,
 } from '../../types';
 import type { LabAppData } from '../../lib/labSources';
+import type { LabConflict, LabConflictOptionId } from '../../lib/labConflicts';
 import {
   EXPERIMENT_AI_DISCLAIMER,
   EXPERIMENT_DESIGN_LABELS,
@@ -88,6 +89,7 @@ import {
   type LabChartBand,
   type LabChartPoint,
 } from './labUi';
+import { LabConflictsPanel } from './LabConflictsPanel';
 
 export interface LabExperimentScreenProps {
   experiment: Experiment;
@@ -113,6 +115,11 @@ export interface LabExperimentScreenProps {
   onAnalyzeSeries?: (experiment: Experiment) => void;
   onOpenProgress?: (target: Omit<ProgressOpenTarget, 'nonce'>) => void;
   onNotify?: (text: string, tone?: 'ok' | 'error' | 'info') => void;
+  /** Пересечения этого исследования с другими активными. */
+  conflicts?: LabConflict[];
+  onResolveConflict?: (conflict: LabConflict, optionId: LabConflictOptionId) => void | Promise<void>;
+  /** Перезапустить с сохранением прошлых данных (новая попытка серии). */
+  onRestart?: (experiment: Experiment) => void | Promise<void>;
 }
 
 const STATUS_TONES: Record<ExperimentStatus, 'cyan' | 'emerald' | 'amber' | 'slate'> = {
@@ -333,14 +340,17 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
   onAnalyzeSeries,
   onOpenProgress,
   onNotify,
+  conflicts,
+  onResolveConflict,
+  onRestart,
 }) => {
   const [showAllHistory, setShowAllHistory] = useState(false);
   const [showAllLogs, setShowAllLogs] = useState(false);
   const [showSeriesDetails, setShowSeriesDetails] = useState(true);
 
   const stats = useMemo(
-    () => computeExperimentStats(experiment, { today }),
-    [experiment, today],
+    () => computeExperimentStats(experiment, { today, labData }),
+    [experiment, today, labData],
   );
   const honest = useMemo(() => buildHonestExperimentConclusion(stats), [stats]);
 
@@ -546,6 +556,18 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
               <Repeat2 className="w-3 h-3" />
               Повторить
             </button>
+            {onRestart && (
+              <button
+                type="button"
+                onClick={() => void onRestart(experiment)}
+                data-restart-attempt
+                title="Новая попытка серии с сохранением прошлых замеров как базы"
+                className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-500/15 text-emerald-200 border border-emerald-500/30 hover:bg-emerald-500/25 transition flex items-center gap-1"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Перезапустить с сохранением
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onDuplicate(experiment.id)}
@@ -767,6 +789,14 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
           </p>
         )}
       </div>
+
+      {Array.isArray(conflicts) && conflicts.length > 0 && (
+        <LabConflictsPanel
+          conflicts={conflicts}
+          onResolve={onResolveConflict}
+          title="Пересечения с другими исследованиями"
+        />
+      )}
 
       {/* Серия попыток: список, изменения протокола, сравнение и ИИ-разбор серии */}
       {seriesComparison && (
@@ -1490,6 +1520,114 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
               ? ` · текущее среднее ${formatRuNumber(outcome.current.mean, 2)} ${outcome.unit}`
               : ' · текущее среднее пока не рассчитано'}
           </p>
+        )}
+
+        {stats.additionalOutcomes.length > 0 && (
+          <div data-additional-outcomes className="space-y-2">
+            <h3 className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+              Дополнительные результаты
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {stats.additionalOutcomes.map((item) => (
+                <div
+                  key={item.metricId || item.name}
+                  data-additional-outcome={item.metricId || item.name}
+                  className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-slate-100 truncate">
+                      {item.name}
+                      {item.unit ? <span className="text-slate-500"> · {item.unit}</span> : null}
+                    </span>
+                    <span className="text-[10px] text-slate-500">n={item.n}</span>
+                  </div>
+                  {item.overall ? (
+                    <div className="text-[11px] text-slate-300">
+                      среднее {formatRuNumber(item.overall.mean, 2)} {item.unit}
+                      {item.current
+                        ? ` · сейчас ${formatRuNumber(item.current.mean, 2)} ${item.unit}`
+                        : ''}
+                    </div>
+                  ) : (
+                    <div className="text-[10px] text-amber-200/90">данных пока мало</div>
+                  )}
+                  {item.changeAbs !== null && (
+                    <div className="text-[10px] text-slate-400">
+                      изменение к базе {formatSignedNumber(item.changeAbs, 2)} {item.unit}
+                      {item.changePercent !== null
+                        ? ` (${formatSignedNumber(item.changePercent, 1)}%)`
+                        : ''}
+                    </div>
+                  )}
+                  {item.targetValue !== null && (
+                    <div className="text-[10px] text-slate-500">
+                      цель: {formatRuNumber(item.targetValue, 2)} {item.unit}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {stats.retrospective && (
+          <div
+            data-retrospective
+            className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 space-y-1.5"
+          >
+            <div className="text-[11px] font-bold text-slate-200">
+              Сравнение с периодом до старта ({stats.retrospective.startDate} —{' '}
+              {stats.retrospective.endDate}, {stats.retrospective.days} дн до начала)
+            </div>
+            {stats.retrospective.outcomes.map((item) => (
+              <div
+                key={item.metricId || item.name}
+                data-retrospective-outcome={item.metricId || item.name}
+                className="text-[11px] text-slate-300 leading-relaxed"
+              >
+                <strong className="text-slate-100">{item.name}:</strong>{' '}
+                {item.before && item.current ? (
+                  <>
+                    до старта {formatRuNumber(item.before.mean, 2)} {item.unit} (n={item.n}) → сейчас{' '}
+                    {formatRuNumber(item.current.mean, 2)} {item.unit}
+                    {item.changeAbs !== null
+                      ? ` · ${formatSignedNumber(item.changeAbs, 2)} ${item.unit}`
+                      : ''}
+                    {item.changePercent !== null
+                      ? ` (${formatSignedNumber(item.changePercent, 1)}%)`
+                      : ''}
+                  </>
+                ) : (
+                  <span className="text-slate-500">
+                    {item.n === 0
+                      ? 'нет данных приложения за период до старта'
+                      : 'пока мало текущих замеров'}
+                  </span>
+                )}
+              </div>
+            ))}
+            <p className="text-[10px] text-slate-500 leading-relaxed">
+              Ретроспективное сравнение описательное: прошлые данные могли собираться иначе, оно не
+              доказывает причинность.
+            </p>
+          </div>
+        )}
+
+        {(experiment.protocolChanges || []).length > 0 && (
+          <div
+            data-protocol-changes
+            className="p-3 rounded-xl bg-slate-950/60 border border-violet-500/25 space-y-1"
+          >
+            <div className="text-[11px] font-bold text-violet-200">История изменений протокола</div>
+            {(experiment.protocolChanges || []).map((change, index) => (
+              <div key={index} className="text-[11px] text-slate-300 leading-relaxed">
+                <span className="text-slate-500">{change.date}:</span> {change.note}
+                {change.significant ? (
+                  <span className="text-amber-300"> (существенное изменение)</span>
+                ) : null}
+              </div>
+            ))}
+          </div>
         )}
 
         {stats.warnings.length > 0 && (
