@@ -788,6 +788,24 @@ export function normalizeExperiment(raw: any, options: NormalizeExperimentOption
     });
   }
   if (protocolChanges.length) experiment.protocolChanges = protocolChanges;
+  const rawDecisions =
+    raw.conflictDecisions && typeof raw.conflictDecisions === 'object' ? raw.conflictDecisions : {};
+  const conflictDecisions: NonNullable<Experiment['conflictDecisions']> = {};
+  for (const key of Object.keys(rawDecisions).slice(0, 80)) {
+    if (!/^conflict_[A-Za-z0-9_-]{1,220}$/.test(key)) continue;
+    const item = rawDecisions[key];
+    if (!item || typeof item !== 'object') continue;
+    const option = item.option === 'alternate' ? 'alternate' : item.option === 'proceed' ? 'proceed' : null;
+    if (!option) continue;
+    const fingerprint = cleanText(item.fingerprint, 300);
+    if (!fingerprint) continue;
+    conflictDecisions[key] = {
+      option,
+      date: isDayKey(item.date) ? String(item.date) : startDate,
+      fingerprint,
+    };
+  }
+  if (Object.keys(conflictDecisions).length) experiment.conflictDecisions = conflictDecisions;
 
   const conclusions = normalizeAiConclusions(raw.aiConclusions, raw.aiConclusion);
   if (conclusions.length) {
@@ -1307,6 +1325,43 @@ export function resolveMetricTarget(
   return null;
 }
 
+function formatTargetNumber(value: number, digits: number): string {
+  return String(roundNumber(value, digits)).replace('.', ',');
+}
+
+/**
+ * Текстовая цель метрики для экрана и чек-ина: обычная цель или цель на кг
+ * с пересчётом от последнего известного веса тела (как resolveMetricTarget).
+ */
+export function describeMetricTarget(
+  metric: Pick<ExperimentMetric, 'unit' | 'targetValue' | 'targetPerKg'>,
+  weightKg: number | null,
+): string | null {
+  const unit = metric.unit || 'ед.';
+  if (typeof metric.targetValue === 'number' && Number.isFinite(metric.targetValue)) {
+    return `${formatTargetNumber(metric.targetValue, 2)} ${unit}`;
+  }
+  const perKg = Number(metric.targetPerKg);
+  if (
+    metric.targetPerKg !== undefined &&
+    metric.targetPerKg !== null &&
+    Number.isFinite(perKg) &&
+    perKg > 0 &&
+    perKg <= 20
+  ) {
+    const perKgText = formatTargetNumber(perKg, 2);
+    if (weightKg !== null && Number.isFinite(weightKg) && weightKg > 0) {
+      const resolved = roundNumber(perKg * weightKg, 1);
+      return `${perKgText} ${unit}/кг ≈ ${formatTargetNumber(resolved, 1)} ${unit} (при весе ${formatTargetNumber(weightKg, 1)} кг)`;
+    }
+    return `${perKgText} ${unit}/кг (вес тела пока не известен)`;
+  }
+  if (metric.targetValue !== undefined && metric.targetValue !== null && String(metric.targetValue).trim()) {
+    return `${String(metric.targetValue).trim()} ${unit}`.trim();
+  }
+  return null;
+}
+
 export interface ComputeStatsOptions {
   today?: string;
   minPairs?: number;
@@ -1398,7 +1453,11 @@ function computeExperimentStatsInternal(
   const outcomeDays = outcomeSeries.filter((point) => point.date <= (elapsedEnd || startDate) && point.date >= startDate).length;
   const missingLogDays = Math.max(0, elapsedDays - loggedDays);
   const missingOutcomeDays = Math.max(0, elapsedDays - outcomeDays);
-  const adherencePercent = elapsedDays > 0 ? roundNumber((loggedDays / elapsedDays) * 100, 1) : null;
+  // В день старта без единой отметки соблюдение ещё неизвестно (—), а не 0.
+  const adherencePercent =
+    elapsedDays > 0 && !(elapsedDays <= 1 && loggedDays === 0)
+      ? roundNumber((loggedDays / elapsedDays) * 100, 1)
+      : null;
   const outcomeCoveragePercent = elapsedDays > 0 ? roundNumber((outcomeDays / elapsedDays) * 100, 1) : null;
 
   const phaseStats: ExperimentPhaseStat[] = phases.map((phase) => {
@@ -1894,8 +1953,12 @@ export function buildHonestExperimentConclusion(stats: ExperimentStats): HonestC
               : ''
         }.`
       : '';
+  const adherenceText =
+    stats.adherencePercent === null
+      ? 'соблюдение протокола: — (отметок пока нет)'
+      : `соблюдение протокола: ${formatStatNumber(stats.adherencePercent)}%`;
   const statsText = [
-    `Замеров: ${outcome.n}; пройдено дней: ${stats.elapsedDays}; соблюдение протокола: ${formatStatNumber(stats.adherencePercent)}%.`,
+    `Замеров: ${outcome.n}; пройдено дней: ${stats.elapsedDays}; ${adherenceText}.`,
     baseText,
     changeText,
   ]
@@ -2004,7 +2067,7 @@ export function describeStatsForAi(stats: ExperimentStats): string {
     `база=${outcome.baseline ? `${fmt(outcome.baseline.mean)} (n=${outcome.baseline.n})` : 'нет'}; текущий=${outcome.current ? `${fmt(outcome.current.mean)} (n=${outcome.current.n})` : 'нет'}; изменение=${fmt(outcome.changeAbs)} (${fmt(outcome.changePercent)}%); цель=${fmt(outcome.targetValue)}`,
     additionalLine,
     retrospectiveLine,
-    `пропуски: замеров результата ${outcome.n}, дней с любым замером ${stats.loggedDays}, пропущено дней без результата ${stats.missingOutcomeDays}; соблюдение ${fmt(stats.adherencePercent)}%`,
+    `пропуски: замеров результата ${outcome.n}, дней с любым замером ${stats.loggedDays}, пропущено дней без результата ${stats.missingOutcomeDays}; соблюдение ${stats.adherencePercent === null ? '—' : `${fmt(stats.adherencePercent)}%`}`,
     `фазы: ${phases || 'нет'}`,
     `факторы: ${factors}`,
     confounderLine,

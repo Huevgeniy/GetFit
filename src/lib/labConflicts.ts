@@ -6,7 +6,8 @@
  * одного — фактор другого, конфликт доменов), объясняет почему и предлагает
  * варианты действий. Ничего не меняет сам.
  */
-import type { Experiment, ExperimentMetric } from '../types';
+import type { Experiment, ExperimentConflictDecision, ExperimentMetric } from '../types';
+import { localDayKey } from './date';
 import {
   addDaysToKey,
   daysBetweenKeys,
@@ -344,6 +345,74 @@ export function findLabConflicts(
 
 export function conflictsForExperiment(conflicts: LabConflict[], experimentId: string): LabConflict[] {
   return conflicts.filter((conflict) => conflict.experimentIds.includes(experimentId));
+}
+
+/** Слепок пересечения: при смене сроков или состава предупреждение возвращается. */
+export function conflictFingerprint(conflict: LabConflict): string {
+  return [
+    conflict.overlapStart,
+    conflict.overlapEnd,
+    conflict.overlapDays,
+    conflict.laterExperimentId,
+    [...conflict.sharedMetrics].map((name) => cleanName(name)).sort().join(','),
+  ].join('|');
+}
+
+/**
+ * Сохраняет осознанное решение по пересечению на исследовании laterExperimentId.
+ * Решение не меняет даты и протокол — только запоминает выбор пользователя.
+ */
+export function acknowledgeConflict(
+  experiment: Experiment,
+  conflict: LabConflict,
+  option: ExperimentConflictDecision['option'],
+  today?: string,
+): Experiment {
+  const date = isDayKey(today) ? String(today) : localDayKey();
+  const prev =
+    experiment.conflictDecisions && typeof experiment.conflictDecisions === 'object'
+      ? experiment.conflictDecisions
+      : {};
+  const next: Record<string, ExperimentConflictDecision> = { ...prev };
+  const entries = Object.entries(next);
+  if (entries.length >= 60 && !next[conflict.id]) {
+    entries.sort((a, b) => String(a[1]?.date || '').localeCompare(String(b[1]?.date || '')));
+    delete next[entries[0][0]];
+  }
+  next[conflict.id] = { option, date, fingerprint: conflictFingerprint(conflict) };
+  return { ...experiment, conflictDecisions: next };
+}
+
+/** Все сохранённые решения по пересечениям из набора исследований. */
+export function collectConflictDecisions(
+  experiments: Experiment[] | undefined,
+): Record<string, ExperimentConflictDecision> {
+  const out: Record<string, ExperimentConflictDecision> = {};
+  for (const experiment of Array.isArray(experiments) ? experiments : []) {
+    const decisions = experiment?.conflictDecisions;
+    if (!decisions || typeof decisions !== 'object') continue;
+    for (const key of Object.keys(decisions)) {
+      const item = decisions[key];
+      if (!item || typeof item !== 'object') continue;
+      if (item.option !== 'proceed' && item.option !== 'alternate') continue;
+      const existing = out[key];
+      if (!existing || String(item.date || '') >= String(existing.date || '')) {
+        out[key] = item;
+      }
+    }
+  }
+  return out;
+}
+
+/** Решение действует, только пока пересечение совпадает со слепком. */
+export function isConflictAcknowledged(
+  conflict: LabConflict,
+  decisions: Record<string, ExperimentConflictDecision> | undefined,
+): boolean {
+  const decision = decisions && conflict ? decisions[conflict.id] : null;
+  if (!decision) return false;
+  if (decision.option !== 'proceed' && decision.option !== 'alternate') return false;
+  return decision.fingerprint === conflictFingerprint(conflict);
 }
 
 /**

@@ -6,6 +6,7 @@
 import React, { useMemo } from 'react';
 import {
   ArrowRight,
+  Bell,
   BookOpen,
   CheckCircle2,
   ClipboardCheck,
@@ -14,17 +15,25 @@ import {
   LineChart as LineChartIcon,
   Plus,
   RefreshCw,
+  ShieldAlert,
   Sliders,
   Wifi,
   WifiOff,
 } from 'lucide-react';
 import type { CustomMetric, Experiment, ExperimentStatus } from '../../types';
 import type { LabAppData } from '../../lib/labSources';
-import type { LabConflict, LabConflictOptionId } from '../../lib/labConflicts';
+import {
+  collectConflictDecisions,
+  findLabConflicts,
+  isConflictAcknowledged,
+  type LabConflict,
+  type LabConflictOptionId,
+} from '../../lib/labConflicts';
 import {
   computeExperimentStats,
   EXPERIMENT_STATUS_LABELS,
 } from '../../lib/labModel';
+import { formatExperimentReminders } from '../../lib/labPlan';
 import {
   LabBadge,
   LabStatTile,
@@ -120,6 +129,24 @@ export const LabOverview: React.FC<LabOverviewProps> = ({
     () => dueActive.filter((experiment) => Boolean(experiment.dailyLogs?.[today])),
     [dueActive, today],
   );
+
+  const acknowledgedLabelsByExperiment = useMemo(() => {
+    const all = findLabConflicts(experiments, { today });
+    const decisions = collectConflictDecisions(experiments);
+    const map = new Map<string, string[]>();
+    for (const conflict of all) {
+      if (!isConflictAcknowledged(conflict, decisions)) continue;
+      const option = decisions[conflict.id]?.option;
+      const label =
+        option === 'alternate' ? 'пересечение: чередование' : 'пересечение: параллельно';
+      for (const id of conflict.experimentIds || []) {
+        const list = map.get(id) || [];
+        if (!list.includes(label)) list.push(label);
+        map.set(id, list);
+      }
+    }
+    return map;
+  }, [experiments, today]);
 
   const totalValues = useMemo(
     () => customMetrics.reduce((sum, metric) => sum + Object.keys(metric.values || {}).length, 0),
@@ -258,7 +285,11 @@ export const LabOverview: React.FC<LabOverviewProps> = ({
                       {experiment.independentMetrics?.length
                         ? ` · факторов: ${experiment.independentMetrics.length}`
                         : ''}
-                      {preview ? ` · ${preview}` : ''}
+                      {preview
+                        ? ` · ${preview}`
+                        : !logged
+                          ? ' · сегодня отметки ещё нет'
+                          : ''}
                     </div>
                   </button>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -344,6 +375,9 @@ export const LabOverview: React.FC<LabOverviewProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {activeWithStats.map(({ experiment, stats }) => {
               const percent = progressPercent(experiment, today);
+              const inPeriod = experiment.startDate <= today && today <= experiment.endDate;
+              const loggedToday = Boolean(experiment.dailyLogs?.[today]);
+              const acknowledgedLabels = acknowledgedLabelsByExperiment.get(experiment.id) || [];
               const outcomeText = stats.outcome.overall
                 ? `${formatRuNumber(stats.outcome.overall.mean, 2)} ${experiment.dependentMetric.unit || ''}`.trim()
                 : 'замеров пока нет';
@@ -361,35 +395,42 @@ export const LabOverview: React.FC<LabOverviewProps> = ({
                         {formatShortDate(experiment.startDate)} — {formatShortDate(experiment.endDate, true)}
                         {' · '}
                         {stats.durationDays} дн
+                        {inPeriod && !loggedToday ? (
+                          <span className="text-amber-300/90"> · сегодня отметки ещё нет</span>
+                        ) : null}
                       </div>
                     </div>
                     <LabBadge tone={STATUS_TONES[experiment.status]}>
                       {EXPERIMENT_STATUS_LABELS[experiment.status]}
                     </LabBadge>
                   </div>
-                  {(experiment.bundleTitle ||
-                    experiment.seriesTitle ||
-                    experiment.attemptNumber ||
-                    experiment.linkedCycleId ||
-                    stats.confounders.days > 0) && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {experiment.bundleTitle && (
-                        <LabBadge tone="slate">Пакет: {experiment.bundleTitle}</LabBadge>
-                      )}
-                      {(experiment.seriesTitle || experiment.attemptNumber) && (
-                        <LabBadge tone="violet">
-                          {experiment.seriesTitle || 'Серия'}
-                          {experiment.attemptNumber ? ` · попытка ${experiment.attemptNumber}` : ''}
-                        </LabBadge>
-                      )}
-                      {experiment.linkedCycleId && (
-                        <LabBadge tone="emerald">Цикл: {experiment.linkedCycleId}</LabBadge>
-                      )}
-                      {stats.confounders.days > 0 && (
-                        <LabBadge tone="amber">исказители: {stats.confounders.days} дн.</LabBadge>
-                      )}
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <LabBadge tone={experiment.reminders?.enabled === false ? 'slate' : 'cyan'}>
+                      <Bell className="w-2.5 h-2.5" />
+                      {formatExperimentReminders(experiment)}
+                    </LabBadge>
+                    {acknowledgedLabels.map((label) => (
+                      <LabBadge key={label} tone="amber">
+                        <ShieldAlert className="w-2.5 h-2.5" />
+                        {label}
+                      </LabBadge>
+                    ))}
+                    {experiment.bundleTitle && (
+                      <LabBadge tone="slate">Пакет: {experiment.bundleTitle}</LabBadge>
+                    )}
+                    {(experiment.seriesTitle || experiment.attemptNumber) && (
+                      <LabBadge tone="violet">
+                        {experiment.seriesTitle || 'Серия'}
+                        {experiment.attemptNumber ? ` · попытка ${experiment.attemptNumber}` : ''}
+                      </LabBadge>
+                    )}
+                    {experiment.linkedCycleId && (
+                      <LabBadge tone="emerald">Цикл: {experiment.linkedCycleId}</LabBadge>
+                    )}
+                    {stats.confounders.days > 0 && (
+                      <LabBadge tone="amber">исказители: {stats.confounders.days} дн.</LabBadge>
+                    )}
+                  </div>
                   <div>
                     <div className="flex items-center justify-between text-[10px] text-slate-400 mb-1">
                       <span>

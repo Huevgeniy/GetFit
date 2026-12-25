@@ -14,7 +14,9 @@ import {
   EXPERIMENT_STATUS_LABELS,
   additionalOutcomeRawValue,
   coerceMetricValue,
+  describeMetricTarget,
   isExperimentDay,
+  latestBodyWeightKg,
   metricRawValue,
 } from '../../lib/labModel';
 import {
@@ -281,6 +283,8 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
     for (const experiment of experiments) map[experiment.id] = autofillExperimentForDate(experiment, date, labData);
     return map;
   }, [experiments, date, labData]);
+
+  const weightKg = useMemo(() => latestBodyWeightKg(labData, today), [labData, today]);
 
   // Подсказки исказителей по реальным данным дня (заметка и значения).
   // Сервер только предлагает вопросы; отметка ставится в черновик и
@@ -712,6 +716,7 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
               .map((metric) => metric.name),
           ];
           const outcomeValueType = valueTypeOf(experiment.dependentMetric);
+          const outcomeTargetText = describeMetricTarget(experiment.dependentMetric, weightKg);
 
           return (
             <div
@@ -774,17 +779,27 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
                     {(experiment.independentMetrics || []).map((metric) => {
                       const key = factorKey(metric);
                       const field = draft.factors[key];
-                      const label = `${metric.name}${metric.unit ? `, ${metric.unit}` : ''}`;
+                      const targetText = describeMetricTarget(metric, weightKg);
+                      const label = `${metric.name}${metric.unit ? `, ${metric.unit}` : ''}${
+                        targetText ? ` · цель: ${targetText}` : ''
+                      }`;
                       return (
                         <div key={key} className="flex items-center justify-between gap-2">
                           <label
                             htmlFor={`lab-checkin-${experiment.id}-${key}`}
-                            className="text-[11px] text-slate-300 font-medium min-w-0 flex-1 truncate"
+                            className="text-[11px] text-slate-300 font-medium min-w-0 flex-1"
                             title={label}
                           >
-                            {metric.name}
-                            {metric.required && <span className="text-rose-400"> *</span>}
-                            {metric.unit && <span className="text-slate-500"> · {metric.unit}</span>}
+                            <span className="block truncate">
+                              {metric.name}
+                              {metric.required && <span className="text-rose-400"> *</span>}
+                              {metric.unit && <span className="text-slate-500"> · {metric.unit}</span>}
+                            </span>
+                            {targetText && (
+                              <span className="block text-[10px] text-slate-500 truncate" title={targetText}>
+                                Цель: {targetText}
+                              </span>
+                            )}
                           </label>
                           <div className="flex items-center gap-1.5 w-[58%] max-w-[230px] shrink-0">
                             <SourceHint source={field?.source} />
@@ -816,7 +831,10 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
                       {(experiment.additionalMetrics || []).map((metric) => {
                         const key = factorKey(metric);
                         const field = draft.outcomes?.[key];
-                        const label = `${metric.name}${metric.unit ? `, ${metric.unit}` : ''}`;
+                        const targetText = describeMetricTarget(metric, weightKg);
+                        const label = `${metric.name}${metric.unit ? `, ${metric.unit}` : ''}${
+                          targetText ? ` · цель: ${targetText}` : ''
+                        }`;
                         return (
                           <div
                             key={key}
@@ -825,11 +843,18 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
                           >
                             <label
                               htmlFor={`lab-checkin-additional-${experiment.id}-${key}`}
-                              className="text-[11px] text-slate-300 font-medium min-w-0 flex-1 truncate"
+                              className="text-[11px] text-slate-300 font-medium min-w-0 flex-1"
                               title={label}
                             >
-                              {metric.name}
-                              {metric.unit && <span className="text-slate-500"> · {metric.unit}</span>}
+                              <span className="block truncate">
+                                {metric.name}
+                                {metric.unit && <span className="text-slate-500"> · {metric.unit}</span>}
+                              </span>
+                              {targetText && (
+                                <span className="block text-[10px] text-slate-500 truncate" title={targetText}>
+                                  Цель: {targetText}
+                                </span>
+                              )}
                             </label>
                             <div className="flex items-center gap-1.5 w-[58%] max-w-[230px] shrink-0">
                               <SourceHint source={field?.source} />
@@ -856,10 +881,22 @@ export const LabCheckinModal: React.FC<LabCheckinModalProps> = ({
                       <label
                         htmlFor={`lab-checkin-outcome-${experiment.id}`}
                         className="text-[11px] font-bold text-cyan-300 min-w-0 flex-1"
+                        title={
+                          outcomeTargetText
+                            ? `${experiment.dependentMetric.name} · цель: ${outcomeTargetText}`
+                            : experiment.dependentMetric.name
+                        }
                       >
-                        🎯 {experiment.dependentMetric.name}
-                        {experiment.dependentMetric.unit && (
-                          <span className="text-slate-500 font-normal"> · {experiment.dependentMetric.unit}</span>
+                        <span className="block truncate">
+                          🎯 {experiment.dependentMetric.name}
+                          {experiment.dependentMetric.unit && (
+                            <span className="text-slate-500 font-normal"> · {experiment.dependentMetric.unit}</span>
+                          )}
+                        </span>
+                        {outcomeTargetText && (
+                          <span className="block text-[10px] font-normal text-slate-400 truncate">
+                            Цель: {outcomeTargetText}
+                          </span>
                         )}
                       </label>
                       <div className="flex items-center gap-1.5 w-[58%] max-w-[230px] shrink-0">

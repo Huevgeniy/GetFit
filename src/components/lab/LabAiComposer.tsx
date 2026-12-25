@@ -6,7 +6,7 @@
  * показывается предпросмотр: данные меняются только после подтверждения.
  * Никаких удалений и выдуманных цифр.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -44,6 +44,9 @@ export interface LabAiComposerProps {
   labData: LabAppData;
   today: string;
   aiAvailable?: boolean;
+  /** Заполнить поле запросом из другого раздела (например, из «Что проверить?»). */
+  seed?: { text: string; nonce: number } | null;
+  onSeedConsumed?: () => void;
   onApplyAction: (action: LabAiAction) => Promise<LabAiApplyResult>;
   onOpenExperiment: (experimentId: string) => void;
   onNotify?: (text: string, tone?: 'ok' | 'error' | 'info') => void;
@@ -100,6 +103,8 @@ export const LabAiComposer: React.FC<LabAiComposerProps> = ({
   labData,
   today,
   aiAvailable,
+  seed,
+  onSeedConsumed,
   onApplyAction,
   onOpenExperiment,
   onNotify,
@@ -111,6 +116,25 @@ export const LabAiComposer: React.FC<LabAiComposerProps> = ({
   const [actions, setActions] = useState<ActionState[]>([]);
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [applyingAll, setApplyingAll] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (!seed) return;
+    setMessage(String(seed.text || '').slice(0, 4000));
+    setError('');
+    const node = textareaRef.current;
+    if (node) {
+      try {
+        node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      } catch {
+        /* старые браузеры */
+      }
+      node.focus();
+    }
+    onSeedConsumed?.();
+    // Реагируем только на новый seed из другого раздела.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seed]);
 
   const unavailable = aiAvailable === false;
   const busy = loading || applyingAll || applyingId !== null;
@@ -344,6 +368,7 @@ export const LabAiComposer: React.FC<LabAiComposerProps> = ({
         </label>
         <textarea
           id="lab-ai-input"
+          ref={textareaRef}
           value={message}
           onChange={(event) => {
             setMessage(event.target.value);

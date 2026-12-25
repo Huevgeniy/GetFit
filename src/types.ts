@@ -1011,6 +1011,14 @@ export interface ExperimentAiConclusion {
   kind?: 'experiment' | 'series';
 }
 
+/** Решение пользователя по пересечению исследований (сохраняется, чтобы не спрашивать снова). */
+export interface ExperimentConflictDecision {
+  option: 'proceed' | 'alternate';
+  date: string; // 'YYYY-MM-DD'
+  /** Слепок сроков и состава пересечения: при их изменении предупреждение возвращается. */
+  fingerprint: string;
+}
+
 export interface Experiment {
   id: string;
   title: string;
@@ -1071,6 +1079,8 @@ export interface Experiment {
   linkedCycleId?: string;
   /** История изменений протокола (существенные правки и перезапуски). */
   protocolChanges?: ExperimentProtocolChange[];
+  /** Сохранённые решения по пересечениям (ключ — id конфликта). */
+  conflictDecisions?: Record<string, ExperimentConflictDecision>;
 }
 
 // ГРУППИРОВКА ТРЕНИРОВОК В ЦИКЛЫ (Periodization Blocks)

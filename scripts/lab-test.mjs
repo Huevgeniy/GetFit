@@ -42,6 +42,7 @@ execFileSync(
     'src/lib/labConflicts.ts',
     'src/lib/labChangeImpact.ts',
     'src/lib/labPlan.ts',
+    'src/lib/labReport.ts',
     'src/components/lab/LabOverview.tsx',
     'src/components/lab/LabConflictsPanel.tsx',
     'src/components/lab/LabPlanPreview.tsx',
@@ -2880,6 +2881,337 @@ check(
     compositeWizardHtml.includes('data-reminder-weekday="5"') &&
     compositeWizardText.includes('Сравнить с периодом до старта, дней (0 — не сравнивать)'),
   compositeWizardText.slice(0, 280),
+);
+
+/* ------------------------------------------------------------------ */
+/* 13. Решения по пересечениям, цели на кг, соблюдение и отчёт         */
+/* ------------------------------------------------------------------ */
+const reportMod = require_(path.join(outDir, 'lib', 'labReport.js'));
+
+const conflictCore = conflictsMod.findLabConflicts([compositeExperiment, conflictNew], { today: '2026-03-13' })[0];
+const expectedFingerprint = '2026-03-12|2026-03-25|14|exp_new|жим лежа 1пм';
+check(
+  'Пересечения: слепок фиксирует сроки, дни, позднее исследование и общие показатели',
+  conflictCore?.laterExperimentId === 'exp_new' &&
+    conflictsMod.conflictFingerprint(conflictCore) === expectedFingerprint,
+  conflictsMod.conflictFingerprint(conflictCore),
+);
+
+const ackedNew = conflictsMod.acknowledgeConflict(conflictNew, conflictCore, 'proceed', '2026-03-13');
+const savedDecision = ackedNew.conflictDecisions?.[conflictCore.id];
+check(
+  'Пересечения: решение «параллельно» сохраняется на позднем исследовании со слепком',
+  savedDecision?.option === 'proceed' &&
+    savedDecision?.date === '2026-03-13' &&
+    savedDecision?.fingerprint === expectedFingerprint &&
+    !conflictNew.conflictDecisions,
+  JSON.stringify(savedDecision),
+);
+
+const ackedNormalized = lab.normalizeExperiment(ackedNew, { today: '2026-03-13', now: FIXED_NOW });
+const dirtyDecisions = lab.normalizeExperiment(
+  {
+    ...ackedNew,
+    conflictDecisions: {
+      bad_key: { option: 'proceed', date: '2026-03-13', fingerprint: 'x' },
+      [conflictCore.id]: { option: 'wrong', date: '2026-03-13', fingerprint: 'x' },
+      conflict_no_fp: { option: 'proceed', date: '2026-03-13', fingerprint: '   ' },
+    },
+  },
+  { today: '2026-03-13', now: FIXED_NOW },
+);
+check(
+  'Нормализация сохраняет решения по пересечениям и отбрасывает мусор',
+  ackedNormalized.conflictDecisions?.[conflictCore.id]?.option === 'proceed' &&
+    ackedNormalized.conflictDecisions?.[conflictCore.id]?.fingerprint === expectedFingerprint &&
+    dirtyDecisions.conflictDecisions === undefined,
+  JSON.stringify(dirtyDecisions.conflictDecisions),
+);
+
+const collectedDecisions = conflictsMod.collectConflictDecisions([compositeExperiment, ackedNormalized]);
+const shiftedNew = lab.normalizeExperiment(
+  {
+    id: 'exp_new',
+    title: 'Новый жим',
+    startDate: '2026-03-13',
+    durationDays: 14,
+    status: 'active',
+    dependentMetric: { name: 'Жим лёжа 1ПМ', unit: 'кг', type: 'performance', valueType: 'number' },
+    independentMetrics: [{ name: 'Сон', unit: 'ч', type: 'recovery', valueType: 'number' }],
+  },
+  { today: '2026-03-13' },
+);
+const shiftedConflict = conflictsMod.findLabConflicts([compositeExperiment, shiftedNew], { today: '2026-03-13' })[0];
+check(
+  'Пересечения: сохранённое решение скрывает предупреждение, пока пересечение то же',
+  conflictsMod.isConflictAcknowledged(conflictCore, collectedDecisions) &&
+    !conflictsMod.isConflictAcknowledged(conflictCore, conflictsMod.collectConflictDecisions([compositeExperiment])),
+  JSON.stringify(collectedDecisions[conflictCore.id]),
+);
+check(
+  'Пересечения: при сдвиге сроков слепок меняется и предупреждение возвращается',
+  shiftedConflict?.id === conflictCore.id &&
+    conflictsMod.conflictFingerprint(shiftedConflict) !== expectedFingerprint &&
+    !conflictsMod.isConflictAcknowledged(shiftedConflict, collectedDecisions),
+  JSON.stringify({ id: shiftedConflict?.id, fp: shiftedConflict && conflictsMod.conflictFingerprint(shiftedConflict) }),
+);
+const alternateDecision = conflictsMod.acknowledgeConflict(conflictNew, conflictCore, 'alternate', '2026-03-14').conflictDecisions?.[conflictCore.id];
+check(
+  'Пересечения: решение «чередовать» тоже сохраняется и даты не меняет',
+  alternateDecision?.option === 'alternate' &&
+    alternateDecision?.date === '2026-03-14' &&
+    conflictNew.startDate === '2026-03-12' &&
+    conflictNew.endDate === '2026-03-25',
+  JSON.stringify(alternateDecision),
+);
+const changeAssessment = changeMod.assessExperimentChange(ackedNormalized, {
+  ...ackedNormalized,
+  independentMetrics: [],
+});
+const changedProtocol = changeMod.applyProtocolChange(
+  ackedNormalized,
+  { ...ackedNormalized, independentMetrics: [] },
+  changeAssessment,
+  '2026-03-13',
+);
+check(
+  'Пересечения: правка протокола сохраняет решения по пересечениям',
+  changedProtocol.conflictDecisions?.[conflictCore.id]?.option === 'proceed',
+  JSON.stringify(changeAssessment.level),
+);
+
+const freshStart = lab.normalizeExperiment(
+  {
+    id: 'exp_fresh',
+    title: 'Старт сегодня',
+    design: 'continuous',
+    startDate: '2026-03-10',
+    durationDays: 7,
+    status: 'active',
+    dependentMetric: { name: 'Жим', unit: 'кг' },
+  },
+  { today: '2026-03-10', now: FIXED_NOW },
+);
+const freshStats = lab.computeExperimentStats(freshStart, { today: '2026-03-10', now: FIXED_NOW });
+const laterEmptyStats = lab.computeExperimentStats(freshStart, { today: '2026-03-12', now: FIXED_NOW });
+const freshHonest = lab.buildHonestExperimentConclusion(freshStats);
+check(
+  'Соблюдение: в день старта без отметок — прочерк, а не ноль',
+  freshStart.startDate === '2026-03-10' &&
+    freshStats.elapsedDays === 1 &&
+    freshStats.loggedDays === 0 &&
+    freshStats.adherencePercent === null &&
+    freshHonest.statsText.includes('соблюдение протокола: — (отметок пока нет)') &&
+    lab.describeStatsForAi(freshStats).includes('соблюдение —'),
+  JSON.stringify({ elapsed: freshStats.elapsedDays, adherence: freshStats.adherencePercent, text: freshHonest.statsText }),
+);
+check(
+  'Соблюдение: позже без отметок показывает честный ноль, а не прочерк',
+  laterEmptyStats.elapsedDays === 3 &&
+    laterEmptyStats.loggedDays === 0 &&
+    laterEmptyStats.adherencePercent === 0,
+  JSON.stringify({ elapsed: laterEmptyStats.elapsedDays, adherence: laterEmptyStats.adherencePercent }),
+);
+
+const proteinMetric = compositeExperiment.independentMetrics[0];
+const proteinTargetText = lab.describeMetricTarget(proteinMetric, 80.1);
+check(
+  'Цель на кг: пересчёт от веса тела и понятная подсказка без веса',
+  proteinTargetText === '1,6 г/кг ≈ 128,2 г (при весе 80,1 кг)' &&
+    lab.describeMetricTarget(proteinMetric, null) === '1,6 г/кг (вес тела пока не известен)' &&
+    lab.describeMetricTarget(compositeExperiment.independentMetrics[1], 80.1) === '7,5 ч' &&
+    lab.describeMetricTarget({ unit: 'ч' }, 80.1) === null,
+  JSON.stringify({ withWeight: proteinTargetText, withoutWeight: lab.describeMetricTarget(proteinMetric, null) }),
+);
+check(
+  'Экран исследования: цель на кг показана в ориентире, а в шапке — напоминания и кнопка отчёта',
+  compositeScreenText.includes('ориентир: 1,6 г/кг ≈ 128,2 г (при весе 80,1 кг)') &&
+    compositeScreenText.includes('В 20:30 по дням: пн, ср, пт') &&
+    compositeScreenHtml.includes('data-lab-report') &&
+    compositeScreenText.includes('Отчёт'),
+  compositeScreenText.slice(0, 220),
+);
+check(
+  'Чек-ин: цель на кг и цель фактора показываются с пересчётом от веса',
+  compositeCheckinText.includes('Цель: 1,6 г/кг ≈ 128,2 г (при весе 80,1 кг)') &&
+    compositeCheckinText.includes('Цель: 7,5 ч'),
+  compositeCheckinText.slice(0, 240),
+);
+
+const compositeWithDecision = {
+  ...compositeExperiment,
+  conflictDecisions: {
+    [conflictCore.id]: { option: 'proceed', date: '2026-03-13', fingerprint: expectedFingerprint },
+  },
+};
+const reportPeer = {
+  ...compositeExperiment,
+  id: 'exp_bundle_peer',
+  title: 'Сон и восстановление',
+  bundleId: 'bnd_force',
+  bundleTitle: 'Пакет силы',
+};
+const reportSeriesAttempts = [
+  { ...compositeWithDecision, bundleId: 'bnd_force', bundleTitle: 'Пакет силы' },
+  {
+    ...compositeWithDecision,
+    id: 'exp_comp_prev',
+    attemptNumber: 1,
+    startDate: '2026-02-01',
+    endDate: '2026-02-27',
+    dailyLogs: {
+      '2026-02-10': {
+        dependentValue: 96,
+        independentValues: { f_protein: 120, f_sleep: 7, f_creatine: 5 },
+      },
+    },
+  },
+];
+const reportMd = reportMod.buildExperimentReportMarkdown(reportSeriesAttempts[0], {
+  today: '2026-03-13',
+  stats: compositeStats,
+  labData,
+  seriesAttempts: reportSeriesAttempts,
+  acknowledgedConflicts: [conflictCore],
+  bundleExperiments: [reportPeer],
+});
+check(
+  'Отчёт Markdown: гипотеза, протокол, цель на кг, напоминания, статистика, серия и пакет',
+  reportMd.startsWith('# Отчёт по исследованию N=1: Цикл Смолова') &&
+    reportMd.includes('## Гипотеза и заметки') &&
+    reportMd.includes('## Протокол и цели') &&
+    reportMd.includes('Напоминания: В 20:30 по дням: пн, ср, пт') &&
+    reportMd.includes('1,6 г/кг ≈ 128,2 г (при весе 80,1 кг)') &&
+    reportMd.includes('## Вывод по реальным замерам (без ИИ)') &&
+    reportMd.includes('## Статистика результата «Жим лёжа 1ПМ»') &&
+    reportMd.includes('## Дополнительные результаты') &&
+    reportMd.includes('Приседания 1ПМ') &&
+    reportMd.includes('## Сравнение с периодом до старта') &&
+    reportMd.includes('## Факторы и связи') &&
+    reportMd.includes('## Исказители и чувствительность') &&
+    reportMd.includes('## Фазы') &&
+    reportMd.includes('## Серия попыток: Цикл Смолова — жим') &&
+    reportMd.includes('## Пакет исследований') &&
+    reportMd.includes('«Сон и восстановление»') &&
+    reportMd.includes('## Пересечения с другими исследованиями') &&
+    reportMd.includes('оставить параллельно') &&
+    reportMd.includes('даты исследований не менялись') &&
+    reportMd.includes('совокупный эффект') &&
+    !/доказано|pubmed|doi\.org|https?:\/\//i.test(reportMd),
+  reportMd.slice(0, 260),
+);
+const freshReportMd = reportMod.buildExperimentReportMarkdown(freshStart, { today: '2026-03-10' });
+check(
+  'Отчёт Markdown: старт без отметок пишет прочерк соблюдения и не падает без данных',
+  freshReportMd.includes('Соблюдение протокола: — (отметок пока нет)') &&
+    freshReportMd.includes('Сравнение с периодом до старта не задано.'),
+  freshReportMd.slice(0, 220),
+);
+const reportFilename = reportMod.experimentReportFilename(compositeWithDecision, '2026-03-13');
+check(
+  'Отчёт Markdown: безопасное имя файла с датой и запасной вариант для пустого названия',
+  /^[a-zа-я0-9-]+-report-2026-03-13\.md$/.test(reportFilename) &&
+    reportMod.experimentReportFilename({ title: '   ' }, '2026-03-13') === 'experiment-report-2026-03-13.md',
+  reportFilename,
+);
+
+const screenAckHtml = renderToString(
+  React.createElement(screenMod.LabExperimentScreen, {
+    experiment: compositeWithDecision,
+    labData,
+    today: '2026-03-13',
+    aiAvailable: false,
+    conflicts: [],
+    acknowledgedConflicts: [conflictCore],
+    bundleExperiments: [reportPeer],
+    onResolveConflict: noop,
+    onRestart: noop,
+    onBack: noop,
+    onCheckin: noop,
+    onEdit: noop,
+    onDuplicate: noop,
+    onSetStatus: noop,
+    onDelete: noop,
+    onDeleteLog: noop,
+    onAnalyze: noop,
+    onOpenProgress: noop,
+    onNotify: noop,
+  }),
+);
+check(
+  'Экран исследования: сохранённое решение по пересечению показывается бейджем без повторного предупреждения',
+  screenAckHtml.includes('пересечение: параллельно') &&
+    !screenAckHtml.includes('data-lab-conflicts') &&
+    screenAckHtml.includes('data-lab-report'),
+  screenAckHtml.length,
+);
+
+const overviewDecisionHtml = renderToString(
+  React.createElement(overviewMod.LabOverview, {
+    experiments: [compositeExperiment, ackedNormalized],
+    customMetrics: [],
+    labData,
+    today: '2026-03-13',
+    sync: syncIdle,
+    onRefresh: noop,
+    onNewExperiment: noop,
+    onCheckin: noop,
+    onOpenExperiment: noop,
+    onGoTab: noop,
+  }),
+);
+const overviewDecisionText = htmlText(overviewDecisionHtml);
+const ackedReminders = planMod.formatExperimentReminders(ackedNormalized);
+check(
+  'Обзор: напоминания, решение по пересечению и «сегодня отметки ещё нет» на карточках',
+  overviewDecisionText.includes('пересечение: параллельно') &&
+    overviewDecisionText.includes('В 20:30 по дням: пн, ср, пт') &&
+    overviewDecisionText.includes(ackedReminders) &&
+    overviewDecisionText.includes('сегодня отметки ещё нет'),
+  JSON.stringify({ reminders: ackedReminders, snippet: overviewDecisionText.slice(0, 200) }),
+);
+
+const ideasAiHtml = renderToString(
+  React.createElement(ideasMod.LabIdeasPanel, {
+    user: userStub,
+    labData,
+    today: TODAY,
+    aiAvailable: true,
+    onLaunchSelected: noop,
+    onConfigureIdea: noop,
+    onOpenAiComposer: noop,
+    onNotify: noop,
+  }),
+);
+check(
+  'Панель тем: кнопка «Собрать своё исследование с ИИ» показывается только при переданном обработчике',
+  ideasAiHtml.includes('data-ideas-ai-composer') &&
+    htmlText(ideasAiHtml).includes('Собрать своё исследование с ИИ') &&
+    !ideasPanelHtml.includes('data-ideas-ai-composer'),
+  htmlText(ideasAiHtml).slice(0, 240),
+);
+
+const composerSeededHtml = renderToString(
+  React.createElement(composerMod.LabAiComposer, {
+    user: userStub,
+    experiments: [abExperiment],
+    customMetrics: [customCatalogMetric],
+    labData,
+    today: TODAY,
+    aiAvailable: true,
+    seed: { text: 'Хочу проверить сон и белок', nonce: 1 },
+    onSeedConsumed: noop,
+    onApplyAction: async () => ({ ok: false }),
+    onOpenExperiment: noop,
+    onNotify: noop,
+  }),
+);
+check(
+  'ИИ-исследователь: принимает seed из панели тем и рендерит поле ввода',
+  composerSeededHtml.includes('id="lab-ai-input"') &&
+    composerSeededHtml.includes('ИИ-исследователь') &&
+    !composerSeededHtml.includes('недоступен'),
+  composerSeededHtml.slice(0, 200),
 );
 
 fs.rmSync(outDir, { recursive: true, force: true });

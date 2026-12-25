@@ -69,8 +69,11 @@ import {
   type LabChangeOptionId,
 } from '../lib/labChangeImpact';
 import {
+  acknowledgeConflict,
+  collectConflictDecisions,
   conflictsForExperiment,
   findLabConflicts,
+  isConflictAcknowledged,
   mergeExperimentsPreview,
   shiftExperimentStart,
   type LabConflict,
@@ -328,6 +331,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
   pendingPlanRef.current = pendingPlan;
   const [pendingChange, setPendingChange] = useState<PendingChangeState | null>(null);
   const [dismissedConflicts, setDismissedConflicts] = useState<Set<string>>(() => new Set());
+  const [aiSeed, setAiSeed] = useState<{ text: string; nonce: number } | null>(null);
   const [checkin, setCheckin] = useState<{ ids: string[]; date: string } | null>(null);
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -356,6 +360,12 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
   const switchTab = (next: LabTabId) => {
     setTab(next);
     setActiveExperimentId(null);
+  };
+
+  const openAiComposer = (text: string) => {
+    setTab('overview');
+    setActiveExperimentId(null);
+    setAiSeed({ text: String(text || ''), nonce: Date.now() });
   };
 
   const focusAiInput = () => {
@@ -590,6 +600,9 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
           archivedAt: undefined,
           createdAt: currentItem.createdAt,
           updatedAt: new Date().toISOString(),
+          ...(currentItem.conflictDecisions
+            ? { conflictDecisions: currentItem.conflictDecisions }
+            : {}),
         },
         { today },
       );
@@ -622,6 +635,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
           createdAt: existing.createdAt || experiment.createdAt,
           dailyLogs: existing.dailyLogs || {},
           phases: undefined,
+          ...(existing.conflictDecisions ? { conflictDecisions: existing.conflictDecisions } : {}),
         },
         { today },
       );
@@ -918,20 +932,40 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
         next.add(conflict.id);
         return next;
       });
-    if (optionId === 'proceed') {
+    if (optionId === 'proceed' || optionId === 'alternate') {
+      const laterId = conflict.laterExperimentId;
+      const savedTarget = experimentsRef.current.find((item) => item.id === laterId) || null;
+      const pendingTarget = (pendingPlanRef.current || []).find((item) => item.id === laterId) || null;
+      if (savedTarget) {
+        try {
+          const saved = await upsertExperiment(
+            acknowledgeConflict(savedTarget, conflict, optionId, today),
+          );
+          if (!saved) throw new Error('Не удалось сохранить решение по пересечению.');
+        } catch (err: any) {
+          notify(err?.message || 'Не удалось сохранить решение по пересечению.', 'error');
+          return;
+        }
+      } else if (pendingTarget) {
+        const currentList = pendingPlanRef.current || [];
+        const next = currentList.map((item) =>
+          item.id === laterId ? acknowledgeConflict(item, conflict, optionId, today) : item,
+        );
+        pendingPlanRef.current = next;
+        setPendingPlan(next);
+      }
       dismiss();
-      notify(
-        'Оставили исследования параллельно. Отмечайте общий фактор как исказитель и помните, что вклад каждого протокола по отдельности не выделить.',
-        'info',
-      );
-      return;
-    }
-    if (optionId === 'alternate') {
-      dismiss();
-      notify(
-        'Чередуйте вмешательства по фазам или дням, чтобы не менять два домена одновременно; предупреждение закрыто.',
-        'info',
-      );
+      if (optionId === 'proceed') {
+        notify(
+          'Решение сохранено: исследования идут параллельно, даты не менялись. Отмечайте общий фактор как исказитель — вклад каждого протокола по отдельности не выделить.',
+          'info',
+        );
+      } else {
+        notify(
+          'Решение сохранено: чередуйте вмешательства по фазам или дням. Даты не менялись — расписание осталось прежним.',
+          'info',
+        );
+      }
       return;
     }
     const saved = experimentsRef.current;
@@ -1498,9 +1532,21 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
     ? safeExperiments.find((item) => item.id === activeExperimentId) || null
     : null;
 
+  const allLabConflicts = useMemo(
+    () => findLabConflicts(safeExperiments, { today }),
+    [safeExperiments, today],
+  );
+  const conflictDecisions = useMemo(
+    () => collectConflictDecisions(safeExperiments),
+    [safeExperiments],
+  );
   const labConflicts = useMemo(
-    () => findLabConflicts(safeExperiments, { today }).filter((conflict) => !dismissedConflicts.has(conflict.id)),
-    [safeExperiments, today, dismissedConflicts],
+    () =>
+      allLabConflicts.filter(
+        (conflict) =>
+          !dismissedConflicts.has(conflict.id) && !isConflictAcknowledged(conflict, conflictDecisions),
+      ),
+    [allLabConflicts, dismissedConflicts, conflictDecisions],
   );
 
   useEffect(() => {
@@ -1638,6 +1684,17 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
           onOpenProgress={progressOpener}
           onNotify={notify}
           conflicts={conflictsForExperiment(labConflicts, activeExperiment.id)}
+          acknowledgedConflicts={conflictsForExperiment(allLabConflicts, activeExperiment.id).filter(
+            (conflict) => isConflictAcknowledged(conflict, conflictDecisions),
+          )}
+          bundleExperiments={
+            activeExperiment.bundleId
+              ? safeExperiments.filter(
+                  (item) =>
+                    item.bundleId === activeExperiment.bundleId && item.id !== activeExperiment.id,
+                )
+              : []
+          }
           onResolveConflict={handleResolveConflict}
           onRestart={handleRestartExperiment}
         />
@@ -1664,6 +1721,7 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
             aiAvailable={aiReady}
             onLaunchSelected={handleCreateBatch}
             onConfigureIdea={openIdeaWizard}
+            onOpenAiComposer={openAiComposer}
             onNotify={notify}
           />
           <LabAiComposer
@@ -1673,6 +1731,8 @@ export const ResearchLabView: React.FC<ResearchLabViewProps> = ({
             labData={labData}
             today={today}
             aiAvailable={aiReady}
+            seed={aiSeed}
+            onSeedConsumed={() => setAiSeed(null)}
             onApplyAction={applyAiAction}
             onOpenExperiment={openExperiment}
             onNotify={notify}

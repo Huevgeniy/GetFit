@@ -51,6 +51,8 @@ export interface LabIdeasPanelProps {
   aiAvailable?: boolean;
   onLaunchSelected: (ideas: LabResearchIdea[], bundleTitle?: string) => Promise<void> | void;
   onConfigureIdea: (idea: LabResearchIdea) => void;
+  /** Открыть ИИ-композитор с текстом интересов (кнопка «Собрать своё исследование с ИИ»). */
+  onOpenAiComposer?: (text: string) => void;
   onNotify?: (text: string, tone?: 'ok' | 'error' | 'info') => void;
 }
 
@@ -100,6 +102,7 @@ export const LabIdeasPanel: React.FC<LabIdeasPanelProps> = ({
   aiAvailable,
   onLaunchSelected,
   onConfigureIdea,
+  onOpenAiComposer,
   onNotify,
 }) => {
   const unavailable = aiAvailable === false;
@@ -303,6 +306,18 @@ export const LabIdeasPanel: React.FC<LabIdeasPanelProps> = ({
             )}
             {loading ? 'Подбираем…' : 'Подобрать темы'}
           </button>
+          {onOpenAiComposer && (
+            <button
+              type="button"
+              data-ideas-ai-composer
+              onClick={() => onOpenAiComposer(interests.trim() || 'Хочу собрать своё исследование: ')}
+              title="Открыть ИИ-исследователя с вашими интересами"
+              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-violet-500/15 text-violet-200 border border-violet-500/40 hover:bg-violet-500/25 transition flex items-center gap-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Собрать своё исследование с ИИ
+            </button>
+          )}
         </div>
         {error && (
           <p className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">

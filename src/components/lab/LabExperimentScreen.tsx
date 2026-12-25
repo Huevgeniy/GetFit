@@ -8,7 +8,9 @@ import {
   AlertTriangle,
   Archive,
   ArrowLeft,
+  ArrowLeftRight,
   ArrowUpRight,
+  Bell,
   CalendarDays,
   CheckCircle2,
   ChevronDown,
@@ -16,6 +18,7 @@ import {
   Clock,
   Copy,
   Download,
+  FileText,
   FlaskConical,
   History,
   Info,
@@ -27,6 +30,7 @@ import {
   RefreshCw,
   Repeat2,
   RotateCcw,
+  ShieldAlert,
   Sparkles,
   Target,
   Trash2,
@@ -39,7 +43,7 @@ import type {
   ProgressOpenTarget,
 } from '../../types';
 import type { LabAppData } from '../../lib/labSources';
-import type { LabConflict, LabConflictOptionId } from '../../lib/labConflicts';
+import { collectConflictDecisions, type LabConflict, type LabConflictOptionId } from '../../lib/labConflicts';
 import {
   EXPERIMENT_AI_DISCLAIMER,
   EXPERIMENT_DESIGN_LABELS,
@@ -51,11 +55,13 @@ import {
   coerceMetricValue,
   computeExperimentStats,
   computeSeriesComparison,
+  describeMetricTarget,
   experimentExportBundle,
   experimentPhases,
   experimentToCsv,
   inferMetricValueType,
   isExperimentDay,
+  latestBodyWeightKg,
   metricRawValue,
   phaseForDate,
   type ExperimentBooleanFactorStat,
@@ -90,6 +96,8 @@ import {
   type LabChartPoint,
 } from './labUi';
 import { LabConflictsPanel } from './LabConflictsPanel';
+import { formatExperimentReminders } from '../../lib/labPlan';
+import { buildExperimentReportMarkdown, experimentReportFilename } from '../../lib/labReport';
 
 export interface LabExperimentScreenProps {
   experiment: Experiment;
@@ -117,9 +125,13 @@ export interface LabExperimentScreenProps {
   onNotify?: (text: string, tone?: 'ok' | 'error' | 'info') => void;
   /** Пересечения этого исследования с другими активными. */
   conflicts?: LabConflict[];
+  /** Пересечения, по которым уже сохранено решение пользователя. */
+  acknowledgedConflicts?: LabConflict[];
   onResolveConflict?: (conflict: LabConflict, optionId: LabConflictOptionId) => void | Promise<void>;
   /** Перезапустить с сохранением прошлых данных (новая попытка серии). */
   onRestart?: (experiment: Experiment) => void | Promise<void>;
+  /** Другие исследования того же пакета (для отчёта). */
+  bundleExperiments?: Experiment[];
 }
 
 const STATUS_TONES: Record<ExperimentStatus, 'cyan' | 'emerald' | 'amber' | 'slate'> = {
@@ -341,8 +353,10 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
   onOpenProgress,
   onNotify,
   conflicts,
+  acknowledgedConflicts,
   onResolveConflict,
   onRestart,
+  bundleExperiments,
 }) => {
   const [showAllHistory, setShowAllHistory] = useState(false);
   const [showAllLogs, setShowAllLogs] = useState(false);
@@ -437,6 +451,41 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
     labData.user,
   );
 
+  const weightKg = useMemo(() => latestBodyWeightKg(labData, today), [labData, today]);
+
+  const metricTargetText = (metric: ExperimentMetric, label: string): string => {
+    if (metric.targetPerKg !== undefined && metric.targetPerKg !== null) {
+      const text = describeMetricTarget(metric, weightKg);
+      return text ? ` · ${label}: ${text}` : '';
+    }
+    if (
+      metric.targetValue !== undefined &&
+      metric.targetValue !== null &&
+      String(metric.targetValue).trim()
+    ) {
+      return ` · ${label}: ${formatCustomValue(metric.targetValue)}`;
+    }
+    return '';
+  };
+
+  const remindersText = formatExperimentReminders(experiment);
+  const acknowledgedBadges = useMemo(() => {
+    const list = Array.isArray(acknowledgedConflicts) ? acknowledgedConflicts : [];
+    const decisions = collectConflictDecisions([experiment]);
+    let hasParallel = false;
+    let hasAlternate = false;
+    for (const conflict of list) {
+      const option = decisions[conflict.id]?.option;
+      if (option === 'alternate') hasAlternate = true;
+      else if (option === 'proceed') hasParallel = true;
+    }
+    const labels: string[] = [];
+    if (hasAlternate) labels.push('пересечение: чередование');
+    if (hasParallel) labels.push('пересечение: параллельно');
+    if (labels.length === 0 && list.length > 0) labels.push('пересечение: решение сохранено');
+    return labels;
+  }, [acknowledgedConflicts, experiment]);
+
   const days = useMemo(() => {
     const list: string[] = [];
     const startMs = new Date(`${experiment.startDate}T00:00:00`).getTime();
@@ -499,6 +548,29 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
       );
     } catch (err: any) {
       onNotify?.(err?.message || 'Не удалось выгрузить JSON.', 'error');
+    }
+  };
+
+  const handleExportReport = () => {
+    try {
+      const markdown = buildExperimentReportMarkdown(experiment, {
+        today,
+        stats,
+        seriesAttempts: seriesList,
+        seriesComparison,
+        bundleExperiments,
+        conflicts,
+        acknowledgedConflicts,
+        labData,
+      });
+      downloadTextFile(
+        experimentReportFilename(experiment, today),
+        markdown,
+        'text/markdown;charset=utf-8',
+      );
+      onNotify?.('Markdown-отчёт по исследованию скачан.', 'ok');
+    } catch (err: any) {
+      onNotify?.(err?.message || 'Не удалось собрать отчёт.', 'error');
     }
   };
 
@@ -596,6 +668,10 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
           <LabBadge tone="violet">
             {EXPERIMENT_DESIGN_LABELS[experiment.design || 'continuous']}
           </LabBadge>
+          <LabBadge tone={experiment.reminders?.enabled === false ? 'slate' : 'cyan'}>
+            <Bell className="w-2.5 h-2.5" />
+            {remindersText}
+          </LabBadge>
           {experiment.bundleTitle && (
             <LabBadge tone="slate">
               <Layers className="w-2.5 h-2.5" />
@@ -615,6 +691,12 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
               Цикл: {experiment.linkedCycleId}
             </LabBadge>
           )}
+          {acknowledgedBadges.map((label) => (
+            <LabBadge key={label} tone="amber">
+              <ShieldAlert className="w-2.5 h-2.5" />
+              {label}
+            </LabBadge>
+          ))}
           {experiment.tags?.map((tag) => (
             <span
               key={tag}
@@ -681,9 +763,7 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
             <div className="text-[10px] text-slate-500">
               {metricTypeLabel(experiment.dependentMetric)}
               {experiment.dependentMetric.unit ? ` · ${experiment.dependentMetric.unit}` : ''}
-              {experiment.dependentMetric.targetValue !== undefined
-                ? ` · цель: ${formatCustomValue(experiment.dependentMetric.targetValue)}`
-                : ''}
+              {metricTargetText(experiment.dependentMetric, 'цель')}
             </div>
           </div>
         </div>
@@ -778,6 +858,16 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
           >
             <Download className="w-3 h-3" />
             JSON
+          </button>
+          <button
+            type="button"
+            data-lab-report
+            onClick={handleExportReport}
+            title="Markdown-отчёт по исследованию, серии и пакету"
+            className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-900 text-slate-300 border border-slate-700 hover:bg-slate-800 transition flex items-center gap-1"
+          >
+            <FileText className="w-3 h-3" />
+            Отчёт
           </button>
         </div>
         {!isExperimentDay(experiment, today) && experiment.status !== 'archived' && (
@@ -1146,9 +1236,7 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
               </div>
               <div className="text-[10px] text-slate-400 mt-0.5">
                 {metricTypeLabel(experiment.dependentMetric)}
-                {experiment.dependentMetric.targetValue !== undefined
-                  ? ` · цель: ${formatCustomValue(experiment.dependentMetric.targetValue)}`
-                  : ''}
+                {metricTargetText(experiment.dependentMetric, 'цель')}
                 {experiment.dependentMetric.lowerBetter ? ' · меньше — лучше' : ''}
               </div>
               <div className="text-[10px] text-slate-400 mt-0.5">
@@ -1198,9 +1286,7 @@ export const LabExperimentScreen: React.FC<LabExperimentScreenProps> = ({
                       </div>
                       <div className="text-[10px] text-slate-400 mt-0.5">
                         {metricTypeLabel(metric)}
-                        {metric.targetValue !== undefined
-                          ? ` · ориентир: ${formatCustomValue(metric.targetValue)}`
-                          : ''}
+                        {metricTargetText(metric, 'ориентир')}
                         {' · '}источник: {sourceSummary(labData, metric.source)}
                       </div>
                     </div>
