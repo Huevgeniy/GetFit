@@ -11,7 +11,8 @@ import {
   Zap,
   Info
 } from 'lucide-react';
-import { UserProfile } from '../types';
+import { AiMemoryEntry, UserProfile } from '../types';
+import { AI_MEMORY_FIELDS, aiMemoryLabel, normalizeAiMemory } from '../lib/aiContext';
 
 interface AiSettingsModalProps {
   isOpen: boolean;
@@ -51,15 +52,53 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
     user.trainingStylePreference || 'strength_powerlifting'
   );
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [memory, setMemory] = useState<AiMemoryEntry[]>(() => normalizeAiMemory(user.aiMemory));
+  const [newMemoryKey, setNewMemoryKey] = useState('');
+  const [newMemoryValue, setNewMemoryValue] = useState('');
 
   if (!isOpen) return null;
 
+  const handleMemoryChange = (key: string, value: string) => {
+    setMemory((prev) =>
+      prev.map((entry) => (entry.key === key ? { ...entry, value, updatedAt: new Date().toISOString(), source: 'user' } : entry)),
+    );
+  };
+
+  const handleMemoryDelete = (key: string) => {
+    setMemory((prev) => prev.filter((entry) => entry.key !== key));
+  };
+
+  const handleMemoryAdd = () => {
+    const key = newMemoryKey.trim();
+    const value = newMemoryValue.trim();
+    if (!key || !value) return;
+    setMemory((prev) => {
+      const filtered = prev.filter((entry) => entry.key !== key);
+      return [
+        ...filtered,
+        {
+          key,
+          label: aiMemoryLabel(key),
+          value,
+          source: 'user' as const,
+          updatedAt: new Date().toISOString(),
+        },
+      ].sort((a, b) => a.key.localeCompare(b.key));
+    });
+    setNewMemoryKey('');
+    setNewMemoryValue('');
+  };
+
   const handleSave = () => {
+    const cleanedMemory = normalizeAiMemory(
+      memory.filter((entry) => entry.value.trim().length > 0 && entry.key.trim().length > 0),
+    ).map((entry) => ({ ...entry, value: entry.value.trim() }));
     onUpdateUser({
       aiPersonalPrompt: personalPrompt.trim(),
       injuriesAndLimitations: injuries.trim(),
       activeSupplements: supplements.trim(),
       trainingStylePreference: trainingStyle,
+      aiMemory: cleanedMemory,
     });
     setSavedSuccess(true);
     setTimeout(() => {
@@ -216,6 +255,77 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
                   + {supp}
                 </button>
               ))}
+            </div>
+          </div>
+
+          {/* Section: What AI knows about me */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                <BrainCircuit className="w-3.5 h-3.5 text-cyan-400" />
+                Что ИИ знает обо мне
+              </label>
+              <span className="text-[10px] text-slate-400">Не переспрашивает эти факты</span>
+            </div>
+            <div className="space-y-2">
+              {memory.length === 0 && (
+                <p className="text-[11px] text-slate-500 bg-[#0a0f14] border border-[#1e293b] rounded-xl px-3 py-2">
+                  Пока пусто. Факты появятся из ответов ИИ-наставнику и разборов — или добавьте вручную ниже.
+                </p>
+              )}
+              {memory.map((entry) => (
+                <div key={entry.key} className="flex items-center gap-2">
+                  <span className="w-36 shrink-0 text-[11px] text-slate-400 truncate" title={entry.label || aiMemoryLabel(entry.key)}>
+                    {entry.label || aiMemoryLabel(entry.key)}
+                  </span>
+                  <input
+                    type="text"
+                    value={entry.value}
+                    onChange={(event) => handleMemoryChange(entry.key, event.target.value)}
+                    className="flex-1 min-w-0 bg-[#0a0f14] border border-[#1e293b] rounded-lg px-2 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-cyan-500/60"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Удалить факт"
+                    onClick={() => handleMemoryDelete(entry.key)}
+                    className="p-1.5 rounded-lg text-slate-500 hover:text-rose-300 hover:bg-rose-500/10 transition"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+              <div className="flex items-center gap-2 pt-1">
+                <select
+                  value={newMemoryKey}
+                  onChange={(event) => setNewMemoryKey(event.target.value)}
+                  className="w-36 shrink-0 bg-[#0a0f14] border border-[#1e293b] rounded-lg px-2 py-1.5 text-[11px] text-slate-300 focus:outline-none focus:border-cyan-500/60"
+                >
+                  <option value="">Добавить факт…</option>
+                  {AI_MEMORY_FIELDS.filter((field) => !memory.some((entry) => entry.key === field.key)).map((field) => (
+                    <option key={field.key} value={field.key}>
+                      {field.label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={newMemoryValue}
+                  onChange={(event) => setNewMemoryValue(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') handleMemoryAdd();
+                  }}
+                  placeholder="Значение"
+                  className="flex-1 min-w-0 bg-[#0a0f14] border border-[#1e293b] rounded-lg px-2 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500/60"
+                />
+                <button
+                  type="button"
+                  onClick={handleMemoryAdd}
+                  disabled={!newMemoryKey || !newMemoryValue.trim()}
+                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 disabled:opacity-40 hover:bg-cyan-500/25 transition"
+                >
+                  +
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -72,6 +72,13 @@ import {
   updateBattleProgress,
 } from './lib/api';
 import { getFeatureFlags } from './lib/features';
+import { buildUserAiContext, setAiContextProvider } from './lib/aiContext';
+import { SPORT_MOVEMENTS, compareResultWithRanks } from './data/ranksData';
+import {
+  buildRankProgressRecord,
+  migrateLegacyRankState,
+  normalizeRankState,
+} from './lib/rankResults';
 import {
   applyAutoRecordUpdates,
   backfillProgressFromPersonalRecords,
@@ -162,6 +169,9 @@ import {
   ProgressVariantKind,
   ProgressVariantOptions,
   ProgressOpenTarget,
+  RankLevel,
+  SportMovement,
+  SportRankGoal,
 } from './types';
 import { 
   INITIAL_USER_PROFILE, 
@@ -611,6 +621,8 @@ export default function App() {
   const [disciplineInviteCode, setDisciplineInviteCode] = useState<string | null>(null);
   /** Перерисовка синхронизации, когда циклы изменились вне React-состояния. */
   const [cycleSyncVersion, setCycleSyncVersion] = useState(0);
+  /** Свежий снимок состояния для единого ИИ-контекста. */
+  const aiContextSnapshotRef = useRef<Record<string, any>>({});
 
   const buildSyncBlob = () => ({
     user,
@@ -631,6 +643,54 @@ export default function App() {
     customCycles: loadCustomCycles(),
     activeCycle: loadActiveCycle(),
   });
+
+  aiContextSnapshotRef.current = buildSyncBlob();
+
+  // Единый ИИ-контекст доступен из любого раздела, глобального чата и запросов к /api/ai/*.
+  useEffect(() => {
+    setAiContextProvider(() => {
+      let experiments: any[] = [];
+      let customMetrics: any[] = [];
+      try {
+        const rawExperiments = localStorage.getItem('getfit_experiments');
+        if (rawExperiments) {
+          const parsed = JSON.parse(rawExperiments);
+          if (Array.isArray(parsed)) experiments = parsed;
+        }
+        const rawMetrics = localStorage.getItem('getfit_custom_metrics');
+        if (rawMetrics) {
+          const parsed = JSON.parse(rawMetrics);
+          if (Array.isArray(parsed)) customMetrics = parsed;
+        }
+      } catch {
+        // Контекст всё равно соберётся из основного состояния.
+      }
+      return buildUserAiContext({ state: aiContextSnapshotRef.current, experiments, customMetrics });
+    });
+    return () => setAiContextProvider(null);
+  }, []);
+
+  // Старые поля цели по разряду (targetRank*) переносим в rankState.goals один раз.
+  useEffect(() => {
+    if (!isHydrated) return;
+    if (user.rankState?.goals && user.rankState.goals.length > 0) return;
+    const hasLegacy = Boolean(
+      user.targetRankMovement ||
+        user.targetRankTitle ||
+        Number(user.targetRankGoalValue) > 0,
+    );
+    if (!hasLegacy) return;
+    const migrated = migrateLegacyRankState(user);
+    if (migrated?.goals && migrated.goals.length > 0) {
+      setUser(prev => ({ ...prev, rankState: migrated }));
+    }
+  }, [
+    isHydrated,
+    user.rankState?.goals,
+    user.targetRankMovement,
+    user.targetRankTitle,
+    user.targetRankGoalValue,
+  ]);
 
   // Старт: сессия -> данные из облака; если облако пустое — заливаем локальные
   useEffect(() => {
@@ -1622,12 +1682,54 @@ export default function App() {
     }
   };
 
-  const handleSetTargetRank = (title: string, movementId: string, goalValue: number) => {
-    setUser(prev => ({
-      ...prev,
-      targetRankTitle: title,
-    }));
-    setCurrentTab('profile');
+  const handleSetTargetRank = (
+    title: string,
+    movementId: string,
+    goalValue: number,
+    extra?: { level?: RankLevel; targetDate?: string; movementName?: string },
+  ) => {
+    const movement = SPORT_MOVEMENTS.find(item => item.id === movementId);
+    setUser(prev => {
+      const base = normalizeRankState(prev.rankState);
+      const existingGoals = base.goals || [];
+      const index = existingGoals.findIndex(goal => goal.movementId === movementId);
+      let level = extra?.level;
+      if (!level && movement) {
+        const comparison = compareResultWithRanks(
+          movementId,
+          Number(prev.currentWeight) || 0,
+          goalValue,
+          {
+            gender: prev.gender,
+            age: prev.age,
+            weightKg: Number(prev.currentWeight) || undefined,
+          },
+        );
+        const matched = comparison?.allRanks.find(
+          item => Math.abs(item.criteria.requiredValue - goalValue) < 0.05,
+        );
+        level = matched?.criteria.level;
+      }
+      const goal: SportRankGoal = {
+        movementId,
+        level: (level || 'cms') as RankLevel,
+        targetValue: goalValue,
+        targetDate: extra?.targetDate || undefined,
+        createdAt: index >= 0 ? existingGoals[index].createdAt : new Date().toISOString(),
+        plan: index >= 0 ? existingGoals[index].plan : undefined,
+      };
+      const nextGoals =
+        index >= 0
+          ? existingGoals.map((item, i) => (i === index ? { ...item, ...goal } : item))
+          : [...existingGoals, goal];
+      return {
+        ...prev,
+        targetRankTitle: title,
+        targetRankMovement: movementId,
+        targetRankGoalValue: goalValue,
+        rankState: { ...base, goals: nextGoals },
+      };
+    });
   };
 
   /** Находит вариант по названию/id или создаёт новый в реестре. */
@@ -2183,6 +2285,36 @@ export default function App() {
         note: prepared.note,
       }).records,
     );
+  };
+
+  /**
+   * Ручной результат из «Разрядов» → запись в «Прогресс» сегодняшней датой.
+   * Возвращает id созданной записи, чтобы отметить ручную правку как внесённую.
+   */
+  const handleRankSyncToProgress = (
+    movement: SportMovement,
+    value: number,
+    note?: string,
+  ): string | null => {
+    const dateKey = localDayKey();
+    const built = buildRankProgressRecord(
+      movement,
+      { movementId: movement.id, value, dateKey, note },
+      {
+        today: dateKey,
+        bodyWeightKg: bodyWeightAt(user, Date.now()),
+      },
+    );
+    if (!built) return null;
+    if (built.kind === 'performance' && built.performance) {
+      handleAddPerformanceEntry(built.performance);
+      return built.performance.id;
+    }
+    if (built.kind === 'workout' && built.workout) {
+      handleAddManualWorkout(built.workout);
+      return built.workout.id;
+    }
+    return null;
   };
 
   /** Подтверждённый ручной 1ПМ из библиотеки упражнений становится записью с одним повторением. */
@@ -2800,6 +2932,13 @@ export default function App() {
                 <SportsRanks
                   user={user}
                   onSetTargetRank={handleSetTargetRank}
+                  workouts={pastWorkouts}
+                  performanceEntries={performanceEntries}
+                  personalRecords={personalRecords}
+                  progressVariants={progressVariants}
+                  onUpdateUser={updated => setUser(prev => ({ ...prev, ...updated }))}
+                  onSyncToProgress={handleRankSyncToProgress}
+                  onSaveTemplates={templates => templates.forEach(handleSaveCustomTemplate)}
                 />
               )}
 

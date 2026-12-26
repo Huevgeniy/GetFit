@@ -7,6 +7,7 @@
 import { getInitData } from './telegram';
 import { WorkoutPlan } from '../types';
 import type { AiProvidersInfo, DisciplineContractInfo } from '../types';
+import { augmentAiRequestBody } from './aiContext';
 
 const TOKEN_KEY = 'getfit_session_token';
 const DEV_ID_KEY = 'getfit_dev_id';
@@ -111,8 +112,9 @@ export async function apiFetch(path: string, init: RequestInit = {}, retry = tru
   const token = getToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  const body = augmentAiRequestBody(path, init.body);
 
-  const res = await fetch(path, { ...init, headers });
+  const res = await fetch(path, { ...init, body, headers });
 
   if (res.status === 401 && retry) {
     setToken(null);

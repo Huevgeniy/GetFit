@@ -2,6 +2,7 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 import {
@@ -126,6 +127,24 @@ import {
   buildStateContext,
   shouldAnswerDirectly,
 } from './server/state-context.ts';
+import {
+  buildUserAiContext,
+  formatAiContextBlock,
+  normalizeIncomingAiContext,
+} from './src/lib/aiContext.ts';
+import { SPORT_MOVEMENTS } from './src/data/ranksData.ts';
+import { analyzeRankTextLocal, validateRankAnalysis } from './src/lib/rankText.ts';
+import {
+  RANK_PLAN_SYSTEM_PROMPT,
+  applyMentorAnswers,
+  buildFallbackRankPlan,
+  buildRankPlanPrompt,
+  normalizeRankPlan,
+} from './src/lib/rankMentor.ts';
+import type { RankPlanRequest } from './src/lib/rankMentor.ts';
+
+/** Единый контекст текущего /api/ai/* запроса (без протаскивания через все обработчики). */
+const aiRequestContext = new AsyncLocalStorage<{ aiContext: any }>();
 
 dotenv.config();
 
@@ -172,6 +191,8 @@ interface CallAIOptions {
   temperature?: number;
   userProfile?: any;
   preferGroq?: boolean;
+  /** Единый контекст пользователя (если не задан — берётся из запроса или профиля). */
+  aiContext?: any;
   /** Фото для vision-моделей: data URL или чистый base64. */
   imageBase64?: string;
   mimeType?: string;
@@ -232,7 +253,17 @@ async function callUnifiedAI(options: CallAIOptions): Promise<CallAIResult> {
     personalContext += `\n[ЦЕЛЕВОЙ ВЕС]: ${userProfile.targetWeight} кг`;
   }
 
-  const fullSystemInstruction = `${baseInstruction}${personalContext}`;
+  // Единый контекст пользователя: клиентский свежий снимок или собранный из состояния.
+  const unifiedContext =
+    options.aiContext ||
+    aiRequestContext.getStore()?.aiContext ||
+    (userProfile ? buildUserAiContext({ user: userProfile }) : null);
+  const unifiedBlock = unifiedContext ? formatAiContextBlock(unifiedContext) : '';
+  const unifiedRules = unifiedBlock
+    ? '\n\n[ПРАВИЛА ЕДИНОГО КОНТЕКСТА]: используй данные пользователя выше как единую память приложения; не переспрашивай то, что уже известно; не выдумывай отсутствующие значения; не раскрывай служебный JSON дословно.'
+    : '';
+
+  const fullSystemInstruction = `${baseInstruction}${personalContext}${unifiedBlock}${unifiedRules}`;
 
   const tryGroq = async (): Promise<string | null> => {
     // Groq/Grok здесь используются как текстовые провайдеры. Картинки
@@ -389,6 +420,21 @@ async function callUnifiedAI(options: CallAIOptions): Promise<CallAIResult> {
   if (deepseekContent) return { text: deepseekContent, provider: 'deepseek' };
 
   return { text: '', provider: 'heuristic' };
+}
+
+/** Не ждём зависший ИИ дольше указанного времени: приложение должно отвечать и без ИИ. */
+async function withAiDeadline<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /** Модели иногда оборачивают JSON в ```json — вытаскиваем объект максимально мягко. */
@@ -553,7 +599,7 @@ const aiUsage = new Map<string, number[]>();
 const AI_WINDOW_MS = 5 * 60 * 1000;
 const AI_MAX_REQUESTS = Number(process.env.AI_RATE_LIMIT) || 40;
 
-app.use('/api/ai', (req, res, next) => {
+app.use('/api/ai', async (req, res, next) => {
   const userId = getAuthedUserId(req);
   const now = Date.now();
   const recent = (aiUsage.get(userId) || []).filter((ts) => now - ts < AI_WINDOW_MS);
@@ -572,7 +618,32 @@ app.use('/api/ai', (req, res, next) => {
       if (!stamps.some((ts) => now - ts < AI_WINDOW_MS)) aiUsage.delete(key);
     }
   }
-  next();
+
+  // Прикрепляем единый контекст: приоритет у свежего клиентского снимка,
+  // иначе собираем из сохранённого состояния и коллекций лаборатории.
+  let aiContext: any = normalizeIncomingAiContext(req.body?.aiContext);
+  if (!aiContext && userId) {
+    try {
+      const stored = await getUserState(userId);
+      const state = stored?.state && typeof stored.state === 'object' ? stored.state : {};
+      let experiments: any[] = [];
+      let customMetrics: any[] = [];
+      try {
+        experiments = await listCollection('experiments', userId);
+      } catch {
+        experiments = [];
+      }
+      try {
+        customMetrics = await listCollection('custom_metrics', userId);
+      } catch {
+        customMetrics = [];
+      }
+      aiContext = buildUserAiContext({ state, experiments, customMetrics });
+    } catch {
+      aiContext = null;
+    }
+  }
+  aiRequestContext.run({ aiContext }, () => next());
 });
 
 // Telegram WebApp auth: обмен initData на сессионный токен
@@ -2404,6 +2475,7 @@ app.post('/api/ai/parse-daily', async (req, res) => {
       undefined,
       dataContext,
       savedFoods,
+      normalizeIncomingAiContext(req.body?.aiContext) || buildUserAiContext({ state }),
     );
     const actions = sanitizeActions(mergeDailyFallbacks(result.actions || [], rawText, savedFoods));
     const draft = buildDailyPreview(actions, state, rawText);
@@ -2643,6 +2715,7 @@ async function processNaturalLanguageInput(
   currentSettings?: any,
   dataContext?: Record<string, any>,
   savedFoods: any[] = [],
+  aiContext?: any,
 ): Promise<NLIResult> {
   const systemInstruction = `Ты — GetFit Natural Language Interface & AI Coach: разбираешь свободный текст атлета и превращаешь его в структурированные данные для приложения.
 
@@ -2763,6 +2836,7 @@ ${buildDisciplinesPromptBlock(userProfile?.selectedDisciplines)}
     temperature: 0.3,
     userProfile,
     preferGroq: true,
+    aiContext,
   });
 
   if (aiResult.text) {
@@ -3012,15 +3086,254 @@ ${buildDisciplinesPromptBlock(userProfile?.selectedDisciplines)}
 
 app.post('/api/ai/concierge', async (req, res) => {
   try {
-    const { message, userProfile, historySummary, currentSettings } = req.body;
+    const { message, userProfile, historySummary, currentSettings } = req.body || {};
     if (!message) {
       return res.status(400).json({ error: 'Message is required' });
     }
-    const result = await processNaturalLanguageInput(message, userProfile, currentSettings);
+    // Глобальный чат получает тот же единый контекст и данные приложения, что и разделы.
+    let state: Record<string, any> = {};
+    try {
+      const stored = await getUserState(getAuthedUserId(req));
+      if (stored?.state && typeof stored.state === 'object') state = stored.state;
+    } catch {
+      state = {};
+    }
+    const mergedState: Record<string, any> = {
+      ...state,
+      user: userProfile || state.user || {},
+    };
+    const dataContext = buildStateContext(mergedState);
+    const savedFoods = Array.isArray(mergedState.customFoods) ? mergedState.customFoods : [];
+    const aiContext = normalizeIncomingAiContext(req.body?.aiContext) || buildUserAiContext({ state: mergedState });
+    const result = await processNaturalLanguageInput(
+      message,
+      mergedState.user,
+      currentSettings,
+      dataContext,
+      savedFoods,
+      aiContext,
+    );
     return res.json(result);
   } catch (err: any) {
     console.error('Concierge API error:', err);
     res.status(500).json({ error: 'Ошибка ассистента', details: err?.message });
+  }
+});
+
+const RANK_ANALYZE_SYSTEM_PROMPT = `Ты — ИИ-разбор спортивных результатов в приложении GetFit.
+Задача: из свободного текста пользователя вытащить только реальные спортивные результаты.
+
+ЖЁСТКИЕ ПРАВИЛА:
+1. Возвращай СТРОГО валидный JSON без markdown:
+{
+  "summary": "краткий итог разбора",
+  "findings": [
+    {
+      "movementId": "id движения из справочника",
+      "value": 0,
+      "unit": "единица результата",
+      "quote": "дословный фрагмент исходного текста",
+      "date": "YYYY-MM-DD или null",
+      "rawValue": 0,
+      "calculated": false,
+      "reps": 0,
+      "weightKg": 0,
+      "note": "короткое пояснение"
+    }
+  ],
+  "questions": ["до 4 уточняющих вопросов, если данных не хватает"]
+}
+2. Используй только movementId из переданного справочника.
+3. Числа бери ТОЛЬКО из текста пользователя. Единственный допустимый расчёт — оценка 1ПМ по весу и повторам: вес × (1 + min(повторы, 15) / 30), округлённая до 0,1. Для расчётного значения ставь calculated: true, объясняй в note и указывай исходные weightKg и reps.
+4. Цитата quote должна быть дословным фрагментом исходного текста.
+5. Никаких выдуманных нормативов, разрядов или результатов. Если результатов нет — верни пустой findings и вопросы.
+6. Для времени value — секунды, для веса — кг, для повторений — количество повторений.`;
+
+const RANK_MOVEMENT_LIST = SPORT_MOVEMENTS.map(
+  (movement) => `${movement.id} — ${movement.name} (${movement.unit})`,
+).join('\n');
+
+app.post('/api/ai/rank-analyze', async (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const text = String(body.text || '').trim().slice(0, 4000);
+  if (!text) {
+    return res.status(400).json({ error: 'text_required', message: 'Опишите результаты текстом.' });
+  }
+  const local = analyzeRankTextLocal(text);
+  let userProfile =
+    body.userProfile && typeof body.userProfile === 'object' ? body.userProfile : undefined;
+  if (!userProfile) {
+    try {
+      const stored = await getUserState(getAuthedUserId(req));
+      if (stored?.state?.user && typeof stored.state.user === 'object') {
+        userProfile = stored.state.user;
+      }
+    } catch {
+      userProfile = undefined;
+    }
+  }
+  try {
+    const aiResponse = await withAiDeadline(callUnifiedAI({
+      systemInstruction: RANK_ANALYZE_SYSTEM_PROMPT,
+      prompt: [
+        `Сегодня: ${typeof body.today === 'string' && /^\d{4}-\d{2}-\d{2}/.test(body.today) ? body.today.slice(0, 10) : localDayKey()}`,
+        '',
+        'Текст пользователя:',
+        `"""${text}"""`,
+        '',
+        'Справочник движений (movementId — название):',
+        RANK_MOVEMENT_LIST,
+        '',
+        `Локальный черновик для сверки (может быть неполным): ${JSON.stringify({
+          findings: local.findings.map((finding) => ({
+            movementId: finding.movementId,
+            value: finding.value,
+            calculated: Boolean(finding.calculated),
+          })),
+          questions: local.questions,
+        })}`,
+        'Верни строго JSON по схеме.',
+      ].join('\n'),
+      isJson: true,
+      temperature: 0.1,
+      userProfile,
+      preferGroq: true,
+    }), 25_000);
+    const aiResult = aiResponse || { text: '', provider: 'heuristic' as const };
+    const parsed = aiResult.text ? parseJsonLoose(aiResult.text) : null;
+    if (!parsed) {
+      return res.json({
+        analysis: {
+          ...local,
+          fallback: true,
+          provider: 'local',
+          error: aiResult.text ? 'invalid_json' : 'ai_unavailable',
+        },
+      });
+    }
+    const analysis = validateRankAnalysis(parsed, text, aiResult.provider);
+    return res.json({ analysis });
+  } catch (err: any) {
+    console.error('[rank-analyze] ИИ недоступен, локальный разбор:', err?.message || err);
+    return res.json({
+      analysis: { ...local, fallback: true, provider: 'local', error: 'ai_error' },
+    });
+  }
+});
+
+app.post('/api/ai/rank-plan', async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const movementId = String(body.movementId || '').trim();
+    const movement = SPORT_MOVEMENTS.find((item) => item.id === movementId);
+    if (!movement) {
+      return res.status(400).json({
+        error: 'unknown_movement',
+        message: 'Движение не найдено в справочнике нормативов.',
+      });
+    }
+    const targetValue = Number(body.targetValue);
+    if (!Number.isFinite(targetValue) || targetValue <= 0) {
+      return res.status(400).json({
+        error: 'invalid_target',
+        message: 'Укажите положительную цель.',
+      });
+    }
+
+    const userId = getAuthedUserId(req);
+    let storedState: Record<string, any> = {};
+    try {
+      const stored = await getUserState(userId);
+      if (stored?.state && typeof stored.state === 'object') storedState = stored.state;
+    } catch {
+      storedState = {};
+    }
+    const bodyUser =
+      body.userProfile && typeof body.userProfile === 'object'
+        ? (body.userProfile as Record<string, any>)
+        : {};
+    const storedUser =
+      storedState.user && typeof storedState.user === 'object'
+        ? (storedState.user as Record<string, any>)
+        : {};
+    const answersInput = body.answers && typeof body.answers === 'object' ? body.answers : {};
+    const answers: Record<string, string> = {};
+    for (const [key, raw] of Object.entries(answersInput)) {
+      const cleaned = String(raw ?? '').trim().slice(0, 300);
+      if (cleaned) answers[key] = cleaned;
+    }
+    const mergedUser: Record<string, any> = {
+      ...storedUser,
+      ...bodyUser,
+      aiMemory: applyMentorAnswers(storedUser.aiMemory || bodyUser.aiMemory, answers),
+    };
+    if (Object.keys(answers).length > 0) {
+      try {
+        await saveUserState(userId, {
+          ...storedState,
+          user: { ...storedUser, aiMemory: mergedUser.aiMemory },
+        });
+      } catch (saveErr: any) {
+        console.error('[rank-plan] не удалось сохранить память ИИ:', saveErr?.message || saveErr);
+      }
+    }
+
+    const request: RankPlanRequest = {
+      movementId: movement.id,
+      level: typeof body.level === 'string' ? body.level : undefined,
+      targetValue,
+      targetDate:
+        typeof body.targetDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(body.targetDate)
+          ? body.targetDate.slice(0, 10)
+          : undefined,
+      currentValue:
+        Number.isFinite(Number(body.currentValue)) && Number(body.currentValue) > 0
+          ? Number(body.currentValue)
+          : undefined,
+      currentTitle:
+        typeof body.currentTitle === 'string' ? body.currentTitle.slice(0, 120) : undefined,
+      unit: typeof body.unit === 'string' ? body.unit.slice(0, 20) : movement.unit,
+      answers,
+      today:
+        typeof body.today === 'string' && /^\d{4}-\d{2}-\d{2}/.test(body.today)
+          ? body.today.slice(0, 10)
+          : localDayKey(),
+    };
+
+    const fallback = buildFallbackRankPlan(request, movement);
+    let plan = fallback;
+    let provider = 'fallback';
+    try {
+      const aiContext =
+        normalizeIncomingAiContext(body.aiContext) ||
+        buildUserAiContext({ state: { ...storedState, user: mergedUser } });
+      const aiResult = await withAiDeadline(callUnifiedAI({
+        systemInstruction: RANK_PLAN_SYSTEM_PROMPT,
+        prompt: buildRankPlanPrompt(request, movement, fallback),
+        isJson: true,
+        temperature: 0.25,
+        userProfile: mergedUser,
+        preferGroq: true,
+        aiContext,
+      }), 25_000);
+      if (aiResult?.text) {
+        const parsed = parseJsonLoose(aiResult.text);
+        if (parsed) {
+          plan = normalizeRankPlan(parsed, fallback, aiResult.provider);
+          provider = plan.provider || aiResult.provider;
+        }
+      }
+    } catch (aiErr: any) {
+      console.error('[rank-plan] ИИ недоступен, базовый план:', aiErr?.message || aiErr);
+    }
+    plan = { ...plan, answers: { ...(plan.answers || {}), ...answers } };
+    return res.json({ plan, provider, aiMemory: mergedUser.aiMemory });
+  } catch (err: any) {
+    console.error('Rank plan API error:', err?.message || err);
+    return res.status(500).json({
+      error: 'rank_plan_error',
+      message: 'Не удалось собрать план. Попробуйте ещё раз.',
+    });
   }
 });
 
@@ -4968,6 +5281,7 @@ async function handleTelegramUpdate(token: string, update: any) {
                 undefined,
                 dataContext,
                 savedFoods,
+                buildUserAiContext({ state }),
               );
               aiReply = nliResult.reply;
               nliActions = nliResult.actions || [];

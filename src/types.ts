@@ -11,14 +11,18 @@ export type SportCategory =
   | 'football' 
   | 'tennis' 
   | 'combat' 
-  | 'steps';
+  | 'steps'
+  | 'strongman'
+  | 'gto';
 
 export type SportFederation =
   | 'WRPF'
   | 'WSF'
+  | 'ФПР / ЕВСК'
   | 'Минспорт / ЕВСК'
   | 'Общая форма / Фитнес'
-  | 'World Aquatics';
+  | 'World Aquatics'
+  | 'ФСМ';
 
 export type RankLevel = 
   | '3_junior' 
@@ -41,6 +45,46 @@ export interface SportRankCriteria {
   description?: string;
 }
 
+export type RankValueKind = 'weight' | 'reps' | 'time' | 'distance' | 'steps';
+export type RankGender = 'male' | 'female' | 'any';
+
+/**
+ * Группа нормативов: пол, возраст, весовая категория, экипировка, бассейн.
+ * Для простых видов спорта одна группа без ограничений.
+ */
+export interface SportRankGroup {
+  id: string;
+  label: string;
+  gender?: RankGender;
+  ageMin?: number;
+  ageMax?: number;
+  weightLimitKg?: number;
+  equipment?: string;
+  poolM?: 25 | 50;
+  /** Доп. вес для стритлифтинга (например, +10 кг). */
+  addedWeightKg?: number;
+  /** Фиксированный вес снаряда для многоповторных дисциплин. */
+  implementWeightKg?: number;
+  note?: string;
+  ranks: SportRankCriteria[];
+}
+
+export interface SportMovementSource {
+  /** Откуда взяты нормативы: федерация, таблица, редакция. */
+  title: string;
+  edition?: string;
+  note?: string;
+  /** true — пользователь присылал скрин/таблицу и сверил значения. */
+  verified?: boolean;
+}
+
+export interface SportMovementPerformanceLink {
+  activity?: ProgressCardioActivity;
+  distanceM?: number;
+  style?: string;
+  poolM?: 25 | 50;
+}
+
 export interface SportMovement {
   id: string;
   name: string;
@@ -48,12 +92,125 @@ export interface SportMovement {
   federation?: SportFederation;
   unit: string;
   isLowerBetter?: boolean;
+  /** Что измеряет результат: вес, повторения, время, дистанция, шаги. */
+  valueKind?: RankValueKind;
+  /** Короткая подпись результата: 1ПМ, доп. вес, время, повторения. */
+  resultLabel?: string;
+  /** Доп. вес снаряда для многоповторных нормативов (например, жим 50 кг на повторения). */
+  implementWeightKg?: number;
+  /** Фиксированный дополнительный вес (стритлифтинг: +10, +15, +20 кг). */
+  addedWeightKg?: number;
+  /** Норматив считается от веса тела / с учётом своего веса. */
+  usesBodyWeight?: boolean;
+  /** Новый формат: группы нормативов по полу/возрасту/весу/экипировке. */
+  groups?: SportRankGroup[];
+  /** Старый формат — поддерживается для совместимости. */
   weightCategories?: {
     weightLimitKg: number;
     label: string;
     ranks: SportRankCriteria[];
   }[];
   standardRanks?: SportRankCriteria[];
+  source?: SportMovementSource;
+  /** Названия упражнений/вариантов из приложения для автосбора результата. */
+  aliases?: string[];
+  /** Исключения: «Смит», гантели, блок и т.п. не должны давать зачёт. */
+  excludeAliases?: string[];
+  /** Связь с кардио/плаванием для автосбора. */
+  performance?: SportMovementPerformanceLink;
+  /** Пояснение, почему вид не основной (например, справочный). */
+  note?: string;
+}
+
+export interface AiMemoryEntry {
+  key: string;
+  value: string;
+  label?: string;
+  updatedAt: string;
+  source?: 'user' | 'ai' | 'profile';
+}
+
+export interface SportRankManualResult {
+  movementId: string;
+  value: number;
+  /** Локальная дата результата YYYY-MM-DD. */
+  date: string;
+  note?: string;
+  createdAt: string;
+  updatedAt?: string;
+  /** Уже внесено в прогресс (чтобы не спрашивать повторно). */
+  progressLinked?: boolean;
+  progressRef?: string;
+  /** Считать только ручной результат, игнорируя авто из прогресса. */
+  manualOnly?: boolean;
+  groupId?: string;
+}
+
+export interface RankPlanExercise {
+  name: string;
+  sets?: number;
+  reps?: string;
+  percent?: number;
+  note?: string;
+}
+
+export interface RankPlanDay {
+  day: string;
+  focus?: string;
+  exercises: RankPlanExercise[];
+}
+
+export interface RankPlanWeek {
+  week: number;
+  label?: string;
+  days: RankPlanDay[];
+  note?: string;
+}
+
+export interface RankPlanTemplate {
+  title: string;
+  scheduledDay?: string;
+  restBetweenExercisesMinutes?: number;
+  exercises: Array<{
+    name: string;
+    sets: number;
+    reps: number;
+    targetWeight?: number;
+    restMinutes?: number;
+    notes?: string;
+  }>;
+}
+
+export interface RankGoalPlan {
+  id: string;
+  createdAt: string;
+  provider?: string;
+  summary: string;
+  feasibility?: string;
+  weeklySchedule?: string[];
+  weeks?: RankPlanWeek[];
+  templates?: RankPlanTemplate[];
+  nutrition?: string[];
+  sleep?: string[];
+  supplements?: string[];
+  milestones?: Array<{ week?: number; target: string }>;
+  warnings?: string[];
+  answers?: Record<string, string>;
+}
+
+export interface SportRankGoal {
+  movementId: string;
+  level: RankLevel;
+  targetValue: number;
+  /** Ориентир по сроку YYYY-MM-DD. */
+  targetDate?: string;
+  createdAt: string;
+  plan?: RankGoalPlan;
+}
+
+export interface SportRankState {
+  manualResults?: Record<string, SportRankManualResult>;
+  goals?: SportRankGoal[];
 }
 
 export type InBodyRecordSource = 'ai' | 'manual';
@@ -265,6 +422,10 @@ export interface UserProfile {
   targetRankTitle?: string;
   targetRankMovement?: string;
   targetRankGoalValue?: number;
+  /** Разряды: ручные результаты, цели и планы ИИ. */
+  rankState?: SportRankState;
+  /** Факты, которые пользователь уже сообщил ИИ: не спрашивать повторно. */
+  aiMemory?: AiMemoryEntry[];
   avatarUrl?: string;
   /** Замеры, пропорции и фото профиля. */
   bodyProfile?: BodyProfile;

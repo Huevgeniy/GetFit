@@ -42,7 +42,9 @@
     "test:deploy": "node scripts/live-check.mjs",
     "test:live": "node scripts/live-e2e.mjs",
     "test:live-ui": "node scripts/live-ui-test.mjs",
-    "test:ai": "node scripts/ai-check.mjs"
+    "test:ai": "node scripts/ai-check.mjs",
+    "test:ranks": "node scripts/ranks-test.mjs",
+    "test:ai-context": "node scripts/ai-context-test.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

@@ -31,6 +31,8 @@ bun.lock
 .tmp-micronutrients/
 .tmp-progress/
 .tmp-entry-parser/
+.tmp-ranks/
+.tmp-ai-context/
 
 # Python
 __pycache__/

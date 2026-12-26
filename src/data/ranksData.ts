@@ -1,6 +1,12 @@
-import { SportMovement, SportRankCriteria } from '../types';
+import {
+  RankGender,
+  RankLevel,
+  SportMovement,
+  SportRankCriteria,
+  SportRankGroup,
+} from '../types';
 
-export const SPORT_MOVEMENTS: SportMovement[] = [
+const BASE_MOVEMENTS: SportMovement[] = [
   // ==========================================
   // WRPF (Федерация пауэрлифтинга WRPF с допинг-контролем, Raw без экипировки)
   // ==========================================
@@ -532,10 +538,718 @@ export const SPORT_MOVEMENTS: SportMovement[] = [
   },
 ];
 
+/* ------------------------------------------------------------------ */
+/* Метаданные источников и алиасы сопоставления упражнений             */
+/* ------------------------------------------------------------------ */
+
+const APP_EDITION = 'встроенная редакция GetFit; сверяйте с актуальной таблицей федерации';
+
+const SOURCE_WRPF_RAW = {
+  title: 'WRPF · нормативы с допинг-контролем, без экипировки',
+  edition: APP_EDITION,
+  note: 'Таблица без разбивки по полу и возрасту; женские и юношеские нормативы уточняйте по официальной таблице.',
+  verified: false,
+};
+
+const SOURCE_WSF_CLASSIC = {
+  title: 'WSF · Classic, с допинг-контролем',
+  edition: APP_EDITION,
+  note: 'Таблица Classic для базовых весовых категорий; точные значения для своего пола и возраста сверяйте с WSF.',
+  verified: false,
+};
+
+const SOURCE_FITNESS = {
+  title: 'Общая форма / фитнес · ориентиры GetFit',
+  edition: APP_EDITION,
+  note: 'Это ориентиры общей формы, а не официальные разрядные нормативы федерации.',
+  verified: false,
+};
+
+const SOURCE_EVSK = {
+  title: 'Минспорт / ЕВСК · ориентиры',
+  edition: APP_EDITION,
+  note: 'Встроенная таблица ориентиров; официальные нормативы ЕВСК зависят от вида, пола, возраста и требуют сверки.',
+  verified: false,
+};
+
+function sourceFromLegacy(movement: SportMovement): SportMovement['source'] {
+  if (movement.federation === 'WRPF') return SOURCE_WRPF_RAW;
+  if (movement.federation === 'WSF') return SOURCE_WSF_CLASSIC;
+  if (movement.federation === 'Минспорт / ЕВСК' || movement.federation === 'World Aquatics') {
+    return movement.category === 'swimming'
+      ? {
+          title: 'World Aquatics / ЕВСК · плавание, ориентиры',
+          edition: APP_EDITION,
+          note: 'Встроенная таблица ориентиров для 50 м вольным стилем; отдельно уточняйте бассейн 25/50 м и свой пол/возраст.',
+          verified: false,
+        }
+      : SOURCE_EVSK;
+  }
+  return SOURCE_FITNESS;
+}
+
+const LEGACY_META: Record<string, Partial<SportMovement>> = {
+  wrpf_bench_press: {
+    valueKind: 'weight',
+    resultLabel: '1ПМ',
+    aliases: ['жим лежа', 'жим штанги лежа', 'жим лёжа', 'bench press'],
+    excludeAliases: ['смит', 'гантел', 'блок', 'тренажер', 'наклон', 'узкий хват', 'стоя'],
+  },
+  wrpf_squat: {
+    valueKind: 'weight',
+    resultLabel: '1ПМ',
+    aliases: ['присед', 'приседания', 'приседания со штангой', 'приседания со штангой на плечах', 'squat'],
+    excludeAliases: ['гантел', 'смит', 'болгарский', 'выпад', 'пистолетик', 'фронтальный'],
+  },
+  wrpf_deadlift: {
+    valueKind: 'weight',
+    resultLabel: '1ПМ',
+    aliases: ['становая', 'становая тяга', 'румынская тяга', 'deadlift', 'сумо', 'классическая тяга'],
+    excludeAliases: ['тяга верхнего блока', 'тяга блока', 'тяга гантели', 'тяга в наклоне', 'шраги'],
+  },
+  wsf_pullups: {
+    valueKind: 'weight',
+    resultLabel: 'доп. вес',
+    aliases: ['подтягивания с весом', 'подтягивания с доп весом', 'подтягивания с дополнительным весом', 'подтягивания'],
+    excludeAliases: ['австралийские', 'резина', 'тренажер', 'гравитрон', 'негативы'],
+  },
+  wsf_dips: {
+    valueKind: 'weight',
+    resultLabel: 'доп. вес',
+    aliases: ['отжимания на брусьях', 'брусья с весом', 'брусья', 'дожимы на брусьях'],
+    excludeAliases: ['гравитрон', 'резина', 'тренажер', 'обратные отжимания'],
+  },
+  bodyweight_pullups: {
+    valueKind: 'reps',
+    resultLabel: 'повторения',
+    aliases: ['подтягивания', 'подтягивания на максимум', 'подтягивания без веса'],
+    excludeAliases: ['с весом', 'с доп весом', 'гравитрон', 'австралийские', 'резина'],
+  },
+  bodyweight_dips: {
+    valueKind: 'reps',
+    resultLabel: 'повторения',
+    aliases: ['отжимания на брусьях', 'отжимания на брусьях без веса', 'брусья'],
+    excludeAliases: ['с весом', 'с доп весом', 'гравитрон', 'резина', 'обратные'],
+  },
+  run_100m: {
+    valueKind: 'time',
+    resultLabel: 'время',
+    aliases: ['бег 100', 'бег 100м', 'бег 100 м', 'бег 100 метров', '100 м', '100м', 'стометровка', 'run 100'],
+    performance: { activity: 'running', distanceM: 100 },
+  },
+  run_1000m: {
+    valueKind: 'time',
+    resultLabel: 'время',
+    aliases: ['бег 1000', 'бег 1000м', 'бег 1000 м', 'бег 1000 метров', 'бег 1 км', '1000 м', '1000м', '1 км', 'километр', 'run 1000'],
+    performance: { activity: 'running', distanceM: 1000 },
+  },
+  swim_50m: {
+    valueKind: 'time',
+    resultLabel: 'время',
+    aliases: ['плавание 50', 'плавание 50м', 'плавание 50 м', '50 м вольн', '50м вольн', '50 вольн', 'swim 50'],
+    performance: { activity: 'swimming', distanceM: 50, style: 'freestyle' },
+  },
+  daily_steps: {
+    valueKind: 'steps',
+    resultLabel: 'шагов',
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Дополнительные версии дисциплин                                     */
+/* ------------------------------------------------------------------ */
+
+const MISSING_TABLE_NOTE =
+  'Официальная таблица нормативов не загружена в приложение. Пришлите скриншот или ссылку на таблицу федерации — значения добавим без догадок.';
+
+const WEIGHT_LIMITS = [67.5, 75, 82.5, 90, 100, 110, 125, 140];
+
+function placeholderWeightGroups(equipment?: string, gender?: RankGender): SportRankGroup[] {
+  return WEIGHT_LIMITS.map((limit) => ({
+    id: `${equipment || 'raw'}_${String(limit).replace('.', '_')}`,
+    label: `До ${limit} кг`,
+    gender: gender || 'any',
+    weightLimitKg: limit,
+    equipment,
+    note: MISSING_TABLE_NOTE,
+    ranks: [],
+  }));
+}
+
+function placeholderGroups(labels: Array<{ id: string; label: string; extra?: Partial<SportRankGroup> }>): SportRankGroup[] {
+  return labels.map((item) => ({
+    id: item.id,
+    label: item.label,
+    gender: 'any',
+    ...item.extra,
+    note: MISSING_TABLE_NOTE,
+    ranks: [],
+  }));
+}
+
+function missingMovement(
+  base: Omit<SportMovement, 'groups' | 'source' | 'note'> & {
+    groups: SportRankGroup[];
+    source?: SportMovement['source'];
+    note?: string;
+  },
+): SportMovement {
+  return {
+    ...base,
+    source: {
+      title: base.source?.title || `${base.federation || 'Федерация'} · таблица не загружена`,
+      edition: base.source?.edition || APP_EDITION,
+      note: base.source?.note || MISSING_TABLE_NOTE,
+      verified: false,
+    },
+    note: base.note || MISSING_TABLE_NOTE,
+    groups: base.groups.map((group) => ({ ...group, note: group.note || MISSING_TABLE_NOTE, ranks: group.ranks || [] })),
+  };
+}
+
+function extraAliasesForMissing(id: string): string[] {
+  const swimStyle: Record<string, string> = {
+    freestyle: 'вольн',
+    backstroke: 'на спине',
+    breaststroke: 'брасс',
+    butterfly: 'баттерфляй',
+  };
+  const swim = id.match(/^swim_(\d+)m_(\w+)$/);
+  if (swim) {
+    const dist = swim[1];
+    const rawStyle = swim[2];
+    const style = swimStyle[rawStyle] || rawStyle;
+    const aliases = [`плавание ${dist}`, `${dist} м ${style}`, `${dist}м ${style}`, `${dist} ${style}`];
+    if (rawStyle === 'butterfly') aliases.push('баттерфляй', 'дельфин');
+    return aliases;
+  }
+  const run = id.match(/^run_(\d+)m$/);
+  if (run) {
+    const dist = run[1];
+    const aliases = [`бег ${dist}`, `${dist} м`, `${dist}м`, `${dist} метров`];
+    if (dist === '400') aliases.push('400 метров', 'круг стадиона');
+    if (dist === '1500') aliases.push('1,5 км', 'полтора километра');
+    return aliases;
+  }
+  return [];
+}
+
+const EXTRA_MOVEMENTS: SportMovement[] = [
+  // WRPF: однослойная экипировка (с допинг-контролем) — таблицы ждём от пользователя.
+  missingMovement({
+    id: 'wrpf_bench_press_single_ply',
+    name: 'Жим штанги лежа (WRPF с ДК, однослойная экипировка)',
+    category: 'powerlifting',
+    federation: 'WRPF',
+    unit: 'кг',
+    valueKind: 'weight',
+    resultLabel: '1ПМ',
+    groups: placeholderWeightGroups('single-ply'),
+    aliases: ['жим лежа в экипировке', 'жим в однослойной экипировке', 'жим лежа single ply'],
+    excludeAliases: ['смит', 'гантел', 'блок', 'тренажер', 'наклон'],
+    source: { title: 'WRPF · однослойная экипировка, с допинг-контролем', edition: APP_EDITION, verified: false },
+  }),
+  missingMovement({
+    id: 'wrpf_squat_single_ply',
+    name: 'Приседания со штангой (WRPF с ДК, однослойная экипировка)',
+    category: 'powerlifting',
+    federation: 'WRPF',
+    unit: 'кг',
+    valueKind: 'weight',
+    resultLabel: '1ПМ',
+    groups: placeholderWeightGroups('single-ply'),
+    aliases: ['присед в экипировке', 'приседания в однослойной экипировке'],
+    excludeAliases: ['гантел', 'смит', 'болгарский', 'выпад', 'пистолетик'],
+    source: { title: 'WRPF · однослойная экипировка, с допинг-контролем', edition: APP_EDITION, verified: false },
+  }),
+  missingMovement({
+    id: 'wrpf_deadlift_single_ply',
+    name: 'Становая тяга (WRPF с ДК, однослойная экипировка)',
+    category: 'powerlifting',
+    federation: 'WRPF',
+    unit: 'кг',
+    valueKind: 'weight',
+    resultLabel: '1ПМ',
+    groups: placeholderWeightGroups('single-ply'),
+    aliases: ['становая в экипировке', 'тяга в однослойной экипировке'],
+    excludeAliases: ['тяга верхнего блока', 'тяга блока', 'тяга гантели', 'тяга в наклоне', 'шраги'],
+    source: { title: 'WRPF · однослойная экипировка, с допинг-контролем', edition: APP_EDITION, verified: false },
+  }),
+
+  // WSF: многоповторные версии с фиксированным дополнительным весом.
+  ...[10, 15, 20, 25, 30].flatMap((added): SportMovement[] => [
+    missingMovement({
+      id: `wsf_pullups_multirep_${added}`,
+      name: `Подтягивания с доп. весом +${added} кг на максимум повторений (WSF Multirep с ДК)`,
+      category: 'streetlifting',
+      federation: 'WSF',
+      unit: 'раз',
+      valueKind: 'reps',
+      resultLabel: 'повторения',
+      addedWeightKg: added,
+      usesBodyWeight: true,
+      groups: placeholderGroups([{ id: 'standard', label: 'Многоповторный зачёт' }]),
+      aliases: ['подтягивания с весом', 'подтягивания с доп весом', 'подтягивания'],
+      excludeAliases: ['австралийские', 'резина', 'тренажер', 'гравитрон', 'негативы'],
+      source: {
+        title: `WSF · Multirep, подтягивания +${added} кг, с допинг-контролем`,
+        edition: APP_EDITION,
+        verified: false,
+      },
+    }),
+    missingMovement({
+      id: `wsf_dips_multirep_${added}`,
+      name: `Отжимания на брусьях с весом +${added} кг на максимум повторений (WSF Multirep с ДК)`,
+      category: 'streetlifting',
+      federation: 'WSF',
+      unit: 'раз',
+      valueKind: 'reps',
+      resultLabel: 'повторения',
+      addedWeightKg: added,
+      usesBodyWeight: true,
+      groups: placeholderGroups([{ id: 'standard', label: 'Многоповторный зачёт' }]),
+      aliases: ['отжимания на брусьях', 'брусья с весом', 'брусья'],
+      excludeAliases: ['гравитрон', 'резина', 'тренажер', 'обратные отжимания'],
+      source: {
+        title: `WSF · Multirep, брусья +${added} кг, с допинг-контролем`,
+        edition: APP_EDITION,
+        verified: false,
+      },
+    }),
+  ]),
+
+  // Силовое многоборье: несколько вариантов жимов, присед, тяга, жим стоя, подъём на бицепс.
+  missingMovement({
+    id: 'strongman_bench',
+    name: 'Жим штанги лежа (силовое многоборье)',
+    category: 'strongman',
+    federation: 'ФСМ',
+    unit: 'кг',
+    valueKind: 'weight',
+    resultLabel: '1ПМ',
+    groups: placeholderWeightGroups(),
+    aliases: ['жим лежа', 'жим штанги лежа', 'жим лёжа'],
+    excludeAliases: ['смит', 'гантел', 'блок', 'тренажер', 'наклон', 'стоя'],
+    source: { title: 'Силовое многоборье · жим лежа', edition: APP_EDITION, verified: false },
+  }),
+  missingMovement({
+    id: 'strongman_bench_pause',
+    name: 'Жим штанги лежа с паузой (силовое многоборье)',
+    category: 'strongman',
+    federation: 'ФСМ',
+    unit: 'кг',
+    valueKind: 'weight',
+    resultLabel: '1ПМ',
+    groups: placeholderWeightGroups(),
+    aliases: ['жим лежа с паузой', 'жим с паузой', 'жим лежа пауза'],
+    excludeAliases: ['смит', 'гантел', 'блок', 'тренажер', 'наклон'],
+    source: { title: 'Силовое многоборье · жим лежа с паузой', edition: APP_EDITION, verified: false },
+  }),
+  missingMovement({
+    id: 'strongman_bench_multirep',
+    name: 'Жим штанги лежа многоповторный (силовое многоборье)',
+    category: 'strongman',
+    federation: 'ФСМ',
+    unit: 'раз',
+    valueKind: 'reps',
+    resultLabel: 'повторения',
+    groups: placeholderGroups([
+      { id: 'w50', label: 'Штанга 50 кг', extra: { implementWeightKg: 50 } },
+      { id: 'w75', label: 'Штанга 75 кг', extra: { implementWeightKg: 75 } },
+      { id: 'w100', label: 'Штанга 100 кг', extra: { implementWeightKg: 100 } },
+      { id: 'w35', label: 'Штанга 35 кг', extra: { implementWeightKg: 35 } },
+      { id: 'w45', label: 'Штанга 45 кг', extra: { implementWeightKg: 45 } },
+      { id: 'w55', label: 'Штанга 55 кг', extra: { implementWeightKg: 55 } },
+    ]),
+    aliases: ['жим лежа многоповторный', 'русский жим', 'жим на повторения', 'жим лежа'],
+    excludeAliases: ['смит', 'гантел', 'блок', 'тренажер', 'стоя'],
+    source: { title: 'Силовое многоборье · многоповторный жим лежа / русский жим', edition: APP_EDITION, verified: false },
+  }),
+  missingMovement({
+    id: 'strongman_press_standing',
+    name: 'Жим штанги стоя (силовое многоборье)',
+    category: 'strongman',
+    federation: 'ФСМ',
+    unit: 'кг',
+    valueKind: 'weight',
+    resultLabel: '1ПМ',
+    groups: placeholderWeightGroups(),
+    aliases: ['жим стоя', 'жим штанги стоя', 'армейский жим', 'жим над головой'],
+    excludeAliases: ['сидя', 'гантел', 'смит', 'блок', 'тренажер', 'толчок', 'швунг'],
+    source: { title: 'Силовое многоборье · жим стоя', edition: APP_EDITION, verified: false },
+  }),
+  missingMovement({
+    id: 'strongman_squat',
+    name: 'Приседания со штангой (силовое многоборье)',
+    category: 'strongman',
+    federation: 'ФСМ',
+    unit: 'кг',
+    valueKind: 'weight',
+    resultLabel: '1ПМ',
+    groups: placeholderWeightGroups(),
+    aliases: ['присед', 'приседания', 'приседания со штангой'],
+    excludeAliases: ['гантел', 'смит', 'болгарский', 'выпад', 'пистолетик'],
+    source: { title: 'Силовое многоборье · приседания', edition: APP_EDITION, verified: false },
+  }),
+  missingMovement({
+    id: 'strongman_deadlift',
+    name: 'Становая тяга (силовое многоборье)',
+    category: 'strongman',
+    federation: 'ФСМ',
+    unit: 'кг',
+    valueKind: 'weight',
+    resultLabel: '1ПМ',
+    groups: placeholderWeightGroups(),
+    aliases: ['становая', 'становая тяга', 'тяга'],
+    excludeAliases: ['тяга верхнего блока', 'тяга блока', 'тяга гантели', 'тяга в наклоне', 'шраги'],
+    source: { title: 'Силовое многоборье · становая тяга', edition: APP_EDITION, verified: false },
+  }),
+  missingMovement({
+    id: 'strongman_biceps_curl_classic',
+    name: 'Подъём штанги на бицепс классический (силовое многоборье)',
+    category: 'strongman',
+    federation: 'ФСМ',
+    unit: 'кг',
+    valueKind: 'weight',
+    resultLabel: '1ПМ',
+    groups: placeholderWeightGroups(),
+    aliases: ['подъем на бицепс', 'подъём штанги на бицепс', 'подъем штанги на бицепс стоя', 'строгий подъем на бицепс', 'классический подъем на бицепс'],
+    excludeAliases: ['гантел', 'блок', 'тренажер', 'молоток', 'скамья Скотта', 'сидя', 'экстремальный'],
+    source: { title: 'Силовое многоборье · классический подъём на бицепс', edition: APP_EDITION, verified: false },
+  }),
+  missingMovement({
+    id: 'strongman_biceps_curl_extreme',
+    name: 'Подъём штанги на бицепс экстремальный (силовое многоборье)',
+    category: 'strongman',
+    federation: 'ФСМ',
+    unit: 'кг',
+    valueKind: 'weight',
+    resultLabel: '1ПМ',
+    groups: placeholderWeightGroups(),
+    aliases: ['экстремальный подъем на бицепс', 'экстремальный подъём на бицепс', 'подъем на бицепс экстремальный', 'extreme curl'],
+    excludeAliases: ['гантел', 'блок', 'тренажер', 'молоток', 'классический'],
+    source: { title: 'Силовое многоборье · экстремальный подъём на бицепс', edition: APP_EDITION, verified: false },
+  }),
+  missingMovement({
+    id: 'strongman_biceps_curl_multirep',
+    name: 'Подъём штанги на бицепс многоповторный (силовое многоборье)',
+    category: 'strongman',
+    federation: 'ФСМ',
+    unit: 'раз',
+    valueKind: 'reps',
+    resultLabel: 'повторения',
+    groups: placeholderGroups([
+      { id: 'w20', label: 'Штанга 20 кг', extra: { implementWeightKg: 20 } },
+      { id: 'w30', label: 'Штанга 30 кг', extra: { implementWeightKg: 30 } },
+      { id: 'w40', label: 'Штанга 40 кг', extra: { implementWeightKg: 40 } },
+    ]),
+    aliases: ['подъем на бицепс многоповторный', 'подъём штанги на бицепс на повторения', 'подъем на бицепс'],
+    excludeAliases: ['гантел', 'блок', 'тренажер', 'молоток', 'экстремальный'],
+    source: { title: 'Силовое многоборье · многоповторный подъём на бицепс', edition: APP_EDITION, verified: false },
+  }),
+
+  // ФПР / ЕВСК: пауэрлифтинг (сырые и однослойная экипировка).
+  ...(['fpr_bench_press', 'fpr_squat', 'fpr_deadlift'] as const).flatMap((id): SportMovement[] => {
+    const kind: 'bench' | 'squat' | 'deadlift' =
+      id === 'fpr_bench_press' ? 'bench' : id === 'fpr_squat' ? 'squat' : 'deadlift';
+    const label = kind === 'bench' ? 'Жим штанги лежа' : kind === 'squat' ? 'Приседания со штангой' : 'Становая тяга';
+    const aliases =
+      kind === 'bench'
+        ? ['жим лежа', 'жим штанги лежа', 'жим лёжа']
+        : kind === 'squat'
+          ? ['присед', 'приседания', 'приседания со штангой']
+          : ['становая', 'становая тяга', 'тяга'];
+    const excludeAliases =
+      kind === 'bench'
+        ? ['смит', 'гантел', 'блок', 'тренажер', 'наклон', 'стоя']
+        : kind === 'squat'
+          ? ['гантел', 'смит', 'болгарский', 'выпад', 'пистолетик']
+          : ['тяга верхнего блока', 'тяга блока', 'тяга гантели', 'тяга в наклоне', 'шраги'];
+    return [
+      missingMovement({
+        id,
+        name: `${label} (ФПР / ЕВСК, без экипировки)`,
+        category: 'powerlifting',
+        federation: 'ФПР / ЕВСК',
+        unit: 'кг',
+        valueKind: 'weight',
+        resultLabel: '1ПМ',
+        groups: placeholderWeightGroups(),
+        aliases,
+        excludeAliases,
+        source: { title: 'ФПР / ЕВСК · пауэрлифтинг, без экипировки', edition: APP_EDITION, verified: false },
+      }),
+      missingMovement({
+        id: `${id}_equipped`,
+        name: `${label} (ФПР / ЕВСК, однослойная экипировка)`,
+        category: 'powerlifting',
+        federation: 'ФПР / ЕВСК',
+        unit: 'кг',
+        valueKind: 'weight',
+        resultLabel: '1ПМ',
+        groups: placeholderWeightGroups('single-ply'),
+        aliases,
+        excludeAliases,
+        source: { title: 'ФПР / ЕВСК · пауэрлифтинг, однослойная экипировка', edition: APP_EDITION, verified: false },
+      }),
+    ];
+  }),
+  missingMovement({
+    id: 'fpr_total',
+    name: 'Сумма троеборья (ФПР / ЕВСК, без экипировки)',
+    category: 'powerlifting',
+    federation: 'ФПР / ЕВСК',
+    unit: 'кг',
+    valueKind: 'weight',
+    resultLabel: 'сумма',
+    groups: placeholderWeightGroups(),
+    aliases: ['сумма троеборья', 'троеборье'],
+    source: { title: 'ФПР / ЕВСК · сумма троеборья', edition: APP_EDITION, verified: false },
+  }),
+
+  // Лёгкая атлетика: базовые дистанции (ориентиры + связь с кардио).
+  ...([
+    { id: 'run_60m', dist: 60, name: 'Бег 60 метров', label: 'время' },
+    { id: 'run_400m', dist: 400, name: 'Бег 400 метров', label: 'время' },
+    { id: 'run_1500m', dist: 1500, name: 'Бег 1500 метров', label: 'время' },
+  ] as const).map((item) =>
+    missingMovement({
+      id: item.id,
+      name: `${item.name} (Минспорт / ЕВСК)`,
+      category: 'athletics',
+      federation: 'Минспорт / ЕВСК',
+      unit: 'сек',
+      isLowerBetter: true,
+      valueKind: 'time',
+      resultLabel: item.label,
+      groups: placeholderGroups([{ id: 'standard', label: 'Общие нормативы' }]),
+      aliases: extraAliasesForMissing(item.id),
+      performance: { activity: 'running', distanceM: item.dist },
+      source: { title: `Минспорт / ЕВСК · ${item.name.toLowerCase()}`, edition: APP_EDITION, verified: false },
+    }),
+  ),
+
+  // Плавание: бассейн 25/50 м, разные стили (таблицы ждём от пользователя).
+  ...([
+    { id: 'swim_100m_freestyle', dist: 100, style: 'freestyle', styleLabel: 'вольный стиль' },
+    { id: 'swim_200m_freestyle', dist: 200, style: 'freestyle', styleLabel: 'вольный стиль' },
+    { id: 'swim_50m_backstroke', dist: 50, style: 'backstroke', styleLabel: 'на спине' },
+    { id: 'swim_50m_breaststroke', dist: 50, style: 'breaststroke', styleLabel: 'брасс' },
+    { id: 'swim_50m_butterfly', dist: 50, style: 'butterfly', styleLabel: 'баттерфляй' },
+    { id: 'swim_100m_breaststroke', dist: 100, style: 'breaststroke', styleLabel: 'брасс' },
+  ] as const).map((item) =>
+    missingMovement({
+      id: item.id,
+      name: `Плавание ${item.dist} м ${item.styleLabel} (ЕВСК / World Aquatics)`,
+      category: 'swimming',
+      federation: 'World Aquatics',
+      unit: 'сек',
+      isLowerBetter: true,
+      valueKind: 'time',
+      resultLabel: 'время',
+      groups: placeholderGroups([
+        { id: 'pool50', label: 'Бассейн 50 м', extra: { poolM: 50 } },
+        { id: 'pool25', label: 'Бассейн 25 м', extra: { poolM: 25 } },
+      ]),
+      aliases: extraAliasesForMissing(item.id),
+      performance: { activity: 'swimming', distanceM: item.dist, style: item.style },
+      source: {
+        title: `ЕВСК / World Aquatics · плавание ${item.dist} м ${item.styleLabel}`,
+        edition: APP_EDITION,
+        verified: false,
+      },
+    }),
+  ),
+
+  // ГТО: официальные ступени зависят от возраста и пола.
+  missingMovement({
+    id: 'gto_stage',
+    name: 'ГТО · ступень комплекса',
+    category: 'gto',
+    federation: 'Общая форма / Фитнес',
+    unit: 'баллов',
+    valueKind: 'reps',
+    resultLabel: 'норматив',
+    groups: placeholderGroups([
+      { id: 'stage_1', label: 'I ступень' },
+      { id: 'stage_2', label: 'II ступень' },
+      { id: 'stage_3', label: 'III ступень' },
+      { id: 'stage_4', label: 'IV ступень' },
+      { id: 'stage_5', label: 'V ступень' },
+      { id: 'stage_6', label: 'VI ступень' },
+    ]),
+    source: { title: 'ГТО · официальные таблицы по ступеням', edition: APP_EDITION, verified: false },
+  }),
+];
+
+function enrichBaseMovement(movement: SportMovement): SportMovement {
+  const meta = LEGACY_META[movement.id] || {};
+  const source = movement.source || sourceFromLegacy(movement);
+  let groups = movement.groups;
+  if (!groups && movement.weightCategories && movement.weightCategories.length > 0) {
+    const equipment =
+      movement.id === 'wrpf_bench_press' || movement.id === 'wrpf_squat' || movement.id === 'wrpf_deadlift'
+        ? 'raw'
+        : undefined;
+    groups = movement.weightCategories.map((category) => ({
+      id: `${movement.id}_${String(category.weightLimitKg).replace('.', '_')}`,
+      label: category.label,
+      gender: 'any' as RankGender,
+      weightLimitKg: category.weightLimitKg,
+      equipment,
+      note: source?.note,
+      ranks: category.ranks,
+    }));
+  } else if (!groups && movement.standardRanks && movement.standardRanks.length > 0) {
+    groups = [
+      {
+        id: `${movement.id}_standard`,
+        label: 'Общие нормативы',
+        gender: 'any',
+        note: source?.note,
+        ranks: movement.standardRanks,
+      },
+    ];
+  }
+  return {
+    ...movement,
+    ...meta,
+    source,
+    groups,
+  };
+}
+
+export const SPORT_MOVEMENTS: SportMovement[] = [
+  ...BASE_MOVEMENTS.map(enrichBaseMovement),
+  ...EXTRA_MOVEMENTS,
+];
+
+export interface RankLookupOptions {
+  gender?: RankGender | string;
+  age?: number;
+  weightKg?: number;
+  equipment?: string;
+  poolM?: 25 | 50;
+  addedWeightKg?: number;
+  implementWeightKg?: number;
+  groupId?: string;
+}
+
+function normalizeGender(value?: RankGender | string): RankGender | undefined {
+  if (!value) return undefined;
+  const normalized = String(value).toLowerCase();
+  if (normalized === 'male' || normalized === 'm' || normalized === 'м' || normalized === 'мужской' || normalized === 'муж') {
+    return 'male';
+  }
+  if (normalized === 'female' || normalized === 'f' || normalized === 'ж' || normalized === 'женский' || normalized === 'жен') {
+    return 'female';
+  }
+  return undefined;
+}
+
+/** Все группы нормативов движения (включая совместимость со старым форматом). */
+export function getMovementGroups(movement: SportMovement): SportRankGroup[] {
+  if (movement.groups && movement.groups.length > 0) return movement.groups;
+  if (movement.weightCategories && movement.weightCategories.length > 0) {
+    return movement.weightCategories.map((category) => ({
+      id: `${movement.id}_${String(category.weightLimitKg).replace('.', '_')}`,
+      label: category.label,
+      gender: 'any',
+      weightLimitKg: category.weightLimitKg,
+      ranks: category.ranks,
+    }));
+  }
+  if (movement.standardRanks && movement.standardRanks.length > 0) {
+    return [{ id: `${movement.id}_standard`, label: 'Общие нормативы', gender: 'any', ranks: movement.standardRanks }];
+  }
+  return movement.groups || [];
+}
+
+export function selectRankGroup(
+  movement: SportMovement,
+  options: RankLookupOptions = {},
+): { group: SportRankGroup | null; groupLabel?: string; note?: string } {
+  const allGroups = getMovementGroups(movement);
+  if (allGroups.length === 0) {
+    return { group: null, note: movement.note || movement.source?.note };
+  }
+
+  let candidates = allGroups;
+  if (options.groupId) {
+    const exact = candidates.find((group) => group.id === options.groupId);
+    if (exact) return { group: exact, groupLabel: exact.label, note: exact.note };
+  }
+
+  if (options.addedWeightKg !== undefined) {
+    const matching = candidates.filter((group) => group.addedWeightKg === options.addedWeightKg);
+    if (matching.length > 0) candidates = matching;
+  }
+  if (options.implementWeightKg !== undefined) {
+    const matching = candidates.filter((group) => group.implementWeightKg === options.implementWeightKg);
+    if (matching.length > 0) candidates = matching;
+  }
+
+  if (options.poolM !== undefined) {
+    const matching = candidates.filter((group) => group.poolM === undefined || group.poolM === options.poolM);
+    const withPool = matching.filter((group) => group.poolM === options.poolM);
+    candidates = withPool.length > 0 ? withPool : matching.length > 0 ? matching : candidates;
+  }
+
+  if (options.equipment) {
+    const matching = candidates.filter((group) => !group.equipment || group.equipment === options.equipment);
+    if (matching.length > 0) candidates = matching;
+  }
+
+  const userGender = normalizeGender(options.gender);
+  if (userGender) {
+    const matching = candidates.filter(
+      (group) => !group.gender || group.gender === 'any' || group.gender === userGender,
+    );
+    if (matching.length > 0) candidates = matching;
+  }
+
+  if (typeof options.age === 'number' && options.age > 0) {
+    const matching = candidates.filter(
+      (group) =>
+        (group.ageMin === undefined || options.age! >= group.ageMin) &&
+        (group.ageMax === undefined || options.age! <= group.ageMax),
+    );
+    if (matching.length > 0) candidates = matching;
+  }
+
+  const weighted = candidates.filter((group) => typeof group.weightLimitKg === 'number');
+  let selected: SportRankGroup | undefined;
+  if (weighted.length > 0) {
+    const sorted = weighted.slice().sort((a, b) => (a.weightLimitKg || 0) - (b.weightLimitKg || 0));
+    const weight = Number(options.weightKg) || 0;
+    if (weight > 0) {
+      selected = sorted.find((group) => weight <= (group.weightLimitKg || Infinity)) || sorted[sorted.length - 1];
+    } else {
+      selected = sorted[0];
+    }
+  } else {
+    selected = candidates[0];
+  }
+
+  if (!selected) {
+    return { group: null, note: movement.note || movement.source?.note };
+  }
+  return {
+    group: selected,
+    groupLabel: selected.label,
+    note: selected.note || movement.note || movement.source?.note,
+  };
+}
+
 export interface RankComparisonResult {
   movement: SportMovement;
   userResult: number;
   weightCategoryLabel?: string;
+  groupId?: string;
+  groupLabel?: string;
+  source?: SportMovement['source'];
+  available: boolean;
+  missingReason?: string;
   currentRank: SportRankCriteria | null;
   nextRank: SportRankCriteria | null;
   remainingToNext: number;
@@ -549,54 +1263,64 @@ export interface RankComparisonResult {
 export function compareResultWithRanks(
   movementId: string,
   userWeightKg: number,
-  userResult: number
+  userResult: number,
+  options: RankLookupOptions = {},
 ): RankComparisonResult | null {
-  const movement = SPORT_MOVEMENTS.find(m => m.id === movementId);
+  const movement = SPORT_MOVEMENTS.find((item) => item.id === movementId);
   if (!movement) return null;
 
-  let ranksList: SportRankCriteria[] = [];
-  let weightCategoryLabel: string | undefined;
+  const lookup = selectRankGroup(movement, {
+    ...options,
+    weightKg: options.weightKg ?? userWeightKg,
+  });
+  const group = lookup.group;
+  const isLowerBetter = Boolean(movement.isLowerBetter || movement.valueKind === 'time');
 
-  if (movement.weightCategories && movement.weightCategories.length > 0) {
-    // Find closest or containing weight category
-    const cat = movement.weightCategories.find(c => userWeightKg <= c.weightLimitKg)
-      || movement.weightCategories[movement.weightCategories.length - 1];
-    ranksList = cat.ranks;
-    weightCategoryLabel = cat.label;
-  } else if (movement.standardRanks) {
-    ranksList = movement.standardRanks;
+  const ranksList = (group?.ranks || [])
+    .slice()
+    .sort((a, b) => (isLowerBetter ? b.requiredValue - a.requiredValue : a.requiredValue - b.requiredValue));
+
+  if (ranksList.length === 0) {
+    return {
+      movement,
+      userResult,
+      weightCategoryLabel: group?.weightLimitKg ? lookup.groupLabel : undefined,
+      groupId: group?.id,
+      groupLabel: lookup.groupLabel,
+      source: movement.source,
+      available: false,
+      missingReason: lookup.note || movement.note || movement.source?.note || MISSING_TABLE_NOTE,
+      currentRank: null,
+      nextRank: null,
+      remainingToNext: 0,
+      percentToNext: 0,
+      allRanks: [],
+    };
   }
-
-  if (ranksList.length === 0) return null;
-
-  const isLowerBetter = Boolean(movement.isLowerBetter);
 
   let currentRank: SportRankCriteria | null = null;
   let nextRank: SportRankCriteria | null = null;
 
   if (!isLowerBetter) {
-    // Higher is better (kg, reps, steps)
-    for (let i = 0; i < ranksList.length; i++) {
-      if (userResult >= ranksList[i].requiredValue) {
-        currentRank = ranksList[i];
+    for (const rank of ranksList) {
+      if (userResult >= rank.requiredValue) {
+        currentRank = rank;
       } else {
-        nextRank = ranksList[i];
+        nextRank = rank;
         break;
       }
     }
   } else {
-    // Lower is better (seconds in running / swimming)
-    for (let i = 0; i < ranksList.length; i++) {
-      if (userResult <= ranksList[i].requiredValue) {
-        currentRank = ranksList[i];
+    for (const rank of ranksList) {
+      if (userResult <= rank.requiredValue) {
+        currentRank = rank;
       } else {
-        nextRank = ranksList[i];
+        nextRank = rank;
         break;
       }
     }
   }
 
-  // Calculate remaining
   let remainingToNext = 0;
   let percentToNext = 100;
 
@@ -606,42 +1330,78 @@ export function compareResultWithRanks(
       const prevVal = currentRank ? currentRank.requiredValue : 0;
       const range = nextRank.requiredValue - prevVal;
       const earned = userResult - prevVal;
-      percentToNext = Math.min(100, Math.max(0, Math.round((earned / range) * 100)));
+      percentToNext = range > 0 ? Math.min(100, Math.max(0, Math.round((earned / range) * 100))) : 0;
     } else {
       remainingToNext = Math.round((userResult - nextRank.requiredValue) * 10) / 10;
       const prevVal = currentRank ? currentRank.requiredValue : ranksList[0].requiredValue * 1.25;
       const range = prevVal - nextRank.requiredValue;
       const earned = prevVal - userResult;
-      percentToNext = Math.min(100, Math.max(0, Math.round((earned / range) * 100)));
+      percentToNext = range > 0 ? Math.min(100, Math.max(0, Math.round((earned / range) * 100))) : 0;
     }
   }
 
-  const allRanksWithStatus = ranksList.map(r => {
+  const allRanksWithStatus = ranksList.map((rank) => {
     let status: 'achieved' | 'current' | 'next' | 'locked' = 'locked';
-    if (currentRank && r.level === currentRank.level) {
+    if (currentRank && rank.level === currentRank.level) {
       status = 'current';
-    } else if (nextRank && r.level === nextRank.level) {
+    } else if (nextRank && rank.level === nextRank.level) {
       status = 'next';
     } else if (
-      (!isLowerBetter && userResult >= r.requiredValue) ||
-      (isLowerBetter && userResult <= r.requiredValue)
+      (!isLowerBetter && userResult >= rank.requiredValue) ||
+      (isLowerBetter && userResult <= rank.requiredValue)
     ) {
       status = 'achieved';
     }
-    return {
-      criteria: r,
-      status,
-    };
+    return { criteria: rank, status };
   });
 
   return {
     movement,
     userResult,
-    weightCategoryLabel,
+    weightCategoryLabel: group?.weightLimitKg ? lookup.groupLabel : undefined,
+    groupId: group?.id,
+    groupLabel: lookup.groupLabel,
+    source: movement.source,
+    available: true,
     currentRank,
     nextRank,
     remainingToNext: Math.max(0, remainingToNext),
     percentToNext,
     allRanks: allRanksWithStatus,
   };
+}
+
+/** Сводка каталога: какие версии дисциплин есть и где не хватает таблиц. */
+export function rankCatalogSummary(): {
+  movements: number;
+  withStandards: number;
+  missingTables: string[];
+} {
+  const missingTables = SPORT_MOVEMENTS.filter(
+    (movement) => getMovementGroups(movement).every((group) => (group.ranks || []).length === 0),
+  ).map((movement) => movement.id);
+  return {
+    movements: SPORT_MOVEMENTS.length,
+    withStandards: SPORT_MOVEMENTS.length - missingTables.length,
+    missingTables,
+  };
+}
+
+/** Найти движение по id или названию (для парсера свободного текста). */
+export function findMovementByText(text: string): SportMovement | null {
+  const normalized = String(text || '').toLowerCase().replace(/ё/g, 'е');
+  if (!normalized) return null;
+  let best: { movement: SportMovement; score: number } | null = null;
+  for (const movement of SPORT_MOVEMENTS) {
+    const exclude = movement.excludeAliases || [];
+    if (exclude.some((alias) => normalized.includes(alias.toLowerCase().replace(/ё/g, 'е')))) continue;
+    const aliases = [movement.name, ...(movement.aliases || [])];
+    for (const alias of aliases) {
+      const needle = alias.toLowerCase().replace(/ё/g, 'е');
+      if (!needle || !normalized.includes(needle)) continue;
+      const score = needle.length + (movement.federation ? 1 : 0);
+      if (!best || score > best.score) best = { movement, score };
+    }
+  }
+  return best?.movement || null;
 }
