@@ -13,7 +13,6 @@ import {
   FlaskConical,
   Pencil,
   RefreshCw,
-  Save,
   Sparkles,
   Target,
 } from 'lucide-react';
@@ -92,7 +91,7 @@ export const LabPlanPreview: React.FC<LabPlanPreviewProps> = ({
         disabled={Boolean(busy)}
         className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700 disabled:opacity-50 transition flex items-center gap-1.5"
       >
-        {busy === 'draft' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+        {busy === 'draft' && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
         Сохранить черновик{single ? '' : 'и'}
       </button>
       <button

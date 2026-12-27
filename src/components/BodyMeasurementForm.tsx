@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarDays, Info, Ruler, Save, Sparkles, X } from 'lucide-react';
+import { CalendarDays, Info, Ruler, Sparkles, X } from 'lucide-react';
 import type { BodyMeasurementEntry, UserProfile } from '../types';
 import {
   BODY_METRIC_FIELDS,
@@ -282,7 +282,6 @@ export const BodyMeasurementForm: React.FC<BodyMeasurementFormProps> = ({
             type="submit"
             className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/20"
           >
-            <Save className="h-3.5 w-3.5" />
             Сохранить замер
           </button>
         </div>

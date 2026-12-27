@@ -183,6 +183,39 @@ check('поиск находит подтягивания с весом', ranksD
 check('поиск находит бег 100 метров', ranksData.findMovementByText('бег 100 метров')?.id === 'run_100m');
 check('поиск находит плавание 50 м', ranksData.findMovementByText('плавание 50')?.id === 'swim_50m');
 
+/* 3.1 Поиск движений для «Нормативов» и ручного ввода */
+const powerliftingMovements = ranksData.SPORT_MOVEMENTS.filter((item) => item.category === 'powerlifting');
+const swimMatches = ranksData.searchRankMovements('плавание 50', ranksData.SPORT_MOVEMENTS);
+check(
+  'живой поиск находит жим лёжа по названию и алиасу',
+  ranksData.searchRankMovements('жим лежа')[0]?.id === 'wrpf_bench_press' &&
+    ranksData.searchRankMovements('bench press')[0]?.id === 'wrpf_bench_press',
+);
+check(
+  'живой поиск учитывает федерацию и несколько слов',
+  ranksData
+    .searchRankMovements('WRPF жим', ranksData.SPORT_MOVEMENTS)
+    .every((item) => item.federation === 'WRPF') &&
+    ranksData.searchRankMovements('WRPF жим', ranksData.SPORT_MOVEMENTS).length >= 2,
+);
+check(
+  'живой поиск находит плавание 50 м и учитывает переданный список направлений',
+  swimMatches.some((item) => item.id === 'swim_50m') &&
+    swimMatches.every((item) => item.category === 'swimming') &&
+    ranksData.searchRankMovements('плавание 50', powerliftingMovements).length === 0,
+  swimMatches.slice(0, 3).map((item) => item.id).join(','),
+);
+check(
+  'у вкладок дисциплин есть человеческие подписи',
+  ranksData.rankCategoryLabel('powerlifting') === 'Пауэрлифтинг' &&
+    ranksData.rankCategoryLabel('streetlifting') === 'Стритлифтинг' &&
+    ranksData.rankCategoryLabel('athletics') === 'Лёгкая атлетика' &&
+    ranksData.rankCategoryLabel('swimming') === 'Плавание' &&
+    ranksData.rankCategoryLabel('steps') === 'Шаги' &&
+    ranksData.rankCategoryLabel('strongman') === 'Силовое многоборье' &&
+    ranksData.RANK_CATEGORY_LABELS.gto === 'ГТО',
+);
+
 /* 4. Автосбор результатов и миграция */
 const testUser = {
   gender: 'male',
@@ -196,7 +229,6 @@ const testUser = {
         movementId: 'bodyweight_pullups',
         value: 22,
         date: '2026-12-22',
-        manualOnly: true,
       },
     },
     goals: [],
@@ -266,8 +298,15 @@ check(
 );
 const pullupsSummary = summaries.find((item) => item.movement.id === 'bodyweight_pullups');
 check(
-  'режим «только вручную» исключает автоподбор из других источников',
-  pullupsSummary?.sources.length === 1 && pullupsSummary.best?.source === 'manual' && pullupsSummary.needsProgressSync === false,
+  'ручной результат без автоподбора остаётся единственным источником',
+  pullupsSummary?.sources.length === 1 && pullupsSummary.best?.source === 'manual' && pullupsSummary.needsProgressSync === true,
+);
+check(
+  'ручной результат всегда смешивается с лучшим автоподбором из других источников',
+  benchSummary?.best?.source === 'workout' &&
+    benchSummary.sources.some((item) => item.source === 'manual') &&
+    benchSummary.sources.some((item) => item.source === 'workout'),
+  benchSummary?.sources.map((item) => item.source).join(','),
 );
 check(
   'pendingManualProgressSync возвращает только ручные результаты к внесению',
@@ -278,7 +317,7 @@ check(
 
 const normalizedState = rankResults.normalizeRankState({
   manualResults: {
-    wrpf_bench_press: { movementId: 'wrpf_bench_press', value: '120,5', date: '2026-12-20T10:00:00' },
+    wrpf_bench_press: { movementId: 'wrpf_bench_press', value: '120,5', date: '2026-12-20T10:00:00', manualOnly: true },
     unknown_movement: { movementId: 'nope', value: 50 },
     zero: { movementId: 'wrpf_squat', value: 0 },
   },
@@ -289,6 +328,10 @@ check(
   normalizedState.manualResults.wrpf_bench_press?.value === 120.5 &&
     !normalizedState.manualResults.unknown_movement &&
     !normalizedState.manualResults.zero,
+);
+check(
+  'поле manualOnly не сохраняется в ручных результатах',
+  !('manualOnly' in (normalizedState.manualResults.wrpf_bench_press || {})),
 );
 check('цель сохраняется в нормализованном состоянии', normalizedState.goals.length === 1 && normalizedState.goals[0].targetValue === 130);
 
@@ -505,6 +548,22 @@ check(
   ),
   questionKeys.join(','),
 );
+check(
+  'наставник задаёт подробные вопросы про график, упражнения, шаг весов, сон и питание',
+  [
+    'work_schedule',
+    'available_weights',
+    'experience_level',
+    'favorite_exercises',
+    'unavailable_exercises',
+    'injuries',
+    'weight_cut',
+    'competition_date',
+    'sleep_quality',
+    'food_preferences',
+  ].every((key) => questionKeys.includes(key)),
+  questionKeys.join(','),
+);
 const answers = {
   training_days_per_week: '4',
   session_minutes: '60',
@@ -529,13 +588,35 @@ check(
   Object.keys(answers).every((key) => !repeated.some((item) => item.key === key)) &&
     repeated.some((item) => item.key === 'goal_priority'),
 );
+const editQuestions = rankMentor.buildMentorQuestions(
+  { user: { ...baseMentorUser, aiMemory: memoryAfter }, movement: mentorMovement },
+  { includeKnown: true },
+);
+check(
+  'для правки ответов анкета возвращает уже известные вопросы',
+  editQuestions.length > repeated.length &&
+    ['training_days_per_week', 'session_minutes', 'training_place', 'equipment'].every((key) =>
+      editQuestions.some((item) => item.key === key),
+    ),
+  `${editQuestions.length} > ${repeated.length}`,
+);
 const swimQuestions = rankMentor.buildMentorQuestions({
   user: baseMentorUser,
   movement: movement('swim_50m'),
 });
+const swimQuestionKeys = swimQuestions.map((item) => item.key);
 check(
   'для плавания наставник спрашивает доступ к бассейну',
-  swimQuestions.some((item) => item.key === 'pool_access'),
+  swimQuestionKeys.includes('pool_access'),
+);
+check(
+  'для плавания и бега не спрашивают шаг блинов и сгонку категории',
+  swimQuestionKeys.includes('sleep_quality') &&
+    !swimQuestionKeys.includes('available_weights') &&
+    !swimQuestionKeys.includes('weight_cut') &&
+    rankMentor
+      .buildMentorQuestions({ user: baseMentorUser, movement: movement('run_100m') })
+      .every((item) => item.key !== 'available_weights' && item.key !== 'weight_cut'),
 );
 check(
   'название движения очищается от федерации и скобок',
@@ -596,6 +677,130 @@ check(
   noDeadlinePlan.weeks.length >= 4 && noDeadlinePlan.provider === 'fallback',
 );
 
+/* 8.1 Шаг весов, правка по комментарию и история ревизий */
+check(
+  'веса округляются до доступного шага 2.5 кг',
+  rankMentor.roundToWeightStep(104.2, 2.5) === 105 &&
+    rankMentor.roundUpToWeightStep(104.2, 2.5) === 105 &&
+    rankMentor.roundToWeightStep(101.2, 2.5) === 100 &&
+    rankMentor.roundUpToWeightStep(101.2, 2.5) === 102.5 &&
+    rankMentor.roundToWeightStep(95, 2.5) === 95,
+);
+check(
+  'выбор шага весов: комментарий, затем прошлый план, затем ответы, затем 2.5 кг',
+  rankMentor.resolveWeightStepKg({ available_weights: 'Шаг 5 кг' }, 'шаг блинов 2.5 кг') === 2.5 &&
+    rankMentor.resolveWeightStepKg({ available_weights: 'Шаг 5 кг' }, 'убери становую', 1.25) === 1.25 &&
+    rankMentor.resolveWeightStepKg({ available_weights: 'Шаг 5 кг' }, 'убери становую') === 5 &&
+    rankMentor.resolveWeightStepKg({}, 'ориентир 104.2 кг') === 2.5 &&
+    rankMentor.resolveWeightStepKg({}, '') === 2.5,
+);
+const defaultStepPlan = rankMentor.buildFallbackRankPlan(
+  {
+    movementId: 'wrpf_bench_press',
+    level: 'cms',
+    targetValue: 104.2,
+    currentValue: 95,
+    targetDate: '2027-02-20',
+    today: '2026-12-26',
+    answers: { training_days_per_week: '4' },
+  },
+  mentorMovement,
+);
+check(
+  'базовый план округляет цель 104.2 кг до шага 2.5 кг',
+  defaultStepPlan.weightStepKg === 2.5 &&
+    defaultStepPlan.summary.includes('105 кг') &&
+    !defaultStepPlan.summary.includes('104.2') &&
+    !defaultStepPlan.feasibility.includes('104.2') &&
+    defaultStepPlan.milestones.every((item) => !item.target.includes('104.2')) &&
+    !JSON.stringify(defaultStepPlan.templates).includes('104.2'),
+  defaultStepPlan.summary,
+);
+const commentedPlan = rankMentor.buildFallbackRankPlan(
+  {
+    movementId: 'wrpf_bench_press',
+    level: 'cms',
+    targetValue: 104.2,
+    currentValue: 95,
+    targetDate: '2027-02-20',
+    today: '2026-12-26',
+    answers: { training_days_per_week: '4', available_weights: 'Шаг 5 кг' },
+    comment: 'Ориентир 104.2 кг при шаге блинов 2.5 кг; меньше дней; убери жим гантелей',
+  },
+  mentorMovement,
+);
+check(
+  'комментарий задаёт шаг весов, сокращает дни и убирает упражнение',
+  commentedPlan.weightStepKg === 2.5 &&
+    commentedPlan.summary.includes('105 кг') &&
+    !commentedPlan.summary.includes('104.2') &&
+    commentedPlan.weeks[0].days.length === 3 &&
+    commentedPlan.weeks.every((week) => week.days.length === 3) &&
+    !JSON.stringify(commentedPlan.weeks).includes('Жим гантелей под углом') &&
+    commentedPlan.revisions?.length === 1 &&
+    commentedPlan.revisions[0].comment.includes('шаге блинов 2.5 кг'),
+  `шаг=${commentedPlan.weightStepKg}; дней=${commentedPlan.weeks[0]?.days.length}; ревизий=${commentedPlan.revisions?.length || 0}`,
+);
+const fiveStepPlan = rankMentor.buildFallbackRankPlan(
+  {
+    movementId: 'wrpf_bench_press',
+    level: 'cms',
+    targetValue: 102,
+    currentValue: 95,
+    targetDate: '2027-02-20',
+    today: '2026-12-26',
+    answers: { training_days_per_week: '4' },
+    comment: 'шаг блинов 5 кг',
+  },
+  mentorMovement,
+);
+const revisedPlan = rankMentor.buildFallbackRankPlan(
+  {
+    movementId: 'wrpf_bench_press',
+    level: 'cms',
+    targetValue: 104.2,
+    currentValue: 95,
+    targetDate: '2027-02-20',
+    today: '2026-12-26',
+    answers: { training_days_per_week: '4' },
+    comment: 'ориентир 104.2 кг, меньше дней',
+    previousPlan: fiveStepPlan,
+  },
+  mentorMovement,
+);
+check(
+  'правка по комментарию сохраняет прошлый шаг весов и историю ревизий',
+  fiveStepPlan.weightStepKg === 5 &&
+    revisedPlan.weightStepKg === 5 &&
+    revisedPlan.summary.includes('105 кг') &&
+    revisedPlan.weeks[0].days.length === 3 &&
+    revisedPlan.revisions?.length === 2 &&
+    revisedPlan.revisions[0].comment === 'шаг блинов 5 кг' &&
+    revisedPlan.revisions[1].comment === 'ориентир 104.2 кг, меньше дней',
+  `шаг=${revisedPlan.weightStepKg}; ревизий=${revisedPlan.revisions?.length || 0}`,
+);
+const revisionPrompt = rankMentor.buildRankPlanPrompt(
+  {
+    movementId: 'wrpf_bench_press',
+    targetValue: 104.2,
+    today: '2026-12-26',
+    answers: { training_days_per_week: '4' },
+    comment: 'ориентир 104.2 кг, меньше дней',
+    previousPlan: fiveStepPlan,
+  },
+  mentorMovement,
+  revisedPlan,
+);
+check(
+  'промпт правки передаёт шаг весов, комментарий и предыдущий план',
+  revisionPrompt.includes('Доступный шаг весов: 5 кг') &&
+    revisionPrompt.includes('Итоговый ориентир цели после округления к шагу: 105 кг') &&
+    revisionPrompt.includes('Комментарий пользователя') &&
+    revisionPrompt.includes('ориентир 104.2 кг') &&
+    revisionPrompt.includes('104.2 при шаге') &&
+    revisionPrompt.includes('Предыдущая версия плана'),
+);
+
 const normalizedPlan = rankMentor.normalizeRankPlan(
   {
     summary: 'План от ИИ',
@@ -627,6 +832,84 @@ check(
   'мусор вместо плана возвращает базовый fallback',
   rankMentor.normalizeRankPlan({}, fallbackPlan, 'deepseek').provider === 'fallback' &&
     rankMentor.normalizeRankPlan(null, fallbackPlan, 'deepseek').id === fallbackPlan.id,
+);
+const garbageWithStep = rankMentor.normalizeRankPlan({}, commentedPlan, 'deepseek');
+check(
+  'fallback из нормализации сохраняет шаг весов и ревизии',
+  garbageWithStep.provider === 'fallback' &&
+    garbageWithStep.weightStepKg === 2.5 &&
+    garbageWithStep.revisions?.length === 1,
+  `шаг=${garbageWithStep.weightStepKg}; ревизий=${garbageWithStep.revisions?.length || 0}`,
+);
+const roundedAiPlan = rankMentor.normalizeRankPlan(
+  {
+    summary: 'Цель 104.2 кг',
+    feasibility: 'Ориентир 101.2 кг',
+    weeklySchedule: ['День 1 — жим 101.2 кг'],
+    weeks: [
+      {
+        week: 1,
+        label: 'Неделя 1 · 104.2 кг',
+        note: 'Пик 101.2 кг',
+        days: [
+          {
+            day: 'День 1',
+            focus: 'Жим 101.2 кг',
+            exercises: [
+              {
+                name: 'Жим лёжа 101.2 кг',
+                sets: 4,
+                reps: '6',
+                percent: 70,
+                note: 'Рабочий 101.2 кг',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    templates: [
+      {
+        title: 'Шаблон 101.2 кг',
+        exercises: [
+          { name: 'Жим лёжа', sets: 4, reps: 6, targetWeight: 104.2, notes: 'Вес 101.2 кг' },
+        ],
+      },
+    ],
+    nutrition: ['Белок к 101.2 кг'],
+    sleep: ['Сон 101.2 кг'],
+    supplements: ['Добавки 101.2 кг'],
+    milestones: [{ week: 4, target: 'Ориентир 101.2 кг' }],
+    warnings: ['Не гнать выше 101.2 кг'],
+  },
+  commentedPlan,
+  'deepseek',
+);
+const roundedExercise = roundedAiPlan.weeks[0]?.days[0]?.exercises[0];
+const roundedTemplateExercise = roundedAiPlan.templates[0]?.exercises[0];
+check(
+  'ответ ИИ с весами округляется до шага и сохраняет ревизии и ответы',
+  roundedAiPlan.provider === 'deepseek' &&
+    roundedAiPlan.weightStepKg === 2.5 &&
+    roundedAiPlan.summary === 'Цель 105 кг' &&
+    roundedAiPlan.feasibility === 'Ориентир 100 кг' &&
+    roundedAiPlan.weeklySchedule[0] === 'День 1 — жим 100 кг' &&
+    roundedAiPlan.weeks[0]?.label === 'Неделя 1 · 105 кг' &&
+    roundedAiPlan.weeks[0]?.note === 'Пик 100 кг' &&
+    roundedAiPlan.weeks[0]?.days[0]?.focus === 'Жим 100 кг' &&
+    roundedExercise?.name === 'Жим лёжа 100 кг' &&
+    roundedExercise?.note === 'Рабочий 100 кг' &&
+    roundedAiPlan.templates[0]?.title === 'Шаблон 100 кг' &&
+    roundedTemplateExercise?.targetWeight === 105 &&
+    roundedTemplateExercise?.notes === 'Вес 100 кг' &&
+    roundedAiPlan.milestones[0]?.target === 'Ориентир 100 кг' &&
+    roundedAiPlan.warnings[0] === 'Не гнать выше 100 кг' &&
+    roundedAiPlan.nutrition[0] === 'Белок к 100 кг' &&
+    roundedAiPlan.sleep[0] === 'Сон 100 кг' &&
+    roundedAiPlan.supplements[0] === 'Добавки 100 кг' &&
+    roundedAiPlan.answers?.training_days_per_week === '4' &&
+    roundedAiPlan.revisions?.length === 1,
+  `${roundedAiPlan.summary}; вес шаблона=${roundedTemplateExercise?.targetWeight}`,
 );
 
 /* 9. План в шаблоны и цикл */

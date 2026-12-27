@@ -10,6 +10,7 @@ import type {
   RankLevel,
   RankPlanDay,
   RankPlanExercise,
+  RankPlanRevision,
   RankPlanTemplate,
   RankPlanWeek,
   SportMovement,
@@ -46,21 +47,36 @@ export interface RankPlanRequest {
   unit?: string;
   answers?: Record<string, string>;
   today?: string;
+  /** Комментарий пользователя к предыдущему плану: что поправить. */
+  comment?: string;
+  /** Предыдущая версия плана для правки по комментарию. */
+  previousPlan?: RankGoalPlan;
 }
 
 const QUESTION_ORDER = [
   'training_days_per_week',
   'session_minutes',
-  'goal_priority',
+  'work_schedule',
   'deadline',
+  'goal_priority',
   'training_place',
   'equipment',
+  'available_weights',
+  'experience_level',
   'favorite_exercises',
   'unavailable_exercises',
-  'protein_readiness',
+  'injuries',
+  'weight_cut',
+  'competition_date',
+  'sleep_quality',
   'sleep_readiness',
+  'protein_readiness',
+  'food_preferences',
   'supplements',
 ];
+
+const WEIGHT_CLASS_CATEGORIES = new Set(['powerlifting', 'streetlifting', 'strongman']);
+const NO_WEIGHT_STEP_CATEGORIES = new Set(['athletics', 'swimming', 'steps']);
 
 const QUESTION_META: Record<string, { question: string; placeholder?: string; options?: string[] }> = {
   training_days_per_week: {
@@ -72,6 +88,10 @@ const QUESTION_META: Record<string, { question: string; placeholder?: string; op
     question: 'Сколько минут обычно есть на одну тренировку?',
     placeholder: 'Например: 60',
     options: ['30', '45', '60', '90'],
+  },
+  work_schedule: {
+    question: 'Когда удобно тренироваться и как это совмещается с работой или учёбой?',
+    placeholder: 'Например: пн/ср/пт после 19:00, выходные утром',
   },
   goal_priority: {
     question: 'Если цели начнут конкурировать, что важнее?',
@@ -92,6 +112,16 @@ const QUESTION_META: Record<string, { question: string; placeholder?: string; op
     question: 'Какое оборудование доступно?',
     placeholder: 'Например: штанга, стойки, турник',
   },
+  available_weights: {
+    question: 'Какой шаг блинов и гантелей доступен? (важно для весов в плане)',
+    placeholder: 'Например: шаг 2.5 кг, есть 1.25 кг',
+    options: ['Шаг 2.5 кг', 'Шаг 1.25 кг', 'Шаг 5 кг', 'Только гантели'],
+  },
+  experience_level: {
+    question: 'Какой опыт в тренировках и базовых движениях?',
+    placeholder: 'Например: 2 года, уверенно',
+    options: ['Новичок', 'До 1 года', '1–3 года', 'Больше 3 лет'],
+  },
   favorite_exercises: {
     question: 'Какие упражнения любишь и хочешь видеть в плане?',
     placeholder: 'Например: присед, подтягивания',
@@ -100,15 +130,37 @@ const QUESTION_META: Record<string, { question: string; placeholder?: string; op
     question: 'Что нельзя делать или чего лучше избегать?',
     placeholder: 'Например: становая из-за спины',
   },
-  protein_readiness: {
-    question: 'Готов добавить больше белка в рацион?',
-    placeholder: 'Да, частично или нет',
-    options: ['Да, готов', 'Частично', 'Нет, не готов'],
+  injuries: {
+    question: 'Есть ли травмы или ограничения, которые надо учесть в плане?',
+    placeholder: 'Например: нет или беспокоит плечо',
+  },
+  weight_cut: {
+    question: 'Планируешь ли менять весовую категорию (сгонка или набор)?',
+    placeholder: 'Например: нет, остаюсь в своей категории',
+    options: ['Нет, остаюсь в категории', 'Да, сгонка веса', 'Да, набор веса'],
+  },
+  competition_date: {
+    question: 'Планируешь ли старт или соревнования? Когда?',
+    placeholder: 'Например: в марте или пока без старта',
+    options: ['Пока без старта', 'Через 2–3 месяца', 'Через полгода'],
+  },
+  sleep_quality: {
+    question: 'Сколько часов спишь и насколько качественный сон?',
+    placeholder: 'Например: 6–7 часов, просыпаюсь разбитым',
   },
   sleep_readiness: {
     question: 'Готов поработать над режимом сна?',
     placeholder: 'Да, частично или нет',
     options: ['Да, готов', 'Частично', 'Нет, не готов'],
+  },
+  protein_readiness: {
+    question: 'Готов добавить больше белка в рацион?',
+    placeholder: 'Да, частично или нет',
+    options: ['Да, готов', 'Частично', 'Нет, не готов'],
+  },
+  food_preferences: {
+    question: 'Есть ли предпочтения или ограничения в еде? Что реально готов есть?',
+    placeholder: 'Например: не люблю рыбу, готовлю дома',
   },
   supplements: {
     question: 'Какие добавки уже принимаешь?',
@@ -133,8 +185,126 @@ function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
-function round2_5(value: number): number {
-  return Math.round(value / 2.5) * 2.5;
+const DEFAULT_WEIGHT_STEP_KG = 2.5;
+
+function normalizeStepValue(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/** Округление веса до доступного шага (например, 104.2 → 105 при шаге 2.5 кг). */
+export function roundToWeightStep(value: number, stepKg = DEFAULT_WEIGHT_STEP_KG): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const step = Number.isFinite(stepKg) && stepKg > 0 ? stepKg : DEFAULT_WEIGHT_STEP_KG;
+  return normalizeStepValue(Math.round(value / step) * step);
+}
+
+/** Округление цели вверх до шага, чтобы план не оказался ниже норматива. */
+export function roundUpToWeightStep(value: number, stepKg = DEFAULT_WEIGHT_STEP_KG): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const step = Number.isFinite(stepKg) && stepKg > 0 ? stepKg : DEFAULT_WEIGHT_STEP_KG;
+  return normalizeStepValue(Math.ceil(value / step - 1e-9) * step);
+}
+
+function parseStepFromText(text: unknown, allowBareKg = true): number | null {
+  const normalized = String(text || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/,/g, '.');
+  if (!normalized.trim()) return null;
+  const valid = (raw: string | undefined): number | null => {
+    if (!raw) return null;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0.25 || value > 20) return null;
+    return normalizeStepValue(value);
+  };
+  const direct = normalized.match(/(?:шаг|блин\w*|гантел\w*)[^\d]{0,18}(\d+(?:\.\d+)?)/);
+  if (direct) {
+    const prefix = normalized.slice(Math.max(0, (direct.index || 0) - 18), direct.index || 0);
+    const value = valid(direct[1]);
+    if (value && !/(нет|без|не\s+бывает)/i.test(prefix)) return value;
+  }
+  const after = normalized.match(/(\d+(?:\.\d+)?)\s*(?:кг|kg)?\s*(?:шаг|блин\w*)/);
+  if (after) {
+    const value = valid(after[1]);
+    if (value) return value;
+  }
+  const only = normalized.match(
+    /(?:только|лишь|максимум|минимум|доступн\w*|есть)[^\d]{0,20}(\d+(?:\.\d+)?)\s*(?:кг|kg)/,
+  );
+  if (only) {
+    const value = valid(only[1]);
+    if (value) return value;
+  }
+  const blinRe = /блин\w*[^\d]{0,18}(\d+(?:\.\d+)?)/g;
+  let blinMatch: RegExpExecArray | null;
+  while ((blinMatch = blinRe.exec(normalized))) {
+    const prefix = normalized.slice(Math.max(0, blinMatch.index - 14), blinMatch.index);
+    if (/(нет|без|не\s+бывает)/i.test(prefix)) continue;
+    const value = valid(blinMatch[1]);
+    if (value) return value;
+  }
+  if (allowBareKg) {
+    const bareRe = /(\d+(?:\.\d+)?)\s*(?:кг|kg)(?![а-яёa-z])/gi;
+    let bare: RegExpExecArray | null;
+    while ((bare = bareRe.exec(normalized))) {
+      const value = valid(bare[1]);
+      if (value) return value;
+    }
+  }
+  return null;
+}
+
+/**
+ * Шаг весов: явный комментарий важнее прошлого плана, прошлый план важнее
+ * ответа анкеты, по умолчанию 2.5 кг.
+ */
+export function resolveWeightStepKg(
+  answers?: Record<string, string>,
+  comment?: string,
+  previousStep?: number,
+): number {
+  const fromComment = parseStepFromText(comment || '');
+  if (fromComment) return fromComment;
+  if (Number.isFinite(previousStep) && Number(previousStep) >= 0.25 && Number(previousStep) <= 20) {
+    return normalizeStepValue(Number(previousStep));
+  }
+  const cleaned = sanitizeAnswers(answers);
+  const fromAnswer = parseStepFromText(cleaned.available_weights || '');
+  if (fromAnswer) return fromAnswer;
+  return DEFAULT_WEIGHT_STEP_KG;
+}
+
+/** Округляет все значения «число кг» в тексте плана до шага весов. */
+function roundWeightsInText(text: string, stepKg?: number): string {
+  const raw = cleanText(text, 1200);
+  if (!raw || !stepKg || stepKg <= 0) return raw;
+  return raw.replace(/(-?\d+(?:[.,]\d+)?)\s*(кг|kg)(?![а-яёa-z])/gi, (match, numText) => {
+    const value = Number(String(numText).replace(',', '.'));
+    if (!Number.isFinite(value) || value <= 0) return match;
+    return `${roundToWeightStep(value, stepKg)} кг`;
+  });
+}
+
+function parseExcludedExerciseWords(comment?: string): string[] {
+  const text = cleanText(comment, 1000).toLowerCase().replace(/ё/g, 'е');
+  if (!text) return [];
+  const words: string[] = [];
+  const re = /(?:убери|убрать|исключи|исключить|не\s+делай|не\s+делать|без)\s+([а-яa-z][а-яa-z0-9\- ]{2,40})/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text))) {
+    const phrase = match[1].split(/[,.;]/)[0].trim();
+    if (!phrase || /^(срока|спешки|проблем|веса|блин|гантел|доп)/.test(phrase)) continue;
+    if (!words.includes(phrase)) words.push(phrase);
+  }
+  return words.slice(0, 3);
+}
+
+function isExcludedExercise(name: string, words: string[]): boolean {
+  if (words.length === 0) return false;
+  const normalized = String(name || '').toLowerCase().replace(/ё/g, 'е');
+  return words.some(
+    (word) => normalized.includes(word) || (normalized.length > 3 && word.includes(normalized)),
+  );
 }
 
 /** Факты из памяти и данных приложения: их не спрашиваем повторно. */
@@ -152,6 +322,9 @@ export function inferKnownFacts(input: MentorContextInput): Record<string, strin
   }
   if (!facts.unavailable_exercises && user?.injuriesAndLimitations?.trim()) {
     facts.unavailable_exercises = cleanText(user.injuriesAndLimitations, 200);
+  }
+  if (!facts.injuries && user?.injuriesAndLimitations?.trim()) {
+    facts.injuries = cleanText(user.injuriesAndLimitations, 200);
   }
   if (!facts.deadline && input.goal?.targetDate) {
     facts.deadline = input.goal.targetDate;
@@ -188,15 +361,29 @@ export function inferKnownFacts(input: MentorContextInput): Record<string, strin
 }
 
 /** Вопросы только по тем фактам, которых ещё нет в приложении и памяти. */
-export function buildMentorQuestions(input: MentorContextInput): MentorQuestion[] {
+export function buildMentorQuestions(
+  input: MentorContextInput,
+  options: { includeKnown?: boolean } = {},
+): MentorQuestion[] {
   const facts = inferKnownFacts(input);
   const defs = new Map(AI_MEMORY_FIELDS.map((field) => [field.key, field]));
-  const keys = [...QUESTION_ORDER];
-  if (input.movement?.category === 'swimming' && !keys.includes('pool_access')) {
-    keys.splice(keys.indexOf('supplements'), 0, 'pool_access');
+  const category = input.movement?.category;
+  const keys = QUESTION_ORDER.filter((key) => {
+    if (key === 'weight_cut') return category ? WEIGHT_CLASS_CATEGORIES.has(category) : true;
+    if (key === 'competition_date') {
+      return category ? !['steps', 'gto', 'fitness'].includes(category) : true;
+    }
+    if (key === 'available_weights') {
+      return category ? !NO_WEIGHT_STEP_CATEGORIES.has(category) : true;
+    }
+    return true;
+  });
+  if (category === 'swimming' && !keys.includes('pool_access')) {
+    const index = keys.indexOf('sleep_quality');
+    keys.splice(index >= 0 ? index : keys.length, 0, 'pool_access');
   }
   return keys
-    .filter((key) => !facts[key])
+    .filter((key) => options.includeKnown || !facts[key])
     .map((key) => {
       const def = defs.get(key);
       const meta = QUESTION_META[key];
@@ -524,16 +711,31 @@ export function buildFallbackRankPlan(request: RankPlanRequest, movement: SportM
   const today = request.today || localDayKey();
   const kind = planKindFor(movement);
   const answers = sanitizeAnswers(request.answers);
-  const target = Math.max(0, Number(request.targetValue) || 0);
-  const current = Math.max(0, Number(request.currentValue) || 0);
+  const comment = cleanText(request.comment, 600);
+  const previousPlan =
+    request.previousPlan && typeof request.previousPlan === 'object' ? request.previousPlan : undefined;
+  const stepKg = resolveWeightStepKg(answers, comment, previousPlan?.weightStepKg);
+  const isWeightKind = kind === 'strength';
+  const rawTarget = Math.max(0, Number(request.targetValue) || 0);
+  const target = isWeightKind && rawTarget > 0 ? roundUpToWeightStep(rawTarget, stepKg) : rawTarget;
+  const rawCurrent = Math.max(0, Number(request.currentValue) || 0);
+  const current = isWeightKind && rawCurrent > 0 ? roundToWeightStep(rawCurrent, stepKg) : rawCurrent;
   const unit = cleanText(request.unit || movement.unit, 20) || movement.unit;
   const mainName = cleanMovementName(movement);
   const higherBetter = kind !== 'run' && kind !== 'swim' && kind !== 'time';
-  const daysPerWeek = parseLeadingNumber(answers.training_days_per_week, 3, 2, 6);
-  const { weeks: weeksCount, note: deadlineNote } = buildWeeksCount(request, today);
+  let daysPerWeek = parseLeadingNumber(answers.training_days_per_week, 3, 2, 6);
+  if (/меньше\s+(?:дн|тренир)|пореже|реже/i.test(comment)) daysPerWeek = Math.max(2, daysPerWeek - 1);
+  else if (/больше\s+(?:дн|тренир)|почаще|чаще/i.test(comment)) daysPerWeek = Math.min(6, daysPerWeek + 1);
+  const { weeks: rawWeeksCount, note: deadlineNote } = buildWeeksCount(request, today);
+  const weeksCount =
+    /короче|быстрее|меньше\s+недел|сократ/i.test(comment) && rawWeeksCount > 3
+      ? Math.max(3, rawWeeksCount - 2)
+      : rawWeeksCount;
   const reference = current > 0 ? current : target;
   const home = isHomeStyle(answers);
-  const accessories = accessoriesFor(mainName, home);
+  const excludedWords = parseExcludedExerciseWords(comment);
+  let accessories = accessoriesFor(mainName, home).filter((name) => !isExcludedExercise(name, excludedWords));
+  if (accessories.length === 0) accessories = ['Планка', 'Растяжка'];
   const slots = buildDaySlots(kind, daysPerWeek);
   const levelLabel = rankLevelTitle(request.level);
 
@@ -601,7 +803,7 @@ export function buildFallbackRankPlan(request: RankPlanRequest, movement: SportM
       exercises: day.exercises.map((exercise) => {
         const targetWeight =
           exercise.percent && reference > 0 && kind === 'strength'
-            ? round2_5((reference * exercise.percent) / 100)
+            ? roundToWeightStep((reference * exercise.percent) / 100, stepKg)
             : undefined;
         const notes = [
           exercise.note,
@@ -615,7 +817,7 @@ export function buildFallbackRankPlan(request: RankPlanRequest, movement: SportM
           reps: parseRepsNumber(exercise.reps, 1),
           ...(targetWeight ? { targetWeight } : {}),
           restMinutes: exercise.percent ? 2 : 1.5,
-          ...(notes ? { notes } : {}),
+          ...(notes ? { notes: roundWeightsInText(notes, stepKg) } : {}),
         };
       }),
     };
@@ -635,7 +837,9 @@ export function buildFallbackRankPlan(request: RankPlanRequest, movement: SportM
       const progressValue = higherBetter
         ? current + (target - current) * fraction
         : current - (current - target) * fraction;
-      const formatted = formatPlanValue(kind, progressValue);
+      const steppedValue =
+        isWeightKind && weekNumber !== weeksCount ? roundToWeightStep(progressValue, stepKg) : progressValue;
+      const formatted = formatPlanValue(kind, steppedValue);
       return {
         week: weekNumber,
         target:
@@ -716,25 +920,56 @@ export function buildFallbackRankPlan(request: RankPlanRequest, movement: SportM
   if (movement.source && movement.source.verified === false) {
     warnings.push('Нормативы в приложении требуют сверки с официальной таблицей федерации; цель по значению могла быть рассчитана по встроенной редакции.');
   }
+  if (isWeightKind) {
+    warnings.push(`Шаг доступных весов ${stepKg} кг: ориентиры и веса в плане округлены до этого шага.`);
+  }
+  if (comment) {
+    warnings.push(`План исправлен по комментарию: «${comment.slice(0, 200)}».`);
+  }
+  if (excludedWords.length > 0) {
+    warnings.push(`Из подсобных упражнений исключено по комментарию: ${excludedWords.join(', ')}.`);
+  }
 
   const levelTitle = rankLevelTitle(request.level);
-  const summary = `${mainName} — цель «${levelTitle}»: ${formatPlanValue(kind, target)}${request.targetDate ? ` к ${request.targetDate.slice(0, 10)}` : ''}. План на ${weeksCount} нед., ${daysPerWeek} тренировок в неделю.`;
+  const baseSummary = `${mainName} — цель «${levelTitle}»: ${formatPlanValue(kind, target)}${request.targetDate ? ` к ${request.targetDate.slice(0, 10)}` : ''}. План на ${weeksCount} нед., ${daysPerWeek} тренировок в неделю.`;
+  const summary = roundWeightsInText(
+    comment ? `${baseSummary} Правка по комментарию: «${comment.slice(0, 140)}».` : baseSummary,
+    stepKg,
+  );
+  const previousRevisions: RankPlanRevision[] = Array.isArray(previousPlan?.revisions)
+    ? previousPlan!.revisions!
+        .filter((item) => item && typeof item === 'object' && typeof item.comment === 'string')
+        .map((item) => ({
+          at: typeof item.at === 'string' && item.at ? item.at : new Date().toISOString(),
+          comment: cleanText(item.comment, 600),
+          ...(item.summary ? { summary: cleanText(item.summary, 300) } : {}),
+          ...(item.provider ? { provider: cleanText(item.provider, 40) } : {}),
+        }))
+        .slice(-12)
+    : [];
+  const revisions = previousRevisions.slice();
+  if (comment) {
+    revisions.push({ at: new Date().toISOString(), comment, summary: summary.slice(0, 300), provider: 'fallback' });
+    if (revisions.length > 12) revisions.splice(0, revisions.length - 12);
+  }
 
   return {
     id: `rankplan_${movement.id}_${Date.now()}`,
     createdAt: new Date().toISOString(),
     provider: 'fallback',
     summary,
-    feasibility,
+    feasibility: roundWeightsInText(feasibility, stepKg),
     weeklySchedule,
     weeks,
     templates,
     nutrition,
     sleep,
     supplements,
-    milestones,
+    milestones: milestones.map((item) => ({ ...item, target: roundWeightsInText(item.target, stepKg) })),
     warnings,
     answers,
+    weightStepKg: stepKg,
+    ...(revisions.length > 0 ? { revisions } : {}),
   };
 }
 
@@ -751,7 +986,9 @@ export const RANK_PLAN_SYSTEM_PROMPT = `Ты — ИИ-наставник GetFit 
 2. Если каких-то данных нет — прямо напиши это в warnings и не подставляй выдуманные значения.
 3. Не обещай гарантированный результат и не давай медицинских диагнозов.
 4. Уважай ограничения и травмы пользователя, его дни и минуты тренировок, доступное оборудование.
-5. Верни СТРОГО валидный JSON без markdown и комментариев по схеме:
+5. Все веса и ориентиры в кг округляй до доступного шага весов (по умолчанию 2.5 кг или шаг из ответов/комментария). Не оставляй значения вроде 104.2 кг при шаге 2.5 кг — используй ближайшее кратное (например, 105 кг).
+6. Если передан комментарий к предыдущему плану — исправь именно то, что просит пользователь, сохранив остальную структуру и не выдумывая новые нормативы. Верни полный исправленный план по той же схеме.
+7. Верни СТРОГО валидный JSON без markdown и комментариев по схеме:
 {
   "summary": "краткое описание плана",
   "feasibility": "честная оценка темпа и срока",
@@ -796,6 +1033,11 @@ export function buildRankPlanPrompt(
   fallback: RankGoalPlan,
 ): string {
   const answers = sanitizeAnswers(request.answers);
+  const stepKg = fallback.weightStepKg || resolveWeightStepKg(answers, request.comment);
+  const rawGoal = Number(request.targetValue) || 0;
+  const isWeightGoal = !movement.valueKind || movement.valueKind === 'weight';
+  const roundedGoalKg =
+    isWeightGoal && rawGoal > 0 ? roundUpToWeightStep(rawGoal, stepKg) : rawGoal;
   const lines = [
     'Данные цели (используй только эти числа):',
     `- Движение: ${movement.name} (id: ${movement.id}, федерация: ${movement.federation || 'не указана'})`,
@@ -803,6 +1045,12 @@ export function buildRankPlanPrompt(
     `- Тип результата: ${movement.valueKind || 'weight'}`,
     `- Целевой уровень: ${rankLevelTitle(request.level)}`,
     `- Целевое значение: ${request.targetValue}`,
+    `- Доступный шаг весов: ${stepKg} кг (все веса и ориентиры в кг должны быть кратны ему)`,
+    ...(isWeightGoal && roundedGoalKg > 0
+      ? [
+          `- Итоговый ориентир цели после округления к шагу: ${roundedGoalKg} кг. Это финальная цель плана — не заменяй её меньшим числом; промежуточные контрольные точки могут быть ниже.`,
+        ]
+      : []),
     `- Текущий результат пользователя: ${request.currentValue && request.currentValue > 0 ? request.currentValue : 'не указан'}`,
     `- Текущий разряд: ${request.currentTitle || 'не указан'}`,
     `- Срок: ${request.targetDate || 'не указан'}`,
@@ -816,9 +1064,43 @@ export function buildRankPlanPrompt(
     'Рассчитанные ориентиры (можно использовать как опору, не противоречь им):',
     `- Длина плана: ${fallback.weeks?.length || 0} нед.`,
     `- Оценка: ${fallback.feasibility || '—'}`,
-    '',
-    'Составь план по схеме из системной инструкции. Все числа в плане должны быть либо из этих данных, либо простым расчётом от них (например, процент от текущего максимума). Не выдумывай новых нормативов.',
+    `- Контрольные точки: ${(fallback.milestones || []).map((item) => item.target).join('; ') || '—'}`,
   ];
+  if (request.comment && request.comment.trim()) {
+    lines.push(
+      '',
+      'Комментарий пользователя к предыдущему плану (обязательно исправь план по нему):',
+      `"""${cleanText(request.comment, 600)}"""`,
+      `Если в комментарии упомянут вес или ориентир в кг, округляй его к ближайшему кратному шага ${stepKg} кг математически (например, 104.2 при шаге 2.5 → 105, а не вниз), не уменьшай финальную цель.`,
+    );
+    if (request.previousPlan) {
+      const previous = request.previousPlan;
+      lines.push(
+        'Предыдущая версия плана (кратко):',
+        JSON.stringify({
+          summary: cleanText(previous.summary, 400),
+          feasibility: cleanText(previous.feasibility, 400),
+          weightStepKg: previous.weightStepKg,
+          weeklySchedule: (previous.weeklySchedule || []).slice(0, 8).map((item) => cleanText(item, 200)),
+          weeksCount: previous.weeks?.length || 0,
+          milestones: (previous.milestones || []).slice(0, 12),
+          templates: (previous.templates || []).slice(0, 8).map((template) => ({
+            title: cleanText(template.title, 120),
+            exercises: (template.exercises || []).slice(0, 12).map((exercise) => ({
+              name: cleanText(exercise.name, 100),
+              sets: exercise.sets,
+              reps: exercise.reps,
+              targetWeight: exercise.targetWeight,
+            })),
+          })),
+        }).slice(0, 6000),
+      );
+    }
+  }
+  lines.push(
+    '',
+    `Составь план по схеме из системной инструкции. Все числа в плане должны быть либо из этих данных, либо простым расчётом от них (например, процент от текущего максимума), а веса в кг — кратны шагу ${stepKg} кг. Не выдумывай новых нормативов.`,
+  );
   return lines.join('\n');
 }
 
@@ -834,7 +1116,7 @@ function cleanStringList(value: unknown, maxItems: number, maxLen: number): stri
     .slice(0, maxItems);
 }
 
-function parseWeeks(raw: unknown): RankPlanWeek[] {
+function parseWeeks(raw: unknown, stepKg: number): RankPlanWeek[] {
   if (!Array.isArray(raw)) return [];
   const result: RankPlanWeek[] = [];
   raw.slice(0, 16).forEach((weekRaw, weekIndex) => {
@@ -850,7 +1132,7 @@ function parseWeeks(raw: unknown): RankPlanWeek[] {
       exercisesRaw.slice(0, 10).forEach((exRaw) => {
         if (!exRaw || typeof exRaw !== 'object') return;
         const ex = exRaw as Record<string, any>;
-        const name = cleanStr(ex.name, 100);
+        const name = roundWeightsInText(cleanStr(ex.name, 100), stepKg).slice(0, 100);
         if (!name) return;
         const setsNum = Number(ex.sets);
         const percentNum = Number(ex.percent);
@@ -859,7 +1141,7 @@ function parseWeeks(raw: unknown): RankPlanWeek[] {
         const reps = cleanStr(ex.reps, 24);
         if (reps) exercise.reps = reps;
         if (Number.isFinite(percentNum)) exercise.percent = clamp(round1(percentNum), 30, 110);
-        const note = cleanStr(ex.note, 200);
+        const note = roundWeightsInText(cleanStr(ex.note, 200), stepKg).slice(0, 200);
         if (note) exercise.note = note;
         exercises.push(exercise);
       });
@@ -868,7 +1150,7 @@ function parseWeeks(raw: unknown): RankPlanWeek[] {
         day: cleanStr(dayValue.day, 40) || `День ${dayIndex + 1}`,
         exercises,
       };
-      const focus = cleanStr(dayValue.focus, 120);
+      const focus = roundWeightsInText(cleanStr(dayValue.focus, 120), stepKg).slice(0, 120);
       if (focus) day.focus = focus;
       days.push(day);
     });
@@ -876,17 +1158,18 @@ function parseWeeks(raw: unknown): RankPlanWeek[] {
     const weekNumber = Number(value.week);
     const week: RankPlanWeek = {
       week: Number.isFinite(weekNumber) ? Math.max(1, Math.round(weekNumber)) : weekIndex + 1,
-      label: cleanStr(value.label, 80) || `Неделя ${weekIndex + 1}`,
+      label:
+        roundWeightsInText(cleanStr(value.label, 80), stepKg).slice(0, 80) || `Неделя ${weekIndex + 1}`,
       days,
     };
-    const note = cleanStr(value.note, 240);
+    const note = roundWeightsInText(cleanStr(value.note, 240), stepKg).slice(0, 240);
     if (note) week.note = note;
     result.push(week);
   });
   return result;
 }
 
-function parseTemplates(raw: unknown): RankPlanTemplate[] {
+function parseTemplates(raw: unknown, stepKg: number): RankPlanTemplate[] {
   if (!Array.isArray(raw)) return [];
   const result: RankPlanTemplate[] = [];
   raw.slice(0, 8).forEach((templateRaw, index) => {
@@ -897,7 +1180,7 @@ function parseTemplates(raw: unknown): RankPlanTemplate[] {
     exercisesRaw.slice(0, 12).forEach((exRaw) => {
       if (!exRaw || typeof exRaw !== 'object') return;
       const ex = exRaw as Record<string, any>;
-      const name = cleanStr(ex.name, 100);
+      const name = roundWeightsInText(cleanStr(ex.name, 100), stepKg).slice(0, 100);
       if (!name) return;
       const setsNum = Number(ex.sets);
       const repsNum = Number(ex.reps);
@@ -908,15 +1191,19 @@ function parseTemplates(raw: unknown): RankPlanTemplate[] {
         sets: Number.isFinite(setsNum) ? clamp(Math.round(setsNum), 1, 20) : 3,
         reps: Number.isFinite(repsNum) ? clamp(Math.round(repsNum), 1, 200) : 8,
       };
-      if (Number.isFinite(weightNum) && weightNum > 0) item.targetWeight = clamp(Math.round(weightNum * 10) / 10, 0.5, 2000);
+      if (Number.isFinite(weightNum) && weightNum > 0) {
+        item.targetWeight = clamp(roundToWeightStep(weightNum, stepKg), 0.5, 2000);
+      }
       if (Number.isFinite(restNum) && restNum > 0) item.restMinutes = clamp(Math.round(restNum * 2) / 2, 0.5, 15);
-      const notes = cleanStr(ex.notes, 240);
+      const notes = roundWeightsInText(cleanStr(ex.notes, 240), stepKg).slice(0, 240);
       if (notes) item.notes = notes;
       exercises.push(item);
     });
     if (exercises.length === 0) return;
     const template: RankPlanTemplate = {
-      title: cleanStr(value.title, 120) || `Тренировка ${index + 1}`,
+      title:
+        roundWeightsInText(cleanStr(value.title, 120), stepKg).slice(0, 120) ||
+        `Тренировка ${index + 1}`,
       exercises,
     };
     const day = cleanStr(value.scheduledDay, 40);
@@ -928,13 +1215,13 @@ function parseTemplates(raw: unknown): RankPlanTemplate[] {
   return result;
 }
 
-function parseMilestones(raw: unknown): Array<{ week?: number; target: string }> {
+function parseMilestones(raw: unknown, stepKg: number): Array<{ week?: number; target: string }> {
   if (!Array.isArray(raw)) return [];
   const result: Array<{ week?: number; target: string }> = [];
   raw.slice(0, 12).forEach((item) => {
     if (!item || typeof item !== 'object') return;
     const value = item as Record<string, any>;
-    const target = cleanStr(value.target, 200);
+    const target = roundWeightsInText(cleanStr(value.target, 200), stepKg).slice(0, 200);
     if (!target) return;
     const weekNum = Number(value.week);
     const entry: { week?: number; target: string } = { target };
@@ -946,33 +1233,41 @@ function parseMilestones(raw: unknown): Array<{ week?: number; target: string }>
 
 /**
  * Проверка и нормализация ответа ИИ. Всё, что не прошло проверку,
- * заменяется детерминированным базовым планом.
+ * заменяется детерминированным базовым планом; веса округляются до шага.
  */
 export function normalizeRankPlan(
   raw: unknown,
   fallback: RankGoalPlan,
   provider: string,
 ): RankGoalPlan {
-  if (!raw || typeof raw !== 'object') return fallback;
+  const stepKg =
+    Number.isFinite(Number(fallback.weightStepKg)) && Number(fallback.weightStepKg) > 0
+      ? Number(fallback.weightStepKg)
+      : DEFAULT_WEIGHT_STEP_KG;
+  if (!raw || typeof raw !== 'object') return { ...fallback, weightStepKg: stepKg };
   const value = raw as Record<string, any>;
   const summary = cleanStr(value.summary, 600);
-  const weeks = parseWeeks(value.weeks);
-  if (!summary && weeks.length === 0) return fallback;
+  const weeks = parseWeeks(value.weeks, stepKg);
+  if (!summary && weeks.length === 0) {
+    return { ...fallback, weightStepKg: stepKg };
+  }
 
-  const weeklySchedule = cleanStringList(value.weeklySchedule, 10, 240);
-  const nutrition = cleanStringList(value.nutrition, 8, 260);
-  const sleep = cleanStringList(value.sleep, 8, 260);
-  const supplements = cleanStringList(value.supplements, 8, 260);
-  const warnings = cleanStringList(value.warnings, 8, 300);
-  const templates = parseTemplates(value.templates);
-  const milestones = parseMilestones(value.milestones);
+  const roundedList = (rawList: string[]) =>
+    rawList.map((line) => roundWeightsInText(line, stepKg).slice(0, 300));
+  const weeklySchedule = roundedList(cleanStringList(value.weeklySchedule, 10, 240));
+  const nutrition = roundedList(cleanStringList(value.nutrition, 8, 260));
+  const sleep = roundedList(cleanStringList(value.sleep, 8, 260));
+  const supplements = roundedList(cleanStringList(value.supplements, 8, 260));
+  const warnings = roundedList(cleanStringList(value.warnings, 8, 300));
+  const templates = parseTemplates(value.templates, stepKg);
+  const milestones = parseMilestones(value.milestones, stepKg);
 
   return {
     id: fallback.id,
     createdAt: fallback.createdAt,
     provider: provider || 'ai',
-    summary: summary || fallback.summary,
-    feasibility: cleanStr(value.feasibility, 600) || fallback.feasibility,
+    summary: roundWeightsInText(summary || fallback.summary, stepKg).slice(0, 600),
+    feasibility: roundWeightsInText(cleanStr(value.feasibility, 600) || fallback.feasibility || '', stepKg).slice(0, 600),
     weeklySchedule: weeklySchedule.length ? weeklySchedule : fallback.weeklySchedule,
     weeks: weeks.length ? weeks : fallback.weeks,
     templates: templates.length ? templates : fallback.templates,
@@ -982,5 +1277,7 @@ export function normalizeRankPlan(
     milestones: milestones.length ? milestones : fallback.milestones,
     warnings: warnings.length ? warnings : fallback.warnings,
     answers: fallback.answers,
+    weightStepKg: stepKg,
+    ...(fallback.revisions && fallback.revisions.length > 0 ? { revisions: fallback.revisions } : {}),
   };
 }

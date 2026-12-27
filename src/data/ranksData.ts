@@ -1405,3 +1405,75 @@ export function findMovementByText(text: string): SportMovement | null {
   }
   return best?.movement || null;
 }
+
+/** Человеческие названия вкладок дисциплин в «Нормативах». */
+export const RANK_CATEGORY_LABELS: Record<string, string> = {
+  powerlifting: 'Пауэрлифтинг',
+  streetlifting: 'Стритлифтинг',
+  athletics: 'Лёгкая атлетика',
+  swimming: 'Плавание',
+  fitness: 'Общая форма',
+  steps: 'Шаги',
+  strongman: 'Силовое многоборье',
+  gto: 'ГТО',
+  bodybuilding: 'Бодибилдинг',
+  weightlifting: 'Тяжёлая атлетика',
+  crossfit: 'Кроссфит',
+  combat: 'Единоборства',
+  basketball: 'Баскетбол',
+  football: 'Футбол',
+  tennis: 'Теннис',
+};
+
+export function rankCategoryLabel(category: string): string {
+  return RANK_CATEGORY_LABELS[category] || category;
+}
+
+function normalizeRankSearchText(value: unknown): string {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[–—−]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Поиск движений для «Нормативов» и ручного ввода: по названию, федерации,
+ * алиасам и названию дисциплины. Все слова запроса должны встретиться.
+ */
+export function searchRankMovements(
+  query: string,
+  list: SportMovement[] = SPORT_MOVEMENTS,
+): SportMovement[] {
+  const normalized = normalizeRankSearchText(query);
+  if (!normalized) return list.slice();
+  const tokens = normalized.split(/[\s,;]+/).filter(Boolean);
+  if (tokens.length === 0) return list.slice();
+  const scored: Array<{ movement: SportMovement; score: number; index: number }> = [];
+  list.forEach((movement, index) => {
+    const name = normalizeRankSearchText(movement.name);
+    const federation = normalizeRankSearchText(movement.federation || '');
+    const aliases = (movement.aliases || []).map(normalizeRankSearchText).filter(Boolean);
+    const haystack = [
+      name,
+      federation,
+      movement.unit,
+      rankCategoryLabel(movement.category),
+      ...aliases,
+    ]
+      .map(normalizeRankSearchText)
+      .join(' ');
+    if (!tokens.every((token) => haystack.includes(token))) return;
+    let score = 0;
+    if (name === normalized) score += 100;
+    else if (name.startsWith(normalized)) score += 70;
+    else if (name.includes(normalized)) score += 50;
+    if (aliases.some((alias) => alias === normalized)) score += 60;
+    else if (aliases.some((alias) => alias.includes(normalized))) score += 35;
+    if (tokens.every((token) => name.includes(token))) score += 20;
+    if (federation && normalized.includes(federation)) score += 15;
+    scored.push({ movement, score: score - index * 0.01, index });
+  });
+  return scored.sort((a, b) => b.score - a.score || a.index - b.index).map((item) => item.movement);
+}

@@ -576,12 +576,8 @@ export function collectRankSummaries(context: RankAutoContext): MovementRankSumm
     const bestProgress = progressSources.length > 0 ? sortCandidates(progressSources, movement)[0] : undefined;
 
     const sources: RankCandidate[] = [];
-    if (validManual?.manualOnly) {
-      sources.push(manualCandidate(movement.id, validManual));
-    } else {
-      if (validManual) sources.push(manualCandidate(movement.id, validManual));
-      sources.push(...allAuto);
-    }
+    if (validManual) sources.push(manualCandidate(movement.id, validManual));
+    sources.push(...allAuto);
     if (sources.length === 0) return null;
 
     const sorted = sortCandidates(sources, movement);
@@ -594,7 +590,7 @@ export function collectRankSummaries(context: RankAutoContext): MovementRankSumm
     const comparison = compareResultWithRanks(movement.id, numeric(user?.currentWeight) || 0, best.value, groupOptions);
 
     let needsProgressSync = false;
-    if (validManual && !validManual.manualOnly && !validManual.progressLinked) {
+    if (validManual && !validManual.progressLinked) {
       const manualValue = numeric(validManual.value);
       needsProgressSync =
         manualValue > 0 &&
@@ -642,7 +638,6 @@ export function normalizeRankState(raw: unknown): SportRankState {
         updatedAt: typeof item.updatedAt === 'string' && item.updatedAt ? item.updatedAt : undefined,
         progressLinked: Boolean(item.progressLinked),
         progressRef: typeof item.progressRef === 'string' ? item.progressRef : undefined,
-        manualOnly: Boolean(item.manualOnly),
         groupId: typeof item.groupId === 'string' ? item.groupId : undefined,
       };
     }

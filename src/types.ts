@@ -141,8 +141,6 @@ export interface SportRankManualResult {
   /** Уже внесено в прогресс (чтобы не спрашивать повторно). */
   progressLinked?: boolean;
   progressRef?: string;
-  /** Считать только ручной результат, игнорируя авто из прогресса. */
-  manualOnly?: boolean;
   groupId?: string;
 }
 
@@ -181,6 +179,13 @@ export interface RankPlanTemplate {
   }>;
 }
 
+export interface RankPlanRevision {
+  at: string;
+  comment: string;
+  summary?: string;
+  provider?: string;
+}
+
 export interface RankGoalPlan {
   id: string;
   createdAt: string;
@@ -196,6 +201,10 @@ export interface RankGoalPlan {
   milestones?: Array<{ week?: number; target: string }>;
   warnings?: string[];
   answers?: Record<string, string>;
+  /** Доступный шаг весов (кг), к которому округлены ориентиры и веса плана. */
+  weightStepKg?: number;
+  /** История правок плана по комментариям пользователя. */
+  revisions?: RankPlanRevision[];
 }
 
 export interface SportRankGoal {

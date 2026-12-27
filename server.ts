@@ -3221,6 +3221,129 @@ app.post('/api/ai/rank-analyze', async (req, res) => {
   }
 });
 
+/** Аккуратно ограничиваем предыдущий план, пришедший с клиента для правки по комментарию. */
+function sanitizePreviousRankPlan(raw: any): RankPlanRequest['previousPlan'] {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const str = (v: any, max: number) =>
+    typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '';
+  const strList = (v: any, maxItems: number, maxLen: number) =>
+    Array.isArray(v) ? v.map((item: any) => str(item, maxLen)).filter(Boolean).slice(0, maxItems) : [];
+  const finite = (v: any): number | undefined => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  };
+  return {
+    id: str(raw.id, 80) || 'previous',
+    createdAt: str(raw.createdAt, 40),
+    provider: str(raw.provider, 40) || undefined,
+    summary: str(raw.summary, 600),
+    feasibility: str(raw.feasibility, 600) || undefined,
+    weeklySchedule: strList(raw.weeklySchedule, 10, 240),
+    weeks: Array.isArray(raw.weeks)
+      ? raw.weeks
+          .slice(0, 16)
+          .map((week: any, wi: number) => {
+            const weekNum = finite(week?.week);
+            const days = Array.isArray(week?.days)
+              ? week.days
+                  .slice(0, 8)
+                  .map((day: any, di: number) => {
+                    const exercises = Array.isArray(day?.exercises)
+                      ? day.exercises
+                          .slice(0, 10)
+                          .map((ex: any) => ({
+                            name: str(ex?.name, 100),
+                            sets: finite(ex?.sets) !== undefined ? Math.max(1, Math.round(finite(ex?.sets)!)) : undefined,
+                            reps: str(ex?.reps, 24) || undefined,
+                            percent: finite(ex?.percent),
+                            note: str(ex?.note, 200) || undefined,
+                          }))
+                          .filter((ex: { name: string }) => Boolean(ex.name))
+                      : [];
+                    return {
+                      day: str(day?.day, 40) || `День ${di + 1}`,
+                      focus: str(day?.focus, 120) || undefined,
+                      exercises,
+                    };
+                  })
+                  .filter((day: { exercises: unknown[] }) => day.exercises.length > 0)
+              : [];
+            return {
+              week: weekNum !== undefined ? Math.max(1, Math.round(weekNum)) : wi + 1,
+              label: str(week?.label, 80) || `Неделя ${wi + 1}`,
+              note: str(week?.note, 240) || undefined,
+              days,
+            };
+          })
+          .filter((week: { days: unknown[] }) => week.days.length > 0)
+      : [],
+    templates: Array.isArray(raw.templates)
+      ? raw.templates
+          .slice(0, 8)
+          .map((tpl: any, ti: number) => {
+            const exercises = Array.isArray(tpl?.exercises)
+              ? tpl.exercises
+                  .slice(0, 12)
+                  .map((ex: any) => ({
+                    name: str(ex?.name, 100),
+                    sets: finite(ex?.sets) !== undefined ? Math.round(finite(ex?.sets)!) : 3,
+                    reps: finite(ex?.reps) !== undefined ? Math.round(finite(ex?.reps)!) : 8,
+                    targetWeight: finite(ex?.targetWeight),
+                    restMinutes: finite(ex?.restMinutes),
+                    notes: str(ex?.notes, 240) || undefined,
+                  }))
+                  .filter((ex: { name: string }) => Boolean(ex.name))
+              : [];
+            const rest = finite(tpl?.restBetweenExercisesMinutes);
+            return {
+              title: str(tpl?.title, 120) || `Тренировка ${ti + 1}`,
+              scheduledDay: str(tpl?.scheduledDay, 40) || undefined,
+              restBetweenExercisesMinutes: rest !== undefined ? rest : undefined,
+              exercises,
+            };
+          })
+          .filter((tpl: { exercises: unknown[] }) => tpl.exercises.length > 0)
+      : [],
+    nutrition: strList(raw.nutrition, 8, 260),
+    sleep: strList(raw.sleep, 8, 260),
+    supplements: strList(raw.supplements, 8, 260),
+    milestones: Array.isArray(raw.milestones)
+      ? raw.milestones
+          .slice(0, 12)
+          .map((item: any) => {
+            const weekNum = finite(item?.week);
+            return {
+              week: weekNum !== undefined && weekNum > 0 ? Math.round(weekNum) : undefined,
+              target: str(item?.target, 200),
+            };
+          })
+          .filter((item: { target: string }) => Boolean(item.target))
+      : [],
+    warnings: strList(raw.warnings, 8, 300),
+    answers:
+      raw.answers && typeof raw.answers === 'object'
+        ? Object.fromEntries(
+            Object.entries(raw.answers)
+              .slice(0, 40)
+              .map(([key, value]) => [str(key, 60), str(value, 300)])
+              .filter(([key, value]) => Boolean(key) && Boolean(value)),
+          )
+        : {},
+    weightStepKg: finite(raw.weightStepKg),
+    revisions: Array.isArray(raw.revisions)
+      ? raw.revisions
+          .slice(-12)
+          .map((item: any) => ({
+            at: str(item?.at, 40) || new Date().toISOString(),
+            comment: str(item?.comment, 600),
+            summary: str(item?.summary, 300) || undefined,
+            provider: str(item?.provider, 40) || undefined,
+          }))
+          .filter((item: { comment: string }) => Boolean(item.comment))
+      : [],
+  };
+}
+
 app.post('/api/ai/rank-plan', async (req, res) => {
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -3298,6 +3421,11 @@ app.post('/api/ai/rank-plan', async (req, res) => {
         typeof body.today === 'string' && /^\d{4}-\d{2}-\d{2}/.test(body.today)
           ? body.today.slice(0, 10)
           : localDayKey(),
+      comment:
+        typeof body.comment === 'string' && body.comment.trim()
+          ? body.comment.replace(/\s+/g, ' ').trim().slice(0, 600)
+          : undefined,
+      previousPlan: sanitizePreviousRankPlan(body.previousPlan),
     };
 
     const fallback = buildFallbackRankPlan(request, movement);
@@ -3321,6 +3449,18 @@ app.post('/api/ai/rank-plan', async (req, res) => {
         if (parsed) {
           plan = normalizeRankPlan(parsed, fallback, aiResult.provider);
           provider = plan.provider || aiResult.provider;
+          if (provider !== 'fallback' && request.comment && plan.revisions?.length) {
+            const revisions = plan.revisions.slice();
+            const last = revisions[revisions.length - 1];
+            if (last && last.comment === request.comment) {
+              revisions[revisions.length - 1] = {
+                ...last,
+                provider: plan.provider || provider,
+                summary: plan.summary.slice(0, 300),
+              };
+              plan = { ...plan, revisions };
+            }
+          }
         }
       }
     } catch (aiErr: any) {

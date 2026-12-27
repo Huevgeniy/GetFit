@@ -45,29 +45,57 @@ const ai = require_(path.join(outDir, 'lib', 'aiContext.js'));
 /* 1. Память ИИ */
 const fieldKeys = ai.AI_MEMORY_FIELDS.map((field) => field.key);
 check(
-  'разрешённых полей памяти — 20',
-  ai.AI_MEMORY_FIELDS.length === 20,
+  'разрешённых полей памяти — 23',
+  ai.AI_MEMORY_FIELDS.length === 23,
   `${ai.AI_MEMORY_FIELDS.length}`,
 );
 check(
-  'память покрывает дни, время, срок, зал, оборудование, упражнения, белок, сон, добавки, бассейн и травмы',
+  'память покрывает дни, время, график, срок, зал, оборудование, шаг весов, упражнения, белок, сон, добавки, бассейн, травмы и опыт',
   [
     'training_days_per_week',
     'session_minutes',
+    'work_schedule',
     'goal_priority',
     'deadline',
     'training_place',
     'equipment',
+    'available_weights',
+    'experience_level',
     'favorite_exercises',
     'unavailable_exercises',
     'protein_readiness',
     'sleep_readiness',
+    'sleep_quality',
     'supplements',
     'pool_access',
     'injuries',
+    'weight_cut',
+    'competition_date',
+    'food_preferences',
   ].every((key) => fieldKeys.includes(key)),
 );
 check('у каждого поля памяти есть подпись', ai.AI_MEMORY_FIELDS.every((field) => Boolean(field.label)));
+const aliasedMemory = ai.normalizeAiMemory([
+  { key: 'weight_step', value: '2.5 кг' },
+  { key: 'plate_step', value: '5 кг' },
+  { key: 'sleep_hours', value: '7 часов' },
+  { key: 'experience', value: '2 года' },
+]);
+check(
+  'алиасы памяти приводят шаг весов, сон и опыт к разрешённым полям',
+  aliasedMemory.length === 3 &&
+    aliasedMemory.every((entry) => fieldKeys.includes(entry.key)) &&
+    aliasedMemory.some((entry) => entry.key === 'available_weights') &&
+    aliasedMemory.some((entry) => entry.key === 'sleep_quality') &&
+    aliasedMemory.some((entry) => entry.key === 'experience_level'),
+  aliasedMemory.map((entry) => entry.key).join(','),
+);
+check(
+  'для работы с шагом весов и сном есть отдельные подписи',
+  ai.aiMemoryLabel('available_weights').includes('шаг') &&
+    ai.aiMemoryLabel('sleep_quality').includes('Сон') &&
+    ai.aiMemoryLabel('experience_level').includes('Опыт'),
+);
 
 const normalizedMemory = ai.normalizeAiMemory([
   { key: 'training_days_per_week', value: '3', updatedAt: '2026-12-20T10:00:00.000Z' },

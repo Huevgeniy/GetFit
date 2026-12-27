@@ -794,7 +794,7 @@ check(
   profileNotesNoAiHtml.includes('Проверка ИИ недоступна'),
 );
 
-// --- Разряды: релевантные направления и показ всех движений ---
+// --- Разряды: без постоянного баннера, две вкладки и объединённый блок ввода ---
 const SportsRanksMod = require_(path.join(outDir, 'components', 'SportsRanks.js'));
 const ranksSingleHtml = renderToString(
   React.createElement(SportsRanksMod.SportsRanks, {
@@ -803,13 +803,27 @@ const ranksSingleHtml = renderToString(
   }),
 );
 check(
-  'разряды по умолчанию показывают движения выбранного направления',
-  ranksSingleHtml.includes('id="ranks-show-all"') &&
-    ranksSingleHtml.includes('Показать все') &&
-    ranksSingleHtml.includes('WRPF') &&
-    ranksSingleHtml.includes('Жим штанги лежа') &&
-    !ranksSingleHtml.includes('Плавание 50м') &&
-    !ranksSingleHtml.includes('Подтягивания с доп. весом'),
+  'разряды по умолчанию открывают «Мои разряды» с объединённым блоком ввода',
+  ranksSingleHtml.includes('id="ranks-tab-my"') &&
+    ranksSingleHtml.includes('id="ranks-tab-norms"') &&
+    ranksSingleHtml.includes('id="tour-ranks-header"') &&
+    ranksSingleHtml.includes('id="tour-ranks-form"') &&
+    ranksSingleHtml.includes('id="ranks-mode-text"') &&
+    ranksSingleHtml.includes('id="ranks-mode-manual"') &&
+    ranksSingleHtml.includes('id="ranks-ai-text"') &&
+    ranksSingleHtml.includes('id="ranks-ai-analyze"') &&
+    ranksSingleHtml.includes('Текстом') &&
+    ranksSingleHtml.includes('Вручную'),
+  ranksSingleHtml.slice(0, 260),
+);
+check(
+  'в разрядах убраны баннер, вкладки проверки и лишние иконки сохранения',
+  !ranksSingleHtml.includes('tour-ranks-banner') &&
+    !ranksSingleHtml.includes('ranks-tab-check') &&
+    !ranksSingleHtml.includes('ranks-tab-ai') &&
+    !ranksSingleHtml.includes('Проверить') &&
+    !ranksSingleHtml.includes('lucide-save') &&
+    !ranksSingleHtml.includes('manualOnly'),
   ranksSingleHtml.slice(0, 260),
 );
 const ranksStreetHtml = renderToString(
@@ -819,11 +833,11 @@ const ranksStreetHtml = renderToString(
   }),
 );
 check(
-  'смена направления меняет доступные федерации и движения',
-  ranksStreetHtml.includes('WSF') &&
-    ranksStreetHtml.includes('Подтягивания с доп. весом') &&
-    !ranksStreetHtml.includes('WRPF') &&
-    !ranksStreetHtml.includes('Жим штанги лежа'),
+  'смена направления в профиле не ломает рендер разрядов',
+  ranksStreetHtml.includes('id="ranks-tab-my"') &&
+    ranksStreetHtml.includes('id="ranks-tab-norms"') &&
+    ranksStreetHtml.includes('tour-ranks-form') &&
+    !ranksStreetHtml.includes('tour-ranks-banner'),
   ranksStreetHtml.slice(0, 260),
 );
 

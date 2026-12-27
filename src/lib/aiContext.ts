@@ -42,6 +42,9 @@ export const AI_MEMORY_FIELDS: Array<{ key: string; label: string; question?: st
   { key: 'weight_cut', label: 'Сгонка веса', question: 'Планируешь ли менять весовую категорию?' },
   { key: 'coach_tone', label: 'Тон общения ИИ', question: 'Какой тон подсказок удобнее?' },
   { key: 'food_preferences', label: 'Питание и ограничения', question: 'Есть ли предпочтения или ограничения в еде?' },
+  { key: 'available_weights', label: 'Доступные веса и шаг', question: 'Какой шаг блинов или гантелей доступен?' },
+  { key: 'sleep_quality', label: 'Сон: часы и качество', question: 'Сколько часов спишь и как оцениваешь качество сна?' },
+  { key: 'experience_level', label: 'Опыт тренировок', question: 'Какой опыт в тренировках и базовых движениях?' },
   { key: 'other', label: 'Прочие факты', question: 'Другие важные детали?' },
 ];
 
@@ -59,6 +62,18 @@ const AI_MEMORY_ALIASES: Record<string, string> = {
   favorite: 'favorite_exercises',
   injuries_and_limitations: 'injuries',
   restrictions: 'injuries',
+  weight_step: 'available_weights',
+  weight_step_kg: 'available_weights',
+  available_weight_step: 'available_weights',
+  plate_step: 'available_weights',
+  plates: 'available_weights',
+  gym_weights: 'available_weights',
+  sleep: 'sleep_quality',
+  sleep_hours: 'sleep_quality',
+  sleep_quality_hours: 'sleep_quality',
+  experience: 'experience_level',
+  training_experience: 'experience_level',
+  gym_experience: 'experience_level',
 };
 
 export function aiMemoryLabel(key: string): string {

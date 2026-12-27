@@ -11,7 +11,6 @@ import {
   Clock,
   ChevronRight,
   X,
-  Save,
   Trash2,
   Edit3,
   BarChart3,
@@ -563,7 +562,6 @@ export const PeriodizationView: React.FC<PeriodizationViewProps> = ({
                 type="submit"
                 className="w-full bg-emerald-500 hover:bg-emerald-400 text-black font-bold py-3 rounded-lg transition-colors flex items-center justify-center gap-2"
               >
-                <Save className="w-4 h-4" />
                 {showEditModal ? 'Сохранить изменения' : 'Создать цикл'}
               </button>
             </form>
