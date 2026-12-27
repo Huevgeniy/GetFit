@@ -207,13 +207,31 @@ export interface RankGoalPlan {
   revisions?: RankPlanRevision[];
 }
 
+export type SportRankGoalStatus = 'active' | 'deferred';
+
 export interface SportRankGoal {
+  /** Уникальный идентификатор цели (один вариант упражнения — одна цель). */
+  id?: string;
   movementId: string;
+  /** Группа нормативов / весовая категория, выбранная для цели. */
+  groupId?: string;
+  /** Стартовая отметка в числовом эквиваленте. */
+  startValue?: number;
+  /** Разряд, выбранный как стартовая отметка. */
+  startLevel?: RankLevel;
   level: RankLevel;
   targetValue: number;
   /** Ориентир по сроку YYYY-MM-DD. */
   targetDate?: string;
   createdAt: string;
+  /** Активна ли цель или отложена. */
+  status?: SportRankGoalStatus;
+  /** База упражнения для поиска пересечений между вариантами. */
+  baseKey?: string;
+  /** Совмещённые цели: один план на несколько целей. */
+  mergedWith?: string[];
+  /** Общий идентификатор совмещённого плана. */
+  comboId?: string;
   plan?: RankGoalPlan;
 }
 

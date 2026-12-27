@@ -794,7 +794,7 @@ check(
   profileNotesNoAiHtml.includes('Проверка ИИ недоступна'),
 );
 
-// --- Разряды: без постоянного баннера, две вкладки и объединённый блок ввода ---
+// --- Разряды: без постоянного баннера, три вкладки, мастер цели и объединённый блок ввода ---
 const SportsRanksMod = require_(path.join(outDir, 'components', 'SportsRanks.js'));
 const ranksSingleHtml = renderToString(
   React.createElement(SportsRanksMod.SportsRanks, {
@@ -806,24 +806,27 @@ check(
   'разряды по умолчанию открывают «Мои разряды» с объединённым блоком ввода',
   ranksSingleHtml.includes('id="ranks-tab-my"') &&
     ranksSingleHtml.includes('id="ranks-tab-norms"') &&
+    ranksSingleHtml.includes('id="ranks-tab-ai"') &&
+    ranksSingleHtml.includes('ИИ План') &&
     ranksSingleHtml.includes('id="tour-ranks-header"') &&
     ranksSingleHtml.includes('id="tour-ranks-form"') &&
     ranksSingleHtml.includes('id="ranks-mode-text"') &&
     ranksSingleHtml.includes('id="ranks-mode-manual"') &&
     ranksSingleHtml.includes('id="ranks-ai-text"') &&
     ranksSingleHtml.includes('id="ranks-ai-analyze"') &&
+    ranksSingleHtml.includes('id="ranks-open-wizard"') &&
     ranksSingleHtml.includes('Текстом') &&
     ranksSingleHtml.includes('Вручную'),
   ranksSingleHtml.slice(0, 260),
 );
 check(
-  'в разрядах убраны баннер, вкладки проверки и лишние иконки сохранения',
+  'в разрядах убраны баннер, вкладки проверки, старый блок целей внизу и лишние иконки сохранения',
   !ranksSingleHtml.includes('tour-ranks-banner') &&
     !ranksSingleHtml.includes('ranks-tab-check') &&
-    !ranksSingleHtml.includes('ranks-tab-ai') &&
     !ranksSingleHtml.includes('Проверить') &&
     !ranksSingleHtml.includes('lucide-save') &&
-    !ranksSingleHtml.includes('manualOnly'),
+    !ranksSingleHtml.includes('manualOnly') &&
+    !ranksSingleHtml.includes('id="ranks-goals"'),
   ranksSingleHtml.slice(0, 260),
 );
 const ranksStreetHtml = renderToString(
@@ -836,6 +839,7 @@ check(
   'смена направления в профиле не ломает рендер разрядов',
   ranksStreetHtml.includes('id="ranks-tab-my"') &&
     ranksStreetHtml.includes('id="ranks-tab-norms"') &&
+    ranksStreetHtml.includes('id="ranks-tab-ai"') &&
     ranksStreetHtml.includes('tour-ranks-form') &&
     !ranksStreetHtml.includes('tour-ranks-banner'),
   ranksStreetHtml.slice(0, 260),

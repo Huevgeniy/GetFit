@@ -18,6 +18,7 @@ import type {
   WorkoutRecord,
 } from '../types';
 import { AI_MEMORY_FIELDS, normalizeAiMemory, upsertAiMemory } from './aiContext';
+import { SPORT_MOVEMENTS } from '../data/ranksData';
 import { localDayKey } from './date';
 import { isCompletedWorkout, localDateKey, workoutTimestamp } from './progress';
 
@@ -33,7 +34,33 @@ export interface MentorContextInput {
   user: UserProfile;
   workouts?: WorkoutRecord[];
   movement?: SportMovement | null;
-  goal?: { targetDate?: string } | null;
+  goal?: { targetDate?: string; groupId?: string; startValue?: number; startLevel?: string } | null;
+  /** Дополнительные цели совмещённого плана (для подбора вопросов). */
+  goals?: Array<{
+    movementId: string;
+    targetDate?: string;
+    groupId?: string;
+    groupLabel?: string;
+    startValue?: number;
+    startLevel?: string;
+  }>;
+}
+
+/** Одна цель внутри совмещённого плана (или обычная одиночная цель). */
+export interface RankPlanGoalInput {
+  goalId?: string;
+  movementId: string;
+  movementName?: string;
+  level?: RankLevel | string;
+  targetValue: number;
+  targetDate?: string;
+  currentValue?: number;
+  currentTitle?: string;
+  unit?: string;
+  groupId?: string;
+  groupLabel?: string;
+  startValue?: number;
+  startLevel?: string;
 }
 
 export interface RankPlanRequest {
@@ -45,6 +72,14 @@ export interface RankPlanRequest {
   currentValue?: number;
   currentTitle?: string;
   unit?: string;
+  /** Выбранная весовая категория / группа нормативов. */
+  groupId?: string;
+  groupLabel?: string;
+  /** Стартовая отметка цели. */
+  startValue?: number;
+  startLevel?: string;
+  /** Несколько целей, объединённых в один совмещённый план. */
+  goals?: RankPlanGoalInput[];
   answers?: Record<string, string>;
   today?: string;
   /** Комментарий пользователя к предыдущему плану: что поправить. */
@@ -367,18 +402,28 @@ export function buildMentorQuestions(
 ): MentorQuestion[] {
   const facts = inferKnownFacts(input);
   const defs = new Map(AI_MEMORY_FIELDS.map((field) => [field.key, field]));
-  const category = input.movement?.category;
+  const goalMovements: SportMovement[] = [];
+  if (input.movement) goalMovements.push(input.movement);
+  for (const item of input.goals || []) {
+    const found = SPORT_MOVEMENTS.find((entry) => entry.id === item.movementId);
+    if (found && !goalMovements.some((entry) => entry.id === found.id)) goalMovements.push(found);
+    if (item.targetDate && !facts.deadline) facts.deadline = item.targetDate;
+  }
+  const categories = Array.from(new Set(goalMovements.map((item) => item.category).filter(Boolean)));
+  const hasAnyCategory = categories.length > 0;
   const keys = QUESTION_ORDER.filter((key) => {
-    if (key === 'weight_cut') return category ? WEIGHT_CLASS_CATEGORIES.has(category) : true;
+    if (key === 'weight_cut') {
+      return hasAnyCategory ? categories.some((category) => WEIGHT_CLASS_CATEGORIES.has(category)) : true;
+    }
     if (key === 'competition_date') {
-      return category ? !['steps', 'gto', 'fitness'].includes(category) : true;
+      return hasAnyCategory ? categories.some((category) => !['steps', 'gto', 'fitness'].includes(category)) : true;
     }
     if (key === 'available_weights') {
-      return category ? !NO_WEIGHT_STEP_CATEGORIES.has(category) : true;
+      return hasAnyCategory ? categories.some((category) => !NO_WEIGHT_STEP_CATEGORIES.has(category)) : true;
     }
     return true;
   });
-  if (category === 'swimming' && !keys.includes('pool_access')) {
+  if (categories.includes('swimming') && !keys.includes('pool_access')) {
     const index = keys.indexOf('sleep_quality');
     keys.splice(index >= 0 ? index : keys.length, 0, 'pool_access');
   }
@@ -577,9 +622,11 @@ function createMainExercise(
   targetValue: number,
   unit: string,
   movement: SportMovement,
+  slowFactor = 1,
 ): RankPlanExercise {
   const deload = weeksCount >= 5 && (weekIndex + 1) % 4 === 0 && weekIndex !== weeksCount - 1;
   const isTestWeek = weekIndex === weeksCount - 1;
+  const progressionWeek = weekIndex * slowFactor;
 
   if (kind === 'run' || kind === 'swim') {
     const dist = movement.performance?.distanceM;
@@ -604,7 +651,7 @@ function createMainExercise(
     if (role === 'intervals') {
       return {
         name: `${mainName} · интервалы`,
-        sets: clamp(4 + Math.floor(weekIndex / 2), 4, 8),
+        sets: clamp(4 + Math.floor(progressionWeek / 2), 4, 8),
         reps: '1',
         note: `Отрезки по ${distanceText} с полным восстановлением между повторами.`,
       };
@@ -612,7 +659,7 @@ function createMainExercise(
     if (role === 'tempo') {
       return {
         name: `${mainName} · темповый отрезок`,
-        sets: clamp(2 + Math.floor(weekIndex / 3), 2, 4),
+        sets: clamp(2 + Math.floor(progressionWeek / 3), 2, 4),
         reps: '1',
         note: `Ровный темп, чуть быстрее привычного; ориентир цели — ${targetValue} ${unit}.`,
       };
@@ -663,7 +710,7 @@ function createMainExercise(
         note: role === 'heavy' ? `Контрольный тест: цель ${targetReps} ${unit}.` : 'Техника и запас до отказа.',
       };
     }
-    const factor = deload ? 0.6 : role === 'heavy' ? 0.78 + 0.06 * Math.min(weekIndex, 3) / 3 : role === 'volume' ? 0.72 + 0.05 * Math.min(weekIndex, 3) / 3 : 0.65;
+    const factor = deload ? 0.6 : role === 'heavy' ? 0.78 + 0.06 * Math.min(progressionWeek, 3) / 3 : role === 'volume' ? 0.72 + 0.05 * Math.min(progressionWeek, 3) / 3 : 0.65;
     const reps = Math.max(1, Math.round(targetReps * Math.min(0.95, factor)));
     return {
       name: mainName,
@@ -679,9 +726,9 @@ function createMainExercise(
     : deload
       ? role === 'heavy' ? 62 : 55
       : role === 'heavy'
-        ? Math.min(88, 68 + weekIndex * 2.5)
+        ? Math.min(88, 68 + progressionWeek * 2.5)
         : role === 'volume'
-          ? Math.min(82, 62 + weekIndex * 2)
+          ? Math.min(82, 62 + progressionWeek * 2)
           : role === 'accessory'
             ? 60
             : 55;
@@ -707,7 +754,11 @@ function createMainExercise(
   };
 }
 
-export function buildFallbackRankPlan(request: RankPlanRequest, movement: SportMovement): RankGoalPlan {
+function buildFallbackSinglePlan(
+  request: RankPlanRequest,
+  movement: SportMovement,
+  options: { slowFactor?: number } = {},
+): RankGoalPlan {
   const today = request.today || localDayKey();
   const kind = planKindFor(movement);
   const answers = sanitizeAnswers(request.answers);
@@ -718,7 +769,7 @@ export function buildFallbackRankPlan(request: RankPlanRequest, movement: SportM
   const isWeightKind = kind === 'strength';
   const rawTarget = Math.max(0, Number(request.targetValue) || 0);
   const target = isWeightKind && rawTarget > 0 ? roundUpToWeightStep(rawTarget, stepKg) : rawTarget;
-  const rawCurrent = Math.max(0, Number(request.currentValue) || 0);
+  const rawCurrent = Math.max(0, Number(request.currentValue ?? request.startValue) || 0);
   const current = isWeightKind && rawCurrent > 0 ? roundToWeightStep(rawCurrent, stepKg) : rawCurrent;
   const unit = cleanText(request.unit || movement.unit, 20) || movement.unit;
   const mainName = cleanMovementName(movement);
@@ -754,6 +805,7 @@ export function buildFallbackRankPlan(request: RankPlanRequest, movement: SportM
         target,
         unit,
         movement,
+        options.slowFactor || 1,
       );
       const exerciseList: RankPlanExercise[] = [mainExercise];
       if (kind === 'strength' || kind === 'reps') {
@@ -920,6 +972,9 @@ export function buildFallbackRankPlan(request: RankPlanRequest, movement: SportM
   if (movement.source && movement.source.verified === false) {
     warnings.push('Нормативы в приложении требуют сверки с официальной таблицей федерации; цель по значению могла быть рассчитана по встроенной редакции.');
   }
+  if (request.groupLabel) {
+    warnings.push(`Цель рассчитана для категории: ${request.groupLabel}.`);
+  }
   if (isWeightKind) {
     warnings.push(`Шаг доступных весов ${stepKg} кг: ориентиры и веса в плане округлены до этого шага.`);
   }
@@ -931,7 +986,8 @@ export function buildFallbackRankPlan(request: RankPlanRequest, movement: SportM
   }
 
   const levelTitle = rankLevelTitle(request.level);
-  const baseSummary = `${mainName} — цель «${levelTitle}»: ${formatPlanValue(kind, target)}${request.targetDate ? ` к ${request.targetDate.slice(0, 10)}` : ''}. План на ${weeksCount} нед., ${daysPerWeek} тренировок в неделю.`;
+  const groupPart = request.groupLabel ? ` (${request.groupLabel})` : '';
+  const baseSummary = `${mainName}${groupPart} — цель «${levelTitle}»: ${formatPlanValue(kind, target)}${request.targetDate ? ` к ${request.targetDate.slice(0, 10)}` : ''}. План на ${weeksCount} нед., ${daysPerWeek} тренировок в неделю.`;
   const summary = roundWeightsInText(
     comment ? `${baseSummary} Правка по комментарию: «${comment.slice(0, 140)}».` : baseSummary,
     stepKg,
@@ -973,6 +1029,252 @@ export function buildFallbackRankPlan(request: RankPlanRequest, movement: SportM
   };
 }
 
+/** Совмещённый план: один план на несколько целей, обе растут медленнее, но одновременно. */
+function buildCombinedFallbackPlan(
+  request: RankPlanRequest,
+  primaryMovement: SportMovement,
+  goals: RankPlanGoalInput[],
+  primaryPlan: RankGoalPlan,
+): RankGoalPlan {
+  const today = request.today || localDayKey();
+  const answers = sanitizeAnswers(request.answers);
+  const comment = cleanText(request.comment, 600);
+  const stepKg = primaryPlan.weightStepKg || resolveWeightStepKg(answers, comment);
+
+  const entries: Array<{
+    goal: RankPlanGoalInput;
+    movement: SportMovement;
+    plan: RankGoalPlan;
+    short: string;
+  }> = [];
+  goals.forEach((goal, index) => {
+    const movement = index === 0 ? primaryMovement : SPORT_MOVEMENTS.find((item) => item.id === goal.movementId);
+    if (!movement) return;
+    const goalRequest: RankPlanRequest = {
+      ...request,
+      goalId: goal.goalId,
+      movementId: movement.id,
+      level: goal.level,
+      targetValue: goal.targetValue,
+      targetDate: goal.targetDate || request.targetDate,
+      currentValue: goal.currentValue ?? goal.startValue ?? request.currentValue ?? request.startValue,
+      currentTitle: goal.currentTitle || request.currentTitle,
+      unit: goal.unit || movement.unit,
+      groupId: goal.groupId || request.groupId,
+      groupLabel: goal.groupLabel || request.groupLabel,
+      startValue: goal.startValue ?? request.startValue,
+      startLevel: goal.startLevel || request.startLevel,
+      goals: undefined,
+      previousPlan: index === 0 ? request.previousPlan : undefined,
+    };
+    const plan =
+      index === 0
+        ? primaryPlan
+        : buildFallbackSinglePlan(goalRequest, movement, { slowFactor: 0.65 });
+    entries.push({
+      goal,
+      movement,
+      plan,
+      short: cleanMovementName(movement),
+    });
+  });
+
+  if (entries.length <= 1) return primaryPlan;
+
+  const maxWeeks = Math.max(...entries.map((entry) => entry.plan.weeks?.length || 0));
+  const maxDays = Math.max(...entries.map((entry) => entry.plan.weeks?.[0]?.days?.length || 0));
+  const daysCount = Math.max(1, Math.min(6, Math.max(maxDays, entries.length)));
+
+  const weeks: RankPlanWeek[] = [];
+  for (let weekIndex = 0; weekIndex < maxWeeks; weekIndex += 1) {
+    const days: RankPlanDay[] = [];
+    for (let dayIndex = 0; dayIndex < daysCount; dayIndex += 1) {
+      const entry = entries[dayIndex % entries.length];
+      const entryWeeks = entry.plan.weeks || [];
+      const sourceWeek = entryWeeks[Math.min(weekIndex, Math.max(0, entryWeeks.length - 1))];
+      const sourceDays = sourceWeek?.days || [];
+      if (sourceDays.length === 0) continue;
+      const ownDayIndex = Math.floor(dayIndex / entries.length);
+      const sourceDay = sourceDays[ownDayIndex % sourceDays.length];
+      if (!sourceDay) continue;
+      days.push({
+        day: `День ${days.length + 1}`,
+        focus: `${entry.short}: ${sourceDay.focus || 'тренировка'}`,
+        exercises: (sourceDay.exercises || []).map((exercise) => ({ ...exercise })),
+      });
+    }
+    if (days.length === 0) continue;
+    const isTestWeek = weekIndex === maxWeeks - 1;
+    weeks.push({
+      week: weekIndex + 1,
+      label: isTestWeek ? `Неделя ${weekIndex + 1} · контрольная` : `Неделя ${weekIndex + 1}`,
+      days,
+      note: isTestWeek
+        ? 'Контрольная неделя совмещённого плана: проверяем обе цели, без лишнего объёма.'
+        : 'Совмещённый план: тренировочные дни распределены между целями, поэтому обе растут медленнее, но одновременно.',
+    });
+  }
+
+  const weeklySchedule = (weeks[0]?.days || []).map((day, index) => {
+    const names = (day.exercises || []).map((exercise) => exercise.name).slice(0, 4).join(', ');
+    return `День ${index + 1} — ${day.focus}: ${names || 'тренировка'}.`;
+  });
+
+  const templates: RankPlanTemplate[] = entries
+    .flatMap((entry) =>
+      (entry.plan.templates || []).map((template) => ({
+        ...template,
+        title: `${entry.short}: ${template.title}`.slice(0, 120),
+      })),
+    )
+    .slice(0, 8);
+
+  const milestones = entries
+    .flatMap((entry) =>
+      (entry.plan.milestones || []).map((item) => ({
+        week: item.week,
+        target: `${entry.short}: ${item.target}`.slice(0, 200),
+      })),
+    )
+    .slice(0, 18);
+
+  const goalParts = entries.map((entry) => {
+    const kind = planKindFor(entry.movement);
+    const rawTarget = Math.max(0, Number(entry.goal.targetValue) || 0);
+    const target =
+      kind === 'strength' && rawTarget > 0 ? roundUpToWeightStep(rawTarget, stepKg) : rawTarget;
+    const levelLabel = rankLevelTitle(entry.goal.level);
+    const datePart = entry.goal.targetDate ? ` к ${String(entry.goal.targetDate).slice(0, 10)}` : '';
+    const groupPart = entry.goal.groupLabel ? ` (${entry.goal.groupLabel})` : '';
+    return `${entry.short}${groupPart} — цель «${levelLabel}»: ${formatPlanValue(kind, target)}${datePart}`;
+  });
+
+  const baseSummary = `Совмещённый план: ${goalParts.join('; ')}. Обе цели растут одновременно, но медленнее: тренировочные дни распределены между движениями. План на ${weeks.length} нед., ${daysCount} тренировок в неделю.`;
+  const summary = roundWeightsInText(
+    comment ? `${baseSummary} Правка по комментарию: «${comment.slice(0, 140)}».` : baseSummary,
+    stepKg,
+  );
+
+  const feasibility = roundWeightsInText(
+    entries
+      .map((entry) => `${entry.short}: ${entry.plan.feasibility || 'темп ориентировочный.'}`)
+      .join(' '),
+    stepKg,
+  );
+
+  const warnings: string[] = [];
+  for (const entry of entries) {
+    for (const line of entry.plan.warnings || []) {
+      if (!warnings.includes(line)) warnings.push(line);
+    }
+  }
+  const combinedWarning =
+    'Совмещённый план: обе цели растут медленнее, чем в отдельных планах — тренировочные дни и объём распределены между движениями.';
+  if (!warnings.includes(combinedWarning)) warnings.push(combinedWarning);
+  if (entries.some((entry) => entry.goal.groupLabel)) {
+    const groupLine = `Категории целей: ${entries
+      .map((entry) => `${entry.short} — ${entry.goal.groupLabel || 'по профилю'}`)
+      .join('; ')}.`;
+    if (!warnings.includes(groupLine)) warnings.push(groupLine);
+  }
+  if (comment) {
+    const commentLine = `План исправлен по комментарию: «${comment.slice(0, 200)}».`;
+    if (!warnings.includes(commentLine)) warnings.push(commentLine);
+  }
+
+  const previousRevisions: RankPlanRevision[] = Array.isArray(request.previousPlan?.revisions)
+    ? request.previousPlan!.revisions!
+        .filter((item) => item && typeof item === 'object' && typeof item.comment === 'string')
+        .map((item) => ({
+          at: typeof item.at === 'string' && item.at ? item.at : new Date().toISOString(),
+          comment: cleanText(item.comment, 600),
+          ...(item.summary ? { summary: cleanText(item.summary, 300) } : {}),
+          ...(item.provider ? { provider: cleanText(item.provider, 40) } : {}),
+        }))
+        .slice(-12)
+    : [];
+  const revisions = previousRevisions.slice();
+  if (comment) {
+    revisions.push({
+      at: new Date().toISOString(),
+      comment,
+      summary: summary.slice(0, 300),
+      provider: 'fallback',
+    });
+    if (revisions.length > 12) revisions.splice(0, revisions.length - 12);
+  }
+
+  const idSuffix = entries.map((entry) => entry.movement.id).join('_');
+  return {
+    id: `rankplan_${idSuffix}_${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    provider: 'fallback',
+    summary,
+    feasibility,
+    weeklySchedule,
+    weeks,
+    templates,
+    nutrition: primaryPlan.nutrition,
+    sleep: primaryPlan.sleep,
+    supplements: primaryPlan.supplements,
+    milestones,
+    warnings: warnings.slice(0, 12),
+    answers,
+    weightStepKg: stepKg,
+    ...(revisions.length > 0 ? { revisions } : {}),
+  };
+}
+
+export function buildFallbackRankPlan(request: RankPlanRequest, movement: SportMovement): RankGoalPlan {
+  const rawGoals = Array.isArray(request.goals) ? request.goals : [];
+  const combinedGoals: RankPlanGoalInput[] = [
+    {
+      goalId: request.goalId,
+      movementId: movement.id,
+      movementName: movement.name,
+      level: request.level,
+      targetValue: request.targetValue,
+      targetDate: request.targetDate,
+      currentValue: request.currentValue,
+      currentTitle: request.currentTitle,
+      unit: request.unit || movement.unit,
+      groupId: request.groupId,
+      groupLabel: request.groupLabel,
+      startValue: request.startValue,
+      startLevel: request.startLevel,
+    },
+  ];
+  const seen = new Set<string>([movement.id]);
+  for (const goal of rawGoals) {
+    if (!goal || typeof goal !== 'object') continue;
+    const movementId = String(goal.movementId || '').trim();
+    const targetValue = Number(goal.targetValue);
+    if (!movementId || seen.has(movementId)) continue;
+    if (!Number.isFinite(targetValue) || targetValue <= 0) continue;
+    if (!SPORT_MOVEMENTS.some((item) => item.id === movementId)) continue;
+    seen.add(movementId);
+    combinedGoals.push({
+      ...goal,
+      movementId,
+      targetValue,
+      level: goal.level || request.level,
+      targetDate: goal.targetDate || request.targetDate,
+      unit: goal.unit || SPORT_MOVEMENTS.find((item) => item.id === movementId)?.unit,
+    });
+  }
+
+  if (combinedGoals.length <= 1) {
+    return buildFallbackSinglePlan(request, movement);
+  }
+
+  const primaryRequest: RankPlanRequest = {
+    ...request,
+    goals: undefined,
+  };
+  const primaryPlan = buildFallbackSinglePlan(primaryRequest, movement, { slowFactor: 0.65 });
+  return buildCombinedFallbackPlan(primaryRequest, movement, combinedGoals, primaryPlan);
+}
+
 function answerContainsUnavailable(answers: Record<string, string>): boolean {
   const text = answers.unavailable_exercises || '';
   return Boolean(text && !/^(нет|ничего|нет ограничений)$/i.test(text.trim()));
@@ -988,7 +1290,8 @@ export const RANK_PLAN_SYSTEM_PROMPT = `Ты — ИИ-наставник GetFit 
 4. Уважай ограничения и травмы пользователя, его дни и минуты тренировок, доступное оборудование.
 5. Все веса и ориентиры в кг округляй до доступного шага весов (по умолчанию 2.5 кг или шаг из ответов/комментария). Не оставляй значения вроде 104.2 кг при шаге 2.5 кг — используй ближайшее кратное (например, 105 кг).
 6. Если передан комментарий к предыдущему плану — исправь именно то, что просит пользователь, сохранив остальную структуру и не выдумывая новые нормативы. Верни полный исправленный план по той же схеме.
-7. Верни СТРОГО валидный JSON без markdown и комментариев по схеме:
+7. Если передано несколько совмещённых целей — составь ОДИН общий план сразу на все цели: обе (все) цели растут одновременно, но медленнее, тренировочные дни и объём распределены между движениями. В summary, weeklySchedule, неделях и контрольных точках явно назови каждую цель и её целевое значение, не жертвуй одной целью ради другой.
+8. Верни СТРОГО валидный JSON без markdown и комментариев по схеме:
 {
   "summary": "краткое описание плана",
   "feasibility": "честная оценка темпа и срока",
@@ -1038,9 +1341,16 @@ export function buildRankPlanPrompt(
   const isWeightGoal = !movement.valueKind || movement.valueKind === 'weight';
   const roundedGoalKg =
     isWeightGoal && rawGoal > 0 ? roundUpToWeightStep(rawGoal, stepKg) : rawGoal;
+  const extraGoals = (Array.isArray(request.goals) ? request.goals : []).filter((goal) => {
+    if (!goal || typeof goal !== 'object') return false;
+    const id = String(goal.movementId || '').trim();
+    const value = Number(goal.targetValue);
+    return Boolean(id) && id !== movement.id && Number.isFinite(value) && value > 0 && SPORT_MOVEMENTS.some((item) => item.id === id);
+  });
   const lines = [
     'Данные цели (используй только эти числа):',
     `- Движение: ${movement.name} (id: ${movement.id}, федерация: ${movement.federation || 'не указана'})`,
+    `- Весовая категория / группа нормативов: ${request.groupLabel || 'не указана (по профилю)'}`,
     `- Единица измерения: ${request.unit || movement.unit}`,
     `- Тип результата: ${movement.valueKind || 'weight'}`,
     `- Целевой уровень: ${rankLevelTitle(request.level)}`,
@@ -1051,10 +1361,30 @@ export function buildRankPlanPrompt(
           `- Итоговый ориентир цели после округления к шагу: ${roundedGoalKg} кг. Это финальная цель плана — не заменяй её меньшим числом; промежуточные контрольные точки могут быть ниже.`,
         ]
       : []),
+    `- Стартовая отметка цели: ${request.startValue && request.startValue > 0 ? request.startValue : 'не указана'}${request.startLevel ? ` (${rankLevelTitle(request.startLevel)})` : ''}`,
     `- Текущий результат пользователя: ${request.currentValue && request.currentValue > 0 ? request.currentValue : 'не указан'}`,
     `- Текущий разряд: ${request.currentTitle || 'не указан'}`,
     `- Срок: ${request.targetDate || 'не указан'}`,
     `- Сегодня: ${request.today || localDayKey()}`,
+  ];
+  if (extraGoals.length > 0) {
+    lines.push(
+      '',
+      'Совмещённые цели (ОДИН общий план на все цели, обе цели растут одновременно и медленнее):',
+      ...extraGoals.map((goal) => {
+        const goalMovement = SPORT_MOVEMENTS.find((item) => item.id === goal.movementId);
+        const goalUnit = goal.unit || goalMovement?.unit || 'кг';
+        const goalKind = goalMovement ? planKindFor(goalMovement) : 'strength';
+        const goalTarget =
+          goalKind === 'strength' && Number(goal.targetValue) > 0
+            ? roundUpToWeightStep(Number(goal.targetValue), stepKg)
+            : Number(goal.targetValue);
+        return `- ${goalMovement ? cleanMovementName(goalMovement) : goal.movementId} (id: ${goal.movementId})${goal.groupLabel ? `, категория: ${goal.groupLabel}` : ''} — цель «${rankLevelTitle(goal.level || request.level)}»: ${formatPlanValue(goalKind, goalTarget)} ${goalUnit}${goal.targetDate ? ` к ${goal.targetDate}` : ''}; старт: ${goal.startValue && goal.startValue > 0 ? goal.startValue : goal.currentValue && goal.currentValue > 0 ? goal.currentValue : 'не указан'}`;
+      }),
+      'В summary и в плане обязательно упомяни каждую из совмещённых целей и её целевое значение. Распредели дни так, чтобы обе цели получали нагрузку каждую неделю (или чередуй дни), и честно предупреди, что темп каждой цели медленнее отдельного плана.',
+    );
+  }
+  lines.push(
     '',
     'Ответы анкеты (уже известные факты, не переспрашивай):',
     ...(Object.keys(answers).length
@@ -1065,7 +1395,7 @@ export function buildRankPlanPrompt(
     `- Длина плана: ${fallback.weeks?.length || 0} нед.`,
     `- Оценка: ${fallback.feasibility || '—'}`,
     `- Контрольные точки: ${(fallback.milestones || []).map((item) => item.target).join('; ') || '—'}`,
-  ];
+  );
   if (request.comment && request.comment.trim()) {
     lines.push(
       '',
@@ -1280,4 +1610,68 @@ export function normalizeRankPlan(
     weightStepKg: stepKg,
     ...(fallback.revisions && fallback.revisions.length > 0 ? { revisions: fallback.revisions } : {}),
   };
+}
+
+function normalizePlanText(value: unknown): string {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function shortValueText(value: number): string {
+  return String(Math.round(Number(value) * 10) / 10).replace(/\.0$/, '');
+}
+
+/**
+ * Проверяет, что ответ ИИ для совмещённого плана действительно покрывает
+ * все цели: называет каждое движение и не теряет вторую цель.
+ */
+export function planCoversCombinedGoals(
+  plan: RankGoalPlan,
+  goals: RankPlanGoalInput[],
+): boolean {
+  const validGoals = (goals || []).filter(
+    (goal) => goal && typeof goal === 'object' && goal.movementId && Number(goal.targetValue) > 0,
+  );
+  if (validGoals.length <= 1) return true;
+  const parts: string[] = [
+    plan.summary || '',
+    plan.feasibility || '',
+    ...(plan.weeklySchedule || []),
+    ...(plan.warnings || []),
+    ...(plan.milestones || []).map((item) => item.target || ''),
+  ];
+  for (const week of plan.weeks || []) {
+    parts.push(week.label || '', week.note || '');
+    for (const day of week.days || []) {
+      parts.push(day.focus || '');
+      for (const exercise of day.exercises || []) parts.push(exercise.name || '', exercise.note || '');
+    }
+  }
+  for (const template of plan.templates || []) {
+    parts.push(template.title || '');
+    for (const exercise of template.exercises || []) parts.push(exercise.name || '', exercise.notes || '');
+  }
+  const text = normalizePlanText(parts.join(' '));
+  if (!text) return false;
+  const names = validGoals.map((goal) => {
+    const found = SPORT_MOVEMENTS.find((item) => item.id === goal.movementId);
+    const raw = found ? cleanMovementName(found) : goal.movementName || '';
+    return normalizePlanText(raw);
+  });
+  const uniqueNames = Array.from(new Set(names.filter(Boolean)));
+  if (uniqueNames.length === validGoals.length) {
+    return uniqueNames.every((name) => text.includes(name));
+  }
+  // Варианты одного движения могут называться одинаково — тогда требуем,
+  // чтобы в плане были названы и цели (по значению или категории).
+  return validGoals.every((goal, index) => {
+    const name = names[index];
+    if (!name || !text.includes(name)) return false;
+    const targetText = shortValueText(goal.targetValue);
+    const groupLabel = normalizePlanText(goal.groupLabel || '');
+    return text.includes(targetText) || (Boolean(groupLabel) && text.includes(groupLabel));
+  });
 }

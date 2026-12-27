@@ -37,6 +37,7 @@ execFileSync(
     'src/lib/rankResults.ts',
     'src/lib/rankText.ts',
     'src/lib/rankMentor.ts',
+    'src/lib/rankWizard.ts',
     'src/lib/rankPlan.ts',
   ],
   { stdio: 'inherit' },
@@ -48,6 +49,7 @@ const ranksData = require_(path.join(outDir, 'data', 'ranksData.js'));
 const rankResults = require_(path.join(outDir, 'lib', 'rankResults.js'));
 const rankText = require_(path.join(outDir, 'lib', 'rankText.js'));
 const rankMentor = require_(path.join(outDir, 'lib', 'rankMentor.js'));
+const rankWizard = require_(path.join(outDir, 'lib', 'rankWizard.js'));
 const rankPlan = require_(path.join(outDir, 'lib', 'rankPlan.js'));
 const cycleTemplates = require_(path.join(outDir, 'lib', 'cycleTemplates.js'));
 
@@ -991,6 +993,332 @@ try {
   if (previousLocalStorage === undefined) delete globalThis.localStorage;
   else globalThis.localStorage = previousLocalStorage;
 }
+
+/* 12. Мастер цели: категория, старт, пересечения и совмещённый план */
+const wizardProfile = { gender: 'male', age: 25, currentWeight: 82.5 };
+const benchAutoGroup = rankWizard.resolveGoalGroup(movement('wrpf_bench_press'), wizardProfile);
+check(
+  'весовая категория определяется автоматически по весу тела, полу и возрасту',
+  benchAutoGroup.groupId === 'wrpf_bench_press_82_5' &&
+    benchAutoGroup.groupLabel === 'До 82.5 кг' &&
+    benchAutoGroup.isManual === false,
+  `${benchAutoGroup.groupId} / ${benchAutoGroup.groupLabel}`,
+);
+const benchManualGroup = rankWizard.resolveGoalGroup(
+  movement('wrpf_bench_press'),
+  wizardProfile,
+  'wrpf_bench_press_100',
+);
+check(
+  'категорию можно изменить вручную, и она влияет на норматив',
+  benchManualGroup.groupId === 'wrpf_bench_press_100' &&
+    benchManualGroup.groupLabel === 'До 100 кг' &&
+    benchManualGroup.isManual === true &&
+    benchManualGroup.group?.ranks?.length > 0,
+  `${benchManualGroup.groupId} / ${benchManualGroup.isManual}`,
+);
+const manualGroupCms = rankWizard.rankValueForLevel(
+  movement('wrpf_bench_press'),
+  benchManualGroup.group,
+  'cms',
+);
+check(
+  'любой разряд переводится в число по таблице выбранной категории',
+  manualGroupCms === 160 &&
+    rankWizard.rankValueForLevel(movement('wrpf_bench_press'), benchAutoGroup.group, 'cms') === 137.5,
+  `cms 82.5=${rankWizard.rankValueForLevel(movement('wrpf_bench_press'), benchAutoGroup.group, 'cms')}; cms 100=${manualGroupCms}`,
+);
+const exactCmsMatch = rankWizard.levelForValue(
+  movement('wrpf_bench_press'),
+  wizardProfile,
+  160,
+  'wrpf_bench_press_100',
+);
+check(
+  'число из выбранной категории распознаётся как точный разряд',
+  exactCmsMatch.exact === true && exactCmsMatch.level === 'cms',
+  `${exactCmsMatch.level} / exact=${exactCmsMatch.exact}`,
+);
+const emptyGroup = rankWizard.resolveGoalGroup(
+  movement('wrpf_bench_press_single_ply'),
+  wizardProfile,
+);
+check(
+  'категория без загруженной таблицы честно остаётся без нормативов',
+  emptyGroup.groupId === 'single-ply_82_5' &&
+    emptyGroup.group?.ranks?.length === 0 &&
+    rankWizard.rankOptionsForGroup(movement('wrpf_bench_press_single_ply'), emptyGroup.group).length === 0,
+);
+check(
+  'поиск в мастере идёт по всему справочнику',
+  rankWizard.searchWizardMovements('жим лежа').some((item) => item.id === 'wrpf_bench_press') &&
+    rankWizard.searchWizardMovements('').length === 0,
+);
+
+const manualStartEntry = rankWizard.buildManualResultEntry({
+  movementId: 'wrpf_bench_press',
+  value: 110.25,
+  date: '2026-12-27',
+  note: 'старт',
+  groupId: 'wrpf_bench_press_100',
+  progressLinked: true,
+  progressRef: 'w_start',
+});
+const normalizedWithStart = rankResults.normalizeRankState({
+  manualResults: { wrpf_bench_press: manualStartEntry },
+  goals: [
+    {
+      id: 'goal_bench',
+      movementId: 'wrpf_bench_press',
+      groupId: 'wrpf_bench_press_100',
+      startValue: 110.2,
+      startLevel: '2_adult',
+      level: 'cms',
+      targetValue: 160,
+      targetDate: '2027-03-01',
+      status: 'active',
+      comboId: 'combo_1',
+      mergedWith: ['goal_variant'],
+    },
+    {
+      id: 'goal_variant',
+      movementId: 'wrpf_bench_press_single_ply',
+      level: 'cms',
+      targetValue: 140,
+      status: 'deferred',
+    },
+  ],
+});
+check(
+  'ручной старт сохраняет категорию и связь с прогрессом',
+  normalizedWithStart.manualResults.wrpf_bench_press?.value === 110.3 &&
+    normalizedWithStart.manualResults.wrpf_bench_press?.groupId === 'wrpf_bench_press_100' &&
+    normalizedWithStart.manualResults.wrpf_bench_press?.progressLinked === true,
+  JSON.stringify(normalizedWithStart.manualResults.wrpf_bench_press),
+);
+check(
+  'нормализация сохраняет id, статус, категорию, старт и совмещение целей',
+  normalizedWithStart.goals.length === 2 &&
+    normalizedWithStart.goals[0].id === 'goal_bench' &&
+    normalizedWithStart.goals[0].status === 'active' &&
+    normalizedWithStart.goals[0].groupId === 'wrpf_bench_press_100' &&
+    normalizedWithStart.goals[0].startValue === 110.2 &&
+    normalizedWithStart.goals[0].startLevel === '2_adult' &&
+    normalizedWithStart.goals[0].comboId === 'combo_1' &&
+    normalizedWithStart.goals[0].mergedWith?.includes('goal_variant') &&
+    normalizedWithStart.goals[1].status === 'deferred' &&
+    normalizedWithStart.goals[1].baseKey === 'bench_press',
+  normalizedWithStart.goals[0].status,
+);
+
+const wizardGoalOne = rankWizard.buildGoalRecord({
+  goals: [],
+  movement: movement('wrpf_bench_press'),
+  groupId: 'wrpf_bench_press_82_5',
+  startValue: 110,
+  startLevel: '2_adult',
+  level: 'cms',
+  targetValue: 137.5,
+  targetDate: '2027-03-01',
+  now: '2026-12-27T10:00:00.000Z',
+}).goal;
+const wizardGoalVariant = rankWizard.buildGoalRecord({
+  goals: [wizardGoalOne],
+  movement: movement('wrpf_bench_press_single_ply'),
+  groupId: 'single-ply_82_5',
+  startValue: 110,
+  level: 'cms',
+  targetValue: 140,
+  now: '2026-12-27T10:05:00.000Z',
+}).goal;
+const wizardGoalWithPlan = { ...wizardGoalOne, plan: fallbackPlan };
+const sameTargetEdit = rankWizard.buildGoalRecord({
+  goals: [wizardGoalWithPlan],
+  existing: wizardGoalWithPlan,
+  movement: movement('wrpf_bench_press'),
+  groupId: 'wrpf_bench_press_82_5',
+  startValue: 110,
+  startLevel: '2_adult',
+  level: 'cms',
+  targetValue: 137.5,
+  targetDate: '2027-03-01',
+});
+const movedTargetEdit = rankWizard.buildGoalRecord({
+  goals: [wizardGoalWithPlan],
+  existing: wizardGoalWithPlan,
+  movement: movement('wrpf_bench_press'),
+  groupId: 'wrpf_bench_press_82_5',
+  startValue: 110,
+  startLevel: '2_adult',
+  level: 'cms',
+  targetValue: 150,
+  targetDate: '2027-03-01',
+});
+check(
+  'правка без изменения цели сохраняет план, а смена цели или категории сбрасывает старый',
+  sameTargetEdit.planReset === false &&
+    sameTargetEdit.goal.plan?.id === fallbackPlan.id &&
+    movedTargetEdit.planReset === true &&
+    !movedTargetEdit.goal.plan &&
+    movedTargetEdit.goal.id === wizardGoalOne.id,
+  `same=${sameTargetEdit.planReset}; moved=${movedTargetEdit.planReset}`,
+);
+check(
+  'одна цель на вариант упражнения, у разных вариантов разные id и общая база',
+  wizardGoalOne.id === 'goal_wrpf_bench_press' &&
+    wizardGoalVariant.id === 'goal_wrpf_bench_press_single_ply' &&
+    wizardGoalOne.baseKey === 'bench_press' &&
+    wizardGoalVariant.baseKey === 'bench_press' &&
+    wizardGoalOne.targetValue === 137.5 &&
+    wizardGoalVariant.targetValue === 140,
+  `${wizardGoalOne.id} / ${wizardGoalVariant.id}`,
+);
+const overlapActive = rankWizard.findOverlappingActiveGoals(
+  [wizardGoalOne],
+  rankWizard.movementBaseKey('wrpf_bench_press_single_ply'),
+  { excludeGoalId: wizardGoalVariant.id },
+);
+check(
+  'пересечение ищется по базе упражнения среди активных целей',
+  overlapActive.length === 1 && overlapActive[0].id === wizardGoalOne.id,
+  `пересечений=${overlapActive.length}`,
+);
+const mergedGoalsResult = rankWizard.mergeGoalsForCombo(
+  [wizardGoalOne],
+  wizardGoalVariant,
+  wizardGoalOne,
+);
+check(
+  '«Совместить» связывает две цели общим comboId и обоими id',
+  mergedGoalsResult.goals.length === 2 &&
+    Boolean(mergedGoalsResult.comboId) &&
+    mergedGoalsResult.goals.every(
+      (goal) =>
+        goal.comboId === mergedGoalsResult.comboId &&
+        goal.status === 'active' &&
+        goal.mergedWith?.length === 1,
+    ) &&
+    new Set(mergedGoalsResult.goals.map((goal) => goal.id)).size === 2,
+  `${mergedGoalsResult.comboId} / ${mergedGoalsResult.memberIds.join(',')}`,
+);
+const planFixture = { ...fallbackPlan, id: 'combo_plan' };
+const withComboPlans = mergedGoalsResult.goals.map((goal) => ({ ...goal, plan: planFixture }));
+const deferredCombo = rankWizard.deferGoalSafely(
+  withComboPlans,
+  mergedGoalsResult.memberIds[1],
+);
+check(
+  '«Отложить» распадает совмещение и сбрасывает общий план у обеих целей',
+  deferredCombo.find((goal) => goal.id === mergedGoalsResult.memberIds[1])?.status === 'deferred' &&
+    deferredCombo.every((goal) => !goal.comboId && !goal.plan && !goal.mergedWith),
+  deferredCombo.map((goal) => `${goal.id}:${goal.status}:${goal.plan ? 'plan' : 'no-plan'}`).join(','),
+);
+const reactivated = rankWizard.setGoalStatusInList(
+  deferredCombo,
+  mergedGoalsResult.memberIds[1],
+  'active',
+);
+check(
+  'отложенную цель можно вернуть в активные',
+  reactivated.find((goal) => goal.id === mergedGoalsResult.memberIds[1])?.status === 'active',
+);
+
+const comboRequest = {
+  goalId: wizardGoalOne.id,
+  movementId: 'wrpf_bench_press',
+  level: 'cms',
+  targetValue: 137.5,
+  targetDate: '2027-03-01',
+  currentValue: 110,
+  groupId: 'wrpf_bench_press_82_5',
+  groupLabel: 'До 82.5 кг',
+  startValue: 110,
+  answers,
+  today: '2026-12-27',
+  goals: [
+    {
+      goalId: wizardGoalVariant.id,
+      movementId: 'wrpf_bench_press_single_ply',
+      level: 'cms',
+      targetValue: 140,
+      targetDate: '2027-03-01',
+      currentValue: 110,
+      groupId: 'single-ply_82_5',
+      groupLabel: 'До 82.5 кг',
+      startValue: 110,
+    },
+  ],
+};
+const comboFallback = rankMentor.buildFallbackRankPlan(comboRequest, mentorMovement);
+check(
+  'совмещённый fallback-план покрывает обе цели и честно предупреждает о медленном темпе',
+  comboFallback.summary.includes('Совмещённый план') &&
+    comboFallback.summary.includes('137.5') &&
+    comboFallback.summary.includes('140') &&
+    comboFallback.weeks.length >= 8 &&
+    comboFallback.warnings.some((line) => line.includes('обе цели растут медленнее')),
+  comboFallback.summary.slice(0, 180),
+);
+const comboGoalInputs = [
+  {
+    goalId: wizardGoalOne.id,
+    movementId: 'wrpf_bench_press',
+    movementName: mentorMovement.name,
+    level: 'cms',
+    targetValue: 137.5,
+    groupLabel: 'До 82.5 кг',
+  },
+  comboRequest.goals[0],
+];
+check(
+  'проверка совмещённого плана принимает план с обеими целями и отклоняет потерю второй',
+  rankMentor.planCoversCombinedGoals(comboFallback, comboGoalInputs) &&
+    !rankMentor.planCoversCombinedGoals(
+      {
+        ...comboFallback,
+        summary: 'Жим штанги лежа 137.5 кг',
+        feasibility: '',
+        weeks: [],
+        weeklySchedule: [],
+        templates: [],
+        milestones: [],
+        warnings: [],
+      },
+      comboGoalInputs,
+    ),
+);
+const comboPrompt = rankMentor.buildRankPlanPrompt(comboRequest, mentorMovement, comboFallback);
+check(
+  'промпт совмещённого плана перечисляет обе цели и категорию',
+  comboPrompt.includes('Совмещённые цели') &&
+    comboPrompt.includes('До 82.5 кг') &&
+    comboPrompt.includes('140') &&
+    comboPrompt.includes('обе цели растут одновременно'),
+);
+const comboSwimQuestions = rankMentor.buildMentorQuestions({
+  user: baseMentorUser,
+  movement: mentorMovement,
+  goals: [{ movementId: 'swim_50m' }],
+});
+check(
+  'вопросы наставника для совмещённой цели учитывают второе движение',
+  comboSwimQuestions.some((question) => question.key === 'pool_access'),
+);
+const startOnlyComboPlan = rankMentor.buildFallbackRankPlan(
+  { ...comboRequest, goals: [], currentValue: undefined, startValue: 110 },
+  mentorMovement,
+);
+const withoutStartPlan = rankMentor.buildFallbackRankPlan(
+  { ...comboRequest, goals: [], currentValue: undefined, startValue: undefined },
+  mentorMovement,
+);
+check(
+  'одиночный fallback-план использует стартовую отметку вместо пустого текущего результата',
+  startOnlyComboPlan.milestones.some((item) => item.target.includes('Ориентир')) &&
+    !withoutStartPlan.milestones.some((item) => item.target.includes('Ориентир')) &&
+    startOnlyComboPlan.warnings.some((line) => line.includes('До 82.5 кг')),
+  startOnlyComboPlan.milestones.map((item) => item.target).join(' | ').slice(0, 140),
+);
 
 console.log(failures === 0 ? '\nВСЕ ПРОВЕРКИ РАЗРЯДОВ ПРОЙДЕНЫ' : `\nПРОВАЛОВ: ${failures}`);
 process.exit(failures === 0 ? 0 : 1);

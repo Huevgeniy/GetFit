@@ -140,8 +140,9 @@ import {
   buildFallbackRankPlan,
   buildRankPlanPrompt,
   normalizeRankPlan,
+  planCoversCombinedGoals,
 } from './src/lib/rankMentor.ts';
-import type { RankPlanRequest } from './src/lib/rankMentor.ts';
+import type { RankPlanGoalInput, RankPlanRequest } from './src/lib/rankMentor.ts';
 
 /** Единый контекст текущего /api/ai/* запроса (без протаскивания через все обработчики). */
 const aiRequestContext = new AsyncLocalStorage<{ aiContext: any }>();
@@ -3401,9 +3402,47 @@ app.post('/api/ai/rank-plan', async (req, res) => {
       }
     }
 
+    const extraGoals: RankPlanGoalInput[] = [];
+    const seenGoalMovements = new Set<string>([movement.id]);
+    const rawGoals = Array.isArray(body.goals) ? body.goals : [];
+    for (const rawGoal of rawGoals.slice(0, 6)) {
+      if (!rawGoal || typeof rawGoal !== 'object') continue;
+      const goalMovementId = String((rawGoal as any).movementId || '').trim();
+      if (!goalMovementId || seenGoalMovements.has(goalMovementId)) continue;
+      const goalMovement = SPORT_MOVEMENTS.find((item) => item.id === goalMovementId);
+      const goalTarget = Number((rawGoal as any).targetValue);
+      if (!goalMovement || !Number.isFinite(goalTarget) || goalTarget <= 0) continue;
+      seenGoalMovements.add(goalMovementId);
+      const raw = rawGoal as Record<string, any>;
+      const goalStart = Number(raw.startValue);
+      const goalCurrent = Number(raw.currentValue);
+      extraGoals.push({
+        goalId: typeof raw.goalId === 'string' ? raw.goalId.slice(0, 120) : undefined,
+        movementId: goalMovement.id,
+        movementName: goalMovement.name,
+        level: typeof raw.level === 'string' ? raw.level.slice(0, 30) : typeof body.level === 'string' ? body.level.slice(0, 30) : undefined,
+        targetValue: goalTarget,
+        targetDate:
+          typeof raw.targetDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw.targetDate)
+            ? raw.targetDate.slice(0, 10)
+            : undefined,
+        currentValue:
+          Number.isFinite(goalCurrent) && goalCurrent > 0
+            ? goalCurrent
+            : undefined,
+        currentTitle: typeof raw.currentTitle === 'string' ? raw.currentTitle.slice(0, 120) : undefined,
+        unit: typeof raw.unit === 'string' && raw.unit ? raw.unit.slice(0, 20) : goalMovement.unit,
+        groupId: typeof raw.groupId === 'string' ? raw.groupId.slice(0, 100) : undefined,
+        groupLabel: typeof raw.groupLabel === 'string' ? raw.groupLabel.slice(0, 120) : undefined,
+        startValue: Number.isFinite(goalStart) && goalStart > 0 ? goalStart : undefined,
+        startLevel: typeof raw.startLevel === 'string' ? raw.startLevel.slice(0, 30) : undefined,
+      });
+    }
+    const startValueBody = Number(body.startValue);
     const request: RankPlanRequest = {
+      goalId: typeof body.goalId === 'string' ? body.goalId.slice(0, 120) : undefined,
       movementId: movement.id,
-      level: typeof body.level === 'string' ? body.level : undefined,
+      level: typeof body.level === 'string' ? body.level.slice(0, 30) : undefined,
       targetValue,
       targetDate:
         typeof body.targetDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(body.targetDate)
@@ -3416,6 +3455,11 @@ app.post('/api/ai/rank-plan', async (req, res) => {
       currentTitle:
         typeof body.currentTitle === 'string' ? body.currentTitle.slice(0, 120) : undefined,
       unit: typeof body.unit === 'string' ? body.unit.slice(0, 20) : movement.unit,
+      groupId: typeof body.groupId === 'string' ? body.groupId.slice(0, 100) : undefined,
+      groupLabel: typeof body.groupLabel === 'string' ? body.groupLabel.slice(0, 120) : undefined,
+      startValue: Number.isFinite(startValueBody) && startValueBody > 0 ? startValueBody : undefined,
+      startLevel: typeof body.startLevel === 'string' ? body.startLevel.slice(0, 30) : undefined,
+      ...(extraGoals.length > 0 ? { goals: extraGoals } : {}),
       answers,
       today:
         typeof body.today === 'string' && /^\d{4}-\d{2}-\d{2}/.test(body.today)
@@ -3431,6 +3475,24 @@ app.post('/api/ai/rank-plan', async (req, res) => {
     const fallback = buildFallbackRankPlan(request, movement);
     let plan = fallback;
     let provider = 'fallback';
+    const combinedGoalInputs: RankPlanGoalInput[] = [
+      {
+        goalId: request.goalId,
+        movementId: movement.id,
+        movementName: movement.name,
+        level: request.level,
+        targetValue,
+        targetDate: request.targetDate,
+        currentValue: request.currentValue,
+        currentTitle: request.currentTitle,
+        unit: request.unit,
+        groupId: request.groupId,
+        groupLabel: request.groupLabel,
+        startValue: request.startValue,
+        startLevel: request.startLevel,
+      },
+      ...extraGoals,
+    ];
     try {
       const aiContext =
         normalizeIncomingAiContext(body.aiContext) ||
@@ -3449,6 +3511,10 @@ app.post('/api/ai/rank-plan', async (req, res) => {
         if (parsed) {
           plan = normalizeRankPlan(parsed, fallback, aiResult.provider);
           provider = plan.provider || aiResult.provider;
+          if (combinedGoalInputs.length > 1 && !planCoversCombinedGoals(plan, combinedGoalInputs)) {
+            plan = { ...fallback, provider: 'fallback' };
+            provider = 'fallback';
+          }
           if (provider !== 'fallback' && request.comment && plan.revisions?.length) {
             const revisions = plan.revisions.slice();
             const last = revisions[revisions.length - 1];

@@ -244,8 +244,19 @@ export interface UserAiContext {
     notes?: string;
   };
   ranks: {
-    manualResults: Array<{ movementId: string; value: number; date?: string; note?: string }>;
-    goals: Array<{ movementId: string; level: string; targetValue: number; targetDate?: string }>;
+    manualResults: Array<{ movementId: string; value: number; date?: string; note?: string; groupId?: string }>;
+    goals: Array<{
+      id?: string;
+      movementId: string;
+      level: string;
+      targetValue: number;
+      targetDate?: string;
+      status?: string;
+      groupId?: string;
+      startValue?: number;
+      startLevel?: string;
+      comboId?: string;
+    }>;
     legacyGoal?: { movement?: string; rank?: string; value?: number };
   };
   lab: {
@@ -418,14 +429,21 @@ export function buildUserAiContext(input: BuildAiContextInput = {}): UserAiConte
       value: round1(Number(item.value)),
       date: item.date || undefined,
       note: cleanText(item.note, 120) || undefined,
+      groupId: cleanText(item.groupId, 100) || undefined,
     }));
   const goals = asArray<any>(rankState.goals)
     .slice(0, 8)
     .map((goal) => ({
+      id: cleanText(goal.id, 120) || undefined,
       movementId: cleanText(goal.movementId, 60),
       level: cleanText(goal.level, 30),
       targetValue: round1(num(goal.targetValue)),
       targetDate: goal.targetDate || undefined,
+      status: cleanText(goal.status, 20) || undefined,
+      groupId: cleanText(goal.groupId, 100) || undefined,
+      startValue: num(goal.startValue) > 0 ? round1(num(goal.startValue)) : undefined,
+      startLevel: cleanText(goal.startLevel, 30) || undefined,
+      comboId: cleanText(goal.comboId, 120) || undefined,
     }))
     .filter((goal) => goal.movementId && goal.targetValue > 0);
 

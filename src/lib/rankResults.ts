@@ -11,6 +11,7 @@ import type {
   PersonalRecord,
   ProgressVariant,
   SportMovement,
+  SportRankGoal,
   SportRankManualResult,
   SportRankState,
   UserProfile,
@@ -22,6 +23,7 @@ import {
   type RankComparisonResult,
   type RankLookupOptions,
 } from '../data/ranksData';
+import { movementBaseKey } from './rankWizard';
 import {
   bodyweightInfoFor,
   buildManualWorkoutRecord,
@@ -642,21 +644,56 @@ export function normalizeRankState(raw: unknown): SportRankState {
       };
     }
   }
-  const goals = Array.isArray(value.goals)
-    ? value.goals
-        .filter((goal: any) => goal && typeof goal === 'object')
-        .map((goal: any, index: number) => ({
-          movementId: String(goal.movementId || '').trim(),
-          level: String(goal.level || 'cms') as any,
-          targetValue: round1(numeric(goal.targetValue)),
-          targetDate: /^\d{4}-\d{2}-\d{2}/.test(String(goal.targetDate || ''))
-            ? String(goal.targetDate).slice(0, 10)
-            : undefined,
-          createdAt: typeof goal.createdAt === 'string' && goal.createdAt ? goal.createdAt : new Date().toISOString(),
-          plan: goal.plan && typeof goal.plan === 'object' ? goal.plan : undefined,
-        }))
-        .filter((goal: any) => goal.movementId && goal.targetValue > 0)
-    : [];
+  const goals: SportRankGoal[] = [];
+  const usedGoalIds = new Set<string>();
+  if (Array.isArray(value.goals)) {
+    value.goals.forEach((goal: any, index: number) => {
+      if (!goal || typeof goal !== 'object') return;
+      const movementId = String(goal.movementId || '').trim();
+      const targetValue = round1(numeric(goal.targetValue));
+      if (!movementId || targetValue <= 0) return;
+      const baseId = `goal_${movementId}`;
+      let id = typeof goal.id === 'string' && goal.id.trim() ? goal.id.trim().slice(0, 120) : '';
+      if (!id) id = usedGoalIds.has(baseId) ? `${baseId}_${index + 1}` : baseId;
+      while (usedGoalIds.has(id)) id = `${id}_${index + 1}`;
+      usedGoalIds.add(id);
+      const startValue = numeric(goal.startValue) > 0 ? round1(numeric(goal.startValue)) : undefined;
+      const startLevel =
+        typeof goal.startLevel === 'string' && goal.startLevel.trim()
+          ? (goal.startLevel.trim() as SportRankGoal['level'])
+          : undefined;
+      const groupId =
+        typeof goal.groupId === 'string' && goal.groupId.trim() ? goal.groupId.trim() : undefined;
+      const baseKey =
+        typeof goal.baseKey === 'string' && goal.baseKey.trim()
+          ? goal.baseKey.trim()
+          : movementBaseKey(movementId);
+      const mergedWithRaw = Array.isArray(goal.mergedWith)
+        ? goal.mergedWith.map((item: unknown) => String(item || '').trim()).filter(Boolean)
+        : [];
+      const mergedWith: string[] | undefined = mergedWithRaw.length > 0 ? Array.from(new Set(mergedWithRaw)) : undefined;
+      const comboId =
+        typeof goal.comboId === 'string' && goal.comboId.trim() ? goal.comboId.trim() : undefined;
+      goals.push({
+        id,
+        movementId,
+        level: String(goal.level || 'cms') as SportRankGoal['level'],
+        targetValue,
+        targetDate: /^\d{4}-\d{2}-\d{2}/.test(String(goal.targetDate || ''))
+          ? String(goal.targetDate).slice(0, 10)
+          : undefined,
+        createdAt: typeof goal.createdAt === 'string' && goal.createdAt ? goal.createdAt : new Date().toISOString(),
+        status: goal.status === 'deferred' ? 'deferred' : 'active',
+        ...(groupId ? { groupId } : {}),
+        ...(startValue ? { startValue } : {}),
+        ...(startLevel ? { startLevel } : {}),
+        ...(baseKey ? { baseKey } : {}),
+        ...(comboId ? { comboId } : {}),
+        ...(mergedWith && mergedWith.length > 0 ? { mergedWith } : {}),
+        plan: goal.plan && typeof goal.plan === 'object' ? goal.plan : undefined,
+      });
+    });
+  }
   return { manualResults, goals };
 }
 
@@ -695,10 +732,13 @@ export function migrateLegacyRankState(user: UserProfile): SportRankState | unde
     goals: [
       ...(existing?.goals || []),
       {
+        id: `goal_${movement.id}`,
         movementId: movement.id,
         level: level as any,
         targetValue,
         createdAt: new Date().toISOString(),
+        status: 'active',
+        baseKey: movementBaseKey(movement.id),
       },
     ],
   };

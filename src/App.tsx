@@ -74,6 +74,8 @@ import {
 import { getFeatureFlags } from './lib/features';
 import { buildUserAiContext, setAiContextProvider } from './lib/aiContext';
 import { SPORT_MOVEMENTS, compareResultWithRanks } from './data/ranksData';
+import { selectRankGroup } from './data/ranksData';
+import { buildGoalRecord, upsertGoal } from './lib/rankWizard';
 import {
   buildRankProgressRecord,
   migrateLegacyRankState,
@@ -1686,15 +1688,32 @@ export default function App() {
     title: string,
     movementId: string,
     goalValue: number,
-    extra?: { level?: RankLevel; targetDate?: string; movementName?: string },
+    extra?: {
+      level?: RankLevel;
+      targetDate?: string;
+      movementName?: string;
+      groupId?: string;
+      startValue?: number;
+      startLevel?: RankLevel;
+    },
   ) => {
     const movement = SPORT_MOVEMENTS.find(item => item.id === movementId);
+    if (!movement || !Number.isFinite(goalValue) || goalValue <= 0) return;
     setUser(prev => {
       const base = normalizeRankState(prev.rankState);
       const existingGoals = base.goals || [];
-      const index = existingGoals.findIndex(goal => goal.movementId === movementId);
+      const existing = existingGoals.find(goal => goal.movementId === movementId) || null;
+      let groupId = extra?.groupId || existing?.groupId;
+      if (!groupId) {
+        const lookup = selectRankGroup(movement, {
+          gender: prev.gender,
+          age: prev.age,
+          weightKg: Number(prev.currentWeight) || undefined,
+        });
+        groupId = lookup.group?.id;
+      }
       let level = extra?.level;
-      if (!level && movement) {
+      if (!level) {
         const comparison = compareResultWithRanks(
           movementId,
           Number(prev.currentWeight) || 0,
@@ -1703,25 +1722,26 @@ export default function App() {
             gender: prev.gender,
             age: prev.age,
             weightKg: Number(prev.currentWeight) || undefined,
+            ...(groupId ? { groupId } : {}),
           },
         );
         const matched = comparison?.allRanks.find(
           item => Math.abs(item.criteria.requiredValue - goalValue) < 0.05,
         );
-        level = matched?.criteria.level;
+        level = matched?.criteria.level || comparison?.nextRank?.level;
       }
-      const goal: SportRankGoal = {
-        movementId,
+      const built = buildGoalRecord({
+        goals: existingGoals,
+        existing,
+        movement,
+        groupId,
+        startValue: Number(extra?.startValue ?? existing?.startValue) || 0,
+        startLevel: extra?.startLevel || existing?.startLevel,
         level: (level || 'cms') as RankLevel,
         targetValue: goalValue,
-        targetDate: extra?.targetDate || undefined,
-        createdAt: index >= 0 ? existingGoals[index].createdAt : new Date().toISOString(),
-        plan: index >= 0 ? existingGoals[index].plan : undefined,
-      };
-      const nextGoals =
-        index >= 0
-          ? existingGoals.map((item, i) => (i === index ? { ...item, ...goal } : item))
-          : [...existingGoals, goal];
+        targetDate: extra?.targetDate || existing?.targetDate,
+      });
+      const nextGoals = upsertGoal(existingGoals, built.goal);
       return {
         ...prev,
         targetRankTitle: title,
