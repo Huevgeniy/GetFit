@@ -185,7 +185,28 @@ const state = {
       manualResults: {
         wrpf_bench_press: { movementId: 'wrpf_bench_press', value: 120, date: '2026-12-20', note: 'зал' },
       },
-      goals: [{ movementId: 'wrpf_bench_press', level: 'cms', targetValue: 130, targetDate: '2027-03-01' }],
+      goals: [
+        {
+          id: 'goal_wrpf_bench_press',
+          movementId: 'wrpf_bench_press',
+          level: 'cms',
+          targetValue: 130,
+          targetDate: '2027-03-01',
+          status: 'active',
+          groupId: 'wrpf_bench_press_82_5',
+          startValue: 120,
+          plan: {
+            provider: 'deepseek',
+            summary: 'Жим штанги лежа — цель «КМС»: 130 кг',
+            weeks: [{ week: 1, days: [] }, { week: 2, days: [] }],
+            revisions: [
+              { at: '2026-12-25T10:00:00.000Z', comment: 'меньше дней' },
+              { at: '2026-12-26T10:00:00.000Z', comment: 'добавь подсобку' },
+            ],
+          },
+        },
+        { movementId: 'wrpf_squat', level: 'ms', targetValue: 180, targetDate: '2027-06-01' },
+      ],
     },
     targetRankMovement: 'wrpf_bench_press',
     targetRankTitle: 'КМС',
@@ -309,7 +330,21 @@ check(
   'разряды: ручные результаты, цели и старая цель',
   ctx.ranks.manualResults[0]?.movementId === 'wrpf_bench_press' &&
     ctx.ranks.goals[0]?.targetValue === 130 &&
+    ctx.ranks.goals[0]?.status === 'active' &&
+    ctx.ranks.goals[0]?.groupId === 'wrpf_bench_press_82_5' &&
+    ctx.ranks.goals[1]?.targetValue === 180 &&
+    ctx.ranks.goals[1]?.plan === undefined &&
     ctx.ranks.legacyGoal?.value === 130,
+);
+check(
+  'разряды: цель передаёт выжимку плана и последнюю правку',
+  ctx.ranks.goals[0]?.plan?.provider === 'deepseek' &&
+    ctx.ranks.goals[0]?.plan?.weeks === 2 &&
+    ctx.ranks.goals[0]?.plan?.summary?.includes('130 кг') &&
+    ctx.ranks.goals[0]?.plan?.revisions === 2 &&
+    ctx.ranks.goals[0]?.plan?.lastRevisionComment === 'добавь подсобку' &&
+    ctx.ranks.goals[0]?.plan?.lastRevisionAt === '2026-12-26T10:00:00.000Z',
+  JSON.stringify(ctx.ranks.goals[0]?.plan),
 );
 check(
   'лаборатория и база знаний попадают в контекст',

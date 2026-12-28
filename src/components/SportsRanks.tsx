@@ -65,6 +65,7 @@ import {
   applyMentorAnswers,
   buildFallbackRankPlan,
   buildMentorQuestions,
+  effectiveMentorAnswers,
   inferKnownFacts,
   rankLevelTitle,
   type MentorQuestion,
@@ -155,6 +156,8 @@ interface WizardOverlapPrompt {
   overlapGoal: SportRankGoal;
   manualEntry?: SportRankManualResult;
   existingGoalId?: string;
+  /** Внести стартовую отметку в «Прогресс» после подтверждения цели. */
+  syncStartToProgress?: boolean;
 }
 
 function firstRelevantMovementId(categories: string[]): string {
@@ -968,13 +971,32 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
     nextGoals: SportRankGoal[],
     manualEntry: SportRankManualResult | undefined,
     message: string,
+    options: { syncStartToProgress?: boolean } = {},
   ) => {
-    applyGoals(nextGoals, manualEntry);
+    let finalManual = manualEntry;
+    let syncNote = '';
+    // Синхронизация с «Прогрессом» — только после подтверждения цели
+    // (в том числе после выбора «Совместить»/«Отложить» в окне пересечения).
+    if (manualEntry && options.syncStartToProgress) {
+      const movement = movementById(manualEntry.movementId);
+      if (movement && onSyncToProgress) {
+        const ref = onSyncToProgress(movement, manualEntry.value, manualEntry.note);
+        if (ref) {
+          finalManual = { ...manualEntry, progressLinked: true, progressRef: ref };
+          syncNote = ' Стартовая отметка внесена в «Прогресс».';
+        } else {
+          syncNote = ' Не удалось внести старт в «Прогресс».';
+        }
+      } else if (movement && !onSyncToProgress) {
+        syncNote = ' Синхронизация с «Прогрессом» недоступна.';
+      }
+    }
+    applyGoals(nextGoals, finalManual);
     setWizardOpen(false);
     setWizard(createWizardState());
     setOverlapPrompt(null);
     setWizardError('');
-    setNotice(message);
+    setNotice(`${message}${syncNote}`);
   };
 
   const handleSaveWizard = () => {
@@ -1018,6 +1040,9 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
       level: targetLevel || 'cms',
       targetValue: targetNum,
       targetDate: wizard.targetDate,
+      // Правка сохраняет статус существующей цели, а новая цель из мастера активна
+      // (в том числе если этот вариант раньше был отложен).
+      status: existingGoal ? goalStatusOf(existingGoal) : 'active',
       now: new Date().toISOString(),
     });
     const summary = findSummary(movement.id);
@@ -1027,11 +1052,6 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
     let manualEntry: SportRankManualResult | undefined;
     if (shouldSaveStart) {
       const previousManual = base.manualResults?.[movement.id];
-      let progressRef: string | undefined;
-      if (wizard.saveStartToProgress && onSyncToProgress) {
-        const ref = onSyncToProgress(movement, startNum, 'Стартовая отметка для цели');
-        if (ref) progressRef = ref;
-      }
       manualEntry = buildManualResultEntry({
         movementId: movement.id,
         value: startNum,
@@ -1042,7 +1062,6 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
             : 'Стартовая отметка для цели (изменена)',
         groupId: resolved.groupId,
         existing: previousManual,
-        ...(progressRef ? { progressLinked: true, progressRef } : {}),
       });
     }
     const overlap = findOverlappingActiveGoals(baseGoals, movementBaseKey(movement.id), {
@@ -1056,6 +1075,7 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
         overlapGoal: overlap[0],
         manualEntry,
         existingGoalId: existingGoal ? built.goal.id : undefined,
+        syncStartToProgress: wizard.saveStartToProgress,
       });
       return;
     }
@@ -1072,6 +1092,7 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
       resolvedGoals,
       manualEntry,
       `Цель сохранена: ${movementShortName(movement)}${groupLabel} — ${rankLevelTitle(built.goal.level)} · ${formatValue(built.goal.targetValue, movement.unit)}. План собирается после вопросов наставника.`,
+      { syncStartToProgress: wizard.saveStartToProgress },
     );
   };
 
@@ -1103,6 +1124,7 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
       merged,
       overlapPrompt.manualEntry,
       'Цели совмещены: один общий план на обе цели — обе растут медленнее, но одновременно.',
+      { syncStartToProgress: overlapPrompt.syncStartToProgress },
     );
   };
 
@@ -1134,6 +1156,7 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
       nextGoals,
       overlapPrompt.manualEntry,
       'Цель отложена — отдельный план можно собрать сразу или позже.',
+      { syncStartToProgress: overlapPrompt.syncStartToProgress },
     );
   };
 
@@ -1270,6 +1293,7 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
       const cleaned = String(value || '').trim().slice(0, 300);
       if (cleaned) answers[key] = cleaned;
     }
+    const effectiveAnswers = effectiveMentorAnswers(user?.aiMemory, answers);
     if (!isRevision && onUpdateUser && Object.keys(answers).length > 0) {
       const nextMemory = applyMentorAnswers(user?.aiMemory, answers);
       onUpdateUser({ aiMemory: nextMemory });
@@ -1323,7 +1347,7 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
       startValue: currentGoal.startValue,
       startLevel: currentGoal.startLevel,
       ...(extraGoalInputs.length > 0 ? { goals: extraGoalInputs } : {}),
-      answers,
+      answers: effectiveAnswers,
       today,
       ...(comment ? { comment } : {}),
       ...(previousPlan ? { previousPlan } : {}),
@@ -1332,18 +1356,26 @@ export const SportsRanks: React.FC<SportsRanksProps> = ({
     setPlanError('');
     let plan: RankGoalPlan | null = null;
     try {
-      const response = await aiJson<{ plan?: RankGoalPlan }>('/api/ai/rank-plan', {
-        ...request,
-        userProfile: user,
-      });
+      const response = await aiJson<{ plan?: RankGoalPlan; aiMemory?: UserProfile['aiMemory'] }>(
+        '/api/ai/rank-plan',
+        {
+          ...request,
+          userProfile: user,
+        },
+      );
+      if (Array.isArray(response?.aiMemory) && onUpdateUser) {
+        onUpdateUser({ aiMemory: response.aiMemory });
+      }
       if (response?.plan && typeof response.plan === 'object' && response.plan.summary) {
         plan = response.plan;
       }
     } catch {
       // Ниже используем детерминированный план — приложение работает без ИИ.
     }
-    if (!plan) plan = buildFallbackRankPlan(request, movement);
-    plan = { ...plan, answers: { ...(plan.answers || {}), ...answers } };
+    if (!plan) {
+      plan = buildFallbackRankPlan({ ...request, answers: effectiveAnswers }, movement);
+    }
+    plan = { ...plan, answers: { ...(plan.answers || {}), ...effectiveAnswers } };
     if (!isRevision) {
       const priorRevisions =
         currentGoal.plan?.revisions?.length

@@ -531,6 +531,363 @@ check(
   wrongQuoteAi.provider === 'local' && wrongQuoteAi.findings.every((item) => item.quote !== 'Жим 300 кг'),
 );
 
+/* 6.1 Свободный текст: несколько упражнений, разделители, числительные, даты, хвосты */
+const multiExerciseAnalysis = rankText.analyzeRankTextLocal(
+  'Жим лёжа 100 кг на 5, присед 150 кг 3х5, подтягивания 12, 10, 8',
+  now,
+);
+check(
+  'несколько упражнений и подходов в одном тексте разбираются без путаницы',
+  multiExerciseAnalysis.findings.length === 3 &&
+    multiExerciseAnalysis.findings[0]?.movementId === 'wrpf_bench_press' &&
+    multiExerciseAnalysis.findings[0]?.value === 116.7 &&
+    multiExerciseAnalysis.findings[1]?.movementId === 'wrpf_squat' &&
+    multiExerciseAnalysis.findings[1]?.value === 175 &&
+    multiExerciseAnalysis.findings[2]?.movementId === 'bodyweight_pullups' &&
+    multiExerciseAnalysis.findings[2]?.value === 12,
+  multiExerciseAnalysis.findings.map((item) => `${item.movementId}=${item.value}`).join('; '),
+);
+const separatorAnalysis = rankText.analyzeRankTextLocal(
+  'Становая тяга 120 кг х 5; жим лёжа 80 кг × 8; приседания 100 кг * 5',
+  now,
+);
+check(
+  'разбор понимает разделители х, ×, * и разные регистры',
+  separatorAnalysis.findings.length === 3 &&
+    separatorAnalysis.findings[0]?.movementId === 'wrpf_deadlift' &&
+    separatorAnalysis.findings[0]?.value === 140 &&
+    separatorAnalysis.findings[1]?.movementId === 'wrpf_bench_press' &&
+    separatorAnalysis.findings[1]?.value === 101.3 &&
+    separatorAnalysis.findings[2]?.movementId === 'wrpf_squat' &&
+    separatorAnalysis.findings[2]?.value === 116.7,
+  separatorAnalysis.findings.map((item) => `${item.movementId}=${item.value}`).join('; '),
+);
+const wordsOperatorAnalysis = rankText.analyzeRankTextLocal(
+  'Жим лёжа 90 кг на 6, приседания по 100 кг 5 раз, подтягивания чисто 12',
+  now,
+);
+check(
+  'разбор понимает «на», «по» и «чисто» между весом и повторами',
+  wordsOperatorAnalysis.findings.length === 3 &&
+    wordsOperatorAnalysis.findings[0]?.value === 108 &&
+    wordsOperatorAnalysis.findings[1]?.value === 116.7 &&
+    wordsOperatorAnalysis.findings[2]?.movementId === 'bodyweight_pullups' &&
+    wordsOperatorAnalysis.findings[2]?.value === 12,
+  wordsOperatorAnalysis.findings.map((item) => `${item.movementId}=${item.value}`).join('; '),
+);
+const numeralWeightAnalysis = rankText.analyzeRankTextLocal(
+  'Сегодня поднял сто килограмм на пять в жиме лёжа',
+  now,
+);
+check(
+  'числительные в весе и повторах дают расчёт и дату',
+  numeralWeightAnalysis.findings[0]?.movementId === 'wrpf_bench_press' &&
+    numeralWeightAnalysis.findings[0]?.value === 116.7 &&
+    numeralWeightAnalysis.findings[0]?.date === '2026-12-26' &&
+    numeralWeightAnalysis.questions.some((question) => question.includes('жим лёжа')),
+  JSON.stringify(numeralWeightAnalysis.findings[0] || null),
+);
+const shortDistanceAnalysis = rankText.analyzeRankTextLocal('Сотка за 13,2 секунды', now);
+const kiloAnalysis = rankText.analyzeRankTextLocal('Присел 120 кило на 3', now);
+check(
+  '«сотка» и «кило» распознаются как результат и вес',
+  shortDistanceAnalysis.findings[0]?.movementId === 'run_100m' &&
+    shortDistanceAnalysis.findings[0]?.value === 13.2 &&
+    kiloAnalysis.findings[0]?.movementId === 'wrpf_squat' &&
+    kiloAnalysis.findings[0]?.value === 132,
+  `${shortDistanceAnalysis.findings[0]?.movementId}=${shortDistanceAnalysis.findings[0]?.value}; ${kiloAnalysis.findings[0]?.movementId}=${kiloAnalysis.findings[0]?.value}`,
+);
+const colonTimeAnalysis = rankText.analyzeRankTextLocal('Пробежал 400 метров за 1:40', now);
+const wordsTimeAnalysis = rankText.analyzeRankTextLocal(
+  'Пробежал 400 метров за 1 минуту 40 секунд',
+  now,
+);
+const bareSwimTimeAnalysis = rankText.analyzeRankTextLocal('Проплыл 50 м за 35', now);
+check(
+  'время понимается в формате 1:40, «1 минуту 40 секунд» и «за 35»',
+  colonTimeAnalysis.findings[0]?.movementId === 'run_400m' &&
+    colonTimeAnalysis.findings[0]?.value === 100 &&
+    wordsTimeAnalysis.findings[0]?.value === 100 &&
+    bareSwimTimeAnalysis.findings[0]?.movementId === 'swim_50m' &&
+    bareSwimTimeAnalysis.findings[0]?.value === 35,
+  `${colonTimeAnalysis.findings[0]?.value}/${wordsTimeAnalysis.findings[0]?.value}/${bareSwimTimeAnalysis.findings[0]?.value}`,
+);
+const stepsTextAnalysis = rankText.analyzeRankTextLocal(
+  'Вчера 12000 шагов, сегодня 8500 шагов',
+  now,
+);
+check(
+  'шаги за разные дни получают свои даты',
+  stepsTextAnalysis.findings.length === 2 &&
+    stepsTextAnalysis.findings[0]?.value === 12000 &&
+    stepsTextAnalysis.findings[0]?.date === '2026-12-25' &&
+    stepsTextAnalysis.findings[1]?.value === 8500 &&
+    stepsTextAnalysis.findings[1]?.date === '2026-12-26',
+  stepsTextAnalysis.findings.map((item) => `${item.value}@${item.date}`).join('; '),
+);
+const datesTextAnalysis = rankText.analyzeRankTextLocal(
+  'Вчера 26.12.2026 жим 100 кг на 5, сегодня пробежал 100 м за 13.2, позавчера плавание 50 м за 34',
+  now,
+);
+check(
+  'явная дата важнее относительного слова, а дата не переносится назад',
+  datesTextAnalysis.findings.length === 3 &&
+    datesTextAnalysis.findings[0]?.date === '2026-12-26' &&
+    datesTextAnalysis.findings[1]?.movementId === 'run_100m' &&
+    datesTextAnalysis.findings[1]?.date === '2026-12-26' &&
+    datesTextAnalysis.findings[2]?.movementId === 'swim_50m' &&
+    datesTextAnalysis.findings[2]?.date === '2026-12-24',
+  datesTextAnalysis.findings.map((item) => `${item.movementId}@${item.date}`).join('; '),
+);
+const invalidDateAnalysis = rankText.analyzeRankTextLocal('31.02.2026 жим 100 кг на 5', now);
+const shortDateAnalysis = rankText.analyzeRankTextLocal('26.12 жим 100 кг на 5', now);
+check(
+  'несуществующая дата отбрасывается, короткая дата получает текущий год',
+  invalidDateAnalysis.findings[0]?.date === undefined &&
+    shortDateAnalysis.findings[0]?.date === '2026-12-26',
+  `${invalidDateAnalysis.findings[0]?.date || '-'}/${shortDateAnalysis.findings[0]?.date || '-'}`,
+);
+const dipsMultirepAnalysis = rankText.analyzeRankTextLocal('Брусья с весом 15 кг на 10', now);
+const dipsHeavyAnalysis = rankText.analyzeRankTextLocal('Брусья с весом 15 кг на 5', now);
+check(
+  'брусья с фиксированным весом выбирают многоповторный или силовой норматив',
+  dipsMultirepAnalysis.findings[0]?.movementId === 'wsf_dips_multirep_15' &&
+    dipsMultirepAnalysis.findings[0]?.value === 10 &&
+    dipsHeavyAnalysis.findings[0]?.movementId === 'wsf_dips' &&
+    dipsHeavyAnalysis.findings[0]?.value === 17.5,
+  `${dipsMultirepAnalysis.findings[0]?.movementId}=${dipsMultirepAnalysis.findings[0]?.value}; ${dipsHeavyAnalysis.findings[0]?.movementId}=${dipsHeavyAnalysis.findings[0]?.value}`,
+);
+const barePressAnalysis = rankText.analyzeRankTextLocal('Жим 100 кг на 5', now);
+const bareDeadliftAnalysis = rankText.analyzeRankTextLocal('Тяга 150 кг на 3', now);
+check(
+  'разговорные «жим» и «тяга» разбираются с уточняющим вопросом',
+  barePressAnalysis.findings[0]?.movementId === 'wrpf_bench_press' &&
+    barePressAnalysis.findings[0]?.value === 116.7 &&
+    barePressAnalysis.questions.some((question) => question.includes('жим лёжа')) &&
+    bareDeadliftAnalysis.findings[0]?.movementId === 'wrpf_deadlift' &&
+    bareDeadliftAnalysis.findings[0]?.value === 165 &&
+    bareDeadliftAnalysis.questions.some((question) => question.includes('становая тяга')),
+  `${barePressAnalysis.findings[0]?.movementId}; ${bareDeadliftAnalysis.findings[0]?.movementId}`,
+);
+const run3kmAnalysis = rankText.analyzeRankTextLocal('Пробежал 3 км за 12 минут', now);
+const run5kmAnalysis = rankText.analyzeRankTextLocal('Пробежал 5 км за 25 минут', now);
+check(
+  'бег на 3 и 5 км честно спрашивает про отсутствующий норматив',
+  run3kmAnalysis.findings.length === 0 &&
+    run3kmAnalysis.questions.some((question) => question.includes('3000') && question.includes('нет норматива')) &&
+    run5kmAnalysis.findings.length === 0 &&
+    run5kmAnalysis.questions.some((question) => question.includes('5000') && question.includes('нет норматива')),
+  run3kmAnalysis.questions.join(' | '),
+);
+const swimButterflyAnalysis = rankText.analyzeRankTextLocal('Плавание 50 м баттерфляем за 30', now);
+const swim100ButterflyAnalysis = rankText.analyzeRankTextLocal('Плавание 100 м баттерфляем за 1:10', now);
+check(
+  'стиль плавания учитывается, а недоступная дистанция не подменяется другой',
+  swimButterflyAnalysis.findings[0]?.movementId === 'swim_50m_butterfly' &&
+    swimButterflyAnalysis.findings[0]?.value === 30 &&
+    swim100ButterflyAnalysis.findings.length === 0 &&
+    swim100ButterflyAnalysis.questions.some((question) => question.includes('100 м')),
+  `${swimButterflyAnalysis.findings[0]?.movementId}; ${swim100ButterflyAnalysis.questions.join(' | ')}`,
+);
+const mixedDumbbellAnalysis = rankText.analyzeRankTextLocal(
+  'Жим лёжа 100 кг на 5, приседания с гантелями 30 кг на 10',
+  now,
+);
+const mixedPushupAnalysis = rankText.analyzeRankTextLocal(
+  'Жим лёжа 100 кг на 5, отжимания от пола 30 раз',
+  now,
+);
+check(
+  'незнакомое упражнение не наследует предыдущее движение',
+  mixedDumbbellAnalysis.findings.length === 1 &&
+    mixedDumbbellAnalysis.findings[0]?.movementId === 'wrpf_bench_press' &&
+    mixedDumbbellAnalysis.questions.some((question) => question.includes('Не удалось определить')) &&
+    mixedPushupAnalysis.findings.length === 1 &&
+    mixedPushupAnalysis.findings[0]?.movementId === 'wrpf_bench_press' &&
+    mixedPushupAnalysis.questions.some((question) => question.includes('Не удалось определить')),
+  `${mixedDumbbellAnalysis.findings.map((item) => item.movementId).join(',')}; ${mixedPushupAnalysis.findings.map((item) => item.movementId).join(',')}`,
+);
+const unsupportedAnalyses = [
+  'Жим узким хватом 100 кг на 5',
+  'Приседания фронтальные 100 кг на 5',
+  'Жим гантелей лёжа 40 кг на 8',
+  'Жим в Смите 100 кг на 5',
+].map((text) => rankText.analyzeRankTextLocal(text, now));
+check(
+  'неподходящие варианты упражнений не подменяются базовым нормативом',
+  unsupportedAnalyses.every(
+    (analysis) =>
+      analysis.findings.length === 0 &&
+      analysis.questions.some((question) => question.includes('Не удалось определить')),
+  ),
+  unsupportedAnalyses.map((analysis) => analysis.findings.length).join(','),
+);
+const setTailAnalysis = rankText.analyzeRankTextLocal('Приседания 100 кг на 5, 3 подхода', now);
+const setTailJoinedAnalysis = rankText.analyzeRankTextLocal(
+  'Жим лёжа 100 кг на 5 и 3 подхода по 5',
+  now,
+);
+check(
+  'хвост про подходы не создаёт лишний результат и вопрос',
+  setTailAnalysis.findings.length === 1 &&
+    setTailAnalysis.findings[0]?.value === 116.7 &&
+    setTailAnalysis.questions.length === 0 &&
+    setTailJoinedAnalysis.findings.length === 1 &&
+    setTailJoinedAnalysis.findings[0]?.value === 116.7 &&
+    setTailJoinedAnalysis.questions.length === 0,
+  `${setTailAnalysis.findings.length}/${setTailAnalysis.questions.length}; ${setTailJoinedAnalysis.findings.length}/${setTailJoinedAnalysis.questions.length}`,
+);
+const carriedWeightAnalysis = rankText.analyzeRankTextLocal(
+  'Жим лёжа 100 кг на 5, потом 110 кг на 3',
+  now,
+);
+const scopedDateAnalysis = rankText.analyzeRankTextLocal(
+  'Жим лёжа 100 кг на 5, вчера 110 кг на 3',
+  now,
+);
+check(
+  'продолжение с новым весом наследует движение, но не дату соседнего фрагмента',
+  carriedWeightAnalysis.findings.length === 2 &&
+    carriedWeightAnalysis.findings[1]?.value === 121 &&
+    scopedDateAnalysis.findings.length === 2 &&
+    scopedDateAnalysis.findings[0]?.date === undefined &&
+    scopedDateAnalysis.findings[1]?.date === '2026-12-25',
+  `${carriedWeightAnalysis.findings.map((item) => item.value).join(',')}; ${scopedDateAnalysis.findings.map((item) => item.date || '-').join(',')}`,
+);
+
+/* 6.2 Серверная проверка ответа ИИ: цитаты, конфликты, числительные, даты */
+const validationSource = 'Вчера жим лёжа 100 кг на 5, приседания 120 кг на 3';
+const conflictAi = rankText.validateRankAnalysis(
+  {
+    summary: 'Спорно',
+    findings: [{ movementId: 'wrpf_bench_press', value: 200, quote: 'жим лёжа 100 кг на 5' }],
+  },
+  validationSource,
+  'deepseek',
+  now,
+);
+check(
+  'конфликт значения ИИ с текстом заменяется проверенным локальным разбором',
+  conflictAi.provider === 'local' &&
+    conflictAi.fallback === true &&
+    conflictAi.findings.length === 2 &&
+    conflictAi.findings[0]?.movementId === 'wrpf_bench_press' &&
+    conflictAi.findings[0]?.value === 116.7 &&
+    conflictAi.findings[0]?.date === '2026-12-25' &&
+    conflictAi.questions.some((question) => question.includes('разошёлся с текстом')),
+  `${conflictAi.provider}; ${conflictAi.questions.join(' | ')}`,
+);
+const wrongEvidenceAi = rankText.validateRankAnalysis(
+  {
+    summary: 'Чужая цитата',
+    findings: [{ movementId: 'wrpf_bench_press', value: 116.7, quote: 'приседания 120 кг на 3' }],
+  },
+  validationSource,
+  'deepseek',
+  now,
+);
+check(
+  'значение ИИ принимается только при цитате, подтверждающей упражнение',
+  wrongEvidenceAi.provider === 'local' &&
+    wrongEvidenceAi.fallback === true &&
+    wrongEvidenceAi.findings.length === 2 &&
+    wrongEvidenceAi.findings
+      .find((finding) => finding.movementId === 'wrpf_bench_press')
+      ?.quote.includes('жим лёжа 100 кг на 5') &&
+    wrongEvidenceAi.questions.some((question) => question.includes('не подтвердилась текстом')),
+  `${wrongEvidenceAi.provider}; ${wrongEvidenceAi.questions.join(' | ')}`,
+);
+const partialAi = rankText.validateRankAnalysis(
+  {
+    summary: 'Частично',
+    findings: [{ movementId: 'wrpf_bench_press', value: 116.7, quote: 'жим лёжа 100 кг на 5' }],
+  },
+  validationSource,
+  'deepseek',
+  now,
+);
+check(
+  'пропущенные ИИ локальные находки сохраняются с пометкой',
+  partialAi.provider === 'deepseek' &&
+    partialAi.fallback === false &&
+    partialAi.findings.length === 2 &&
+    partialAi.findings.some((finding) => finding.movementId === 'wrpf_squat' && finding.value === 132) &&
+    partialAi.questions.some((question) => question.includes('пропустил часть результатов')),
+  `${partialAi.provider}; ${partialAi.findings.map((item) => item.movementId).join(',')}`,
+);
+const numeralAi = rankText.validateRankAnalysis(
+  {
+    summary: 'Числительные',
+    findings: [
+      { movementId: 'wrpf_bench_press', value: 116.7, quote: 'сто килограмм на пять в жиме лёжа' },
+    ],
+  },
+  '26.12.2026 поднял сто килограмм на пять в жиме лёжа',
+  'deepseek',
+  now,
+);
+check(
+  'проверка ИИ понимает числительные в цитате и дату из текста',
+  numeralAi.provider === 'deepseek' &&
+    numeralAi.fallback === false &&
+    numeralAi.findings[0]?.value === 116.7 &&
+    numeralAi.findings[0]?.date === '2026-12-26',
+  JSON.stringify(numeralAi.findings[0] || null),
+);
+const bareTimeAi = rankText.validateRankAnalysis(
+  {
+    summary: 'Время',
+    findings: [{ movementId: 'swim_50m', value: 35, quote: 'Проплыл 50 м за 35' }],
+  },
+  'Проплыл 50 м за 35',
+  'deepseek',
+  now,
+);
+const colonFieldAi = rankText.validateRankAnalysis(
+  {
+    summary: 'Время',
+    findings: [{ movementId: 'run_100m', value: 100, quote: 'Пробежал 100 м за 1:40' }],
+  },
+  'Пробежал 100 м за 1:40',
+  'deepseek',
+  now,
+);
+check(
+  'проверка ИИ принимает время без единицы и в формате минуты:секунды',
+  bareTimeAi.provider === 'deepseek' &&
+    bareTimeAi.fallback === false &&
+    bareTimeAi.findings[0]?.value === 35 &&
+    colonFieldAi.provider === 'deepseek' &&
+    colonFieldAi.fallback === false &&
+    colonFieldAi.findings[0]?.value === 100,
+  `${bareTimeAi.provider}/${bareTimeAi.findings[0]?.value}; ${colonFieldAi.provider}/${colonFieldAi.findings[0]?.value}`,
+);
+const inventedDateAi = rankText.validateRankAnalysis(
+  {
+    summary: 'Дата',
+    findings: [{ movementId: 'wrpf_bench_press', value: 116.7, quote: 'жим лёжа 100 кг на 5', date: '2020-01-01' }],
+  },
+  'Жим лёжа 100 кг на 5',
+  'deepseek',
+  now,
+);
+const textDateAi = rankText.validateRankAnalysis(
+  {
+    summary: 'Дата',
+    findings: [{ movementId: 'wrpf_bench_press', value: 116.7, quote: 'жим лёжа 100 кг на 5', date: '2020-01-01' }],
+  },
+  '26.12.2026 жим лёжа 100 кг на 5',
+  'deepseek',
+  now,
+);
+check(
+  'дата ИИ не принимается без подтверждения текстом, а дата из текста важнее',
+  inventedDateAi.provider === 'deepseek' &&
+    inventedDateAi.findings[0]?.date === undefined &&
+    textDateAi.findings[0]?.date === '2026-12-26',
+  `${inventedDateAi.findings[0]?.date || '-'}/${textDateAi.findings[0]?.date || '-'}`,
+);
+
 /* 7. ИИ-наставник: вопросы и память */
 const mentorMovement = movement('wrpf_bench_press');
 const baseMentorUser = {
@@ -580,6 +937,29 @@ check(
   memoryAfter.length === Object.keys(answers).length &&
     memoryAfter.every((entry) => entry.source === 'user') &&
     memoryAfter.some((entry) => entry.key === 'training_days_per_week' && entry.value === '4'),
+);
+const memoryWithHome = rankMentor.applyMentorAnswers(memoryAfter, { training_place: 'Дом' });
+const effectiveAnswers = rankMentor.effectiveMentorAnswers(
+  [
+    ...memoryWithHome,
+    { key: 'unknown_key', value: 'x', source: 'user' },
+  ],
+  {
+    training_days_per_week: '3',
+    equipment: 'Гантели',
+    sleep_quality: '   ',
+    unknown_key: 'y',
+  },
+);
+check(
+  'эффективные ответы объединяют память и новые ответы, новые важнее',
+  effectiveAnswers.training_days_per_week === '3' &&
+    effectiveAnswers.session_minutes === '60' &&
+    effectiveAnswers.training_place === 'Дом' &&
+    effectiveAnswers.equipment === 'Гантели' &&
+    effectiveAnswers.sleep_quality === undefined &&
+    effectiveAnswers.unknown_key === undefined,
+  JSON.stringify(effectiveAnswers),
 );
 const repeated = rankMentor.buildMentorQuestions({
   user: { ...baseMentorUser, aiMemory: memoryAfter },
@@ -677,6 +1057,123 @@ const noDeadlinePlan = rankMentor.buildFallbackRankPlan(
 check(
   'без срока план всё равно имеет горизонт и не падает',
   noDeadlinePlan.weeks.length >= 4 && noDeadlinePlan.provider === 'fallback',
+);
+
+const buildMentorPlan = (planAnswers, extra = {}) =>
+  rankMentor.buildFallbackRankPlan(
+    {
+      movementId: 'wrpf_bench_press',
+      level: 'cms',
+      targetValue: 120,
+      currentValue: 100,
+      targetDate: '2027-02-20',
+      today: '2026-12-26',
+      answers: planAnswers,
+      ...extra,
+    },
+    mentorMovement,
+  );
+const planExerciseNames = (plan) => [
+  ...new Set(plan.weeks.flatMap((week) => week.days.flatMap((day) => day.exercises.map((ex) => ex.name)))),
+];
+const maxExercisesPerDay = (plan) =>
+  Math.max(0, ...plan.weeks.map((week) => Math.max(0, ...week.days.map((day) => day.exercises.length))));
+const twoDayPlan = buildMentorPlan({ training_days_per_week: '2', session_minutes: '60' });
+const sixDayPlan = buildMentorPlan({ training_days_per_week: '6', session_minutes: '60' });
+check(
+  'базовый план соблюдает выбранное число тренировочных дней',
+  twoDayPlan.weeks.every((week) => week.days.length === 2) &&
+    sixDayPlan.weeks.every((week) => week.days.length === 6),
+  `${twoDayPlan.weeks[0]?.days.length}/${sixDayPlan.weeks[0]?.days.length}`,
+);
+const shortSessionPlan = buildMentorPlan({ training_days_per_week: '4', session_minutes: '25' });
+const longSessionPlan = buildMentorPlan({ training_days_per_week: '4', session_minutes: '60' });
+check(
+  'короткая тренировка уменьшает объём и число упражнений',
+  maxExercisesPerDay(shortSessionPlan) < maxExercisesPerDay(longSessionPlan) &&
+    shortSessionPlan.warnings.some((line) => line.includes('~25 мин')),
+  `${maxExercisesPerDay(shortSessionPlan)} < ${maxExercisesPerDay(longSessionPlan)}`,
+);
+const homePlan = buildMentorPlan({
+  training_days_per_week: '4',
+  session_minutes: '60',
+  training_place: 'Дом',
+  equipment: 'Гантели, скамья',
+});
+const gymPlan = buildMentorPlan({
+  training_days_per_week: '4',
+  session_minutes: '60',
+  training_place: 'Зал',
+  equipment: 'Штанга, скамья, стойки, блок',
+});
+const homeNames = planExerciseNames(homePlan);
+const gymNames = planExerciseNames(gymPlan);
+check(
+  'базовый план учитывает место и доступное оборудование',
+  homeNames.some((name) => name.includes('гантел') || name === 'Планка') &&
+    homeNames.every((name) => !/Тяга штанги в наклоне|Трицепс на блоке/.test(name)) &&
+    homePlan.warnings.some((line) => line.includes('не в зале')) &&
+    gymNames.includes('Тяга штанги в наклоне'),
+  `дома: ${homeNames.join(', ')}; зал: ${gymNames.join(', ')}`,
+);
+const favoritePlan = buildMentorPlan({
+  training_days_per_week: '4',
+  session_minutes: '60',
+  training_place: 'Зал',
+  equipment: 'Штанга, скамья, стойки',
+  favorite_exercises: 'Отжимания',
+});
+check(
+  'любимые упражнения попадают в базовый план',
+  planExerciseNames(favoritePlan).includes('Отжимания'),
+  planExerciseNames(favoritePlan).join(', '),
+);
+const unavailablePlan = buildMentorPlan({
+  training_days_per_week: '4',
+  session_minutes: '60',
+  training_place: 'Зал',
+  equipment: 'Штанга, скамья, стойки',
+  unavailable_exercises: 'Тяга штанги в наклоне',
+});
+check(
+  'недоступное упражнение исключается из базового плана',
+  !planExerciseNames(unavailablePlan).includes('Тяга штанги в наклоне') &&
+    unavailablePlan.warnings.some((line) => line.includes('Ограничение учтено: Тяга штанги в наклоне')),
+  planExerciseNames(unavailablePlan).join(', '),
+);
+const shoulderPlan = buildMentorPlan({
+  training_days_per_week: '4',
+  session_minutes: '60',
+  training_place: 'Зал',
+  equipment: 'Штанга, скамья, стойки',
+  injuries: 'Болит плечо',
+});
+check(
+  'травма плеча убирает рискованные упражнения и даёт предупреждение',
+  planExerciseNames(shoulderPlan).every(
+    (name) => !name.includes('под углом') && name !== 'Отжимания' && !name.includes('брусья'),
+  ) &&
+    shoulderPlan.warnings.some((line) => line.includes('Учтены травмы и ограничения: Болит плечо')),
+  planExerciseNames(shoulderPlan).join(', '),
+);
+const lifestylePlan = buildMentorPlan({
+  training_days_per_week: '4',
+  session_minutes: '60',
+  protein_readiness: 'Нет',
+  food_preferences: 'Не люблю рыбу',
+  sleep_quality: '5 часов',
+  sleep_readiness: 'Нет, не готов',
+  supplements: 'Креатин',
+});
+check(
+  'базовый план учитывает питание, сон и добавки из ответов',
+  lifestylePlan.nutrition.some((line) => line.includes('Не люблю рыбу')) &&
+    lifestylePlan.nutrition.some((line) => line.includes('по желанию')) &&
+    lifestylePlan.sleep.some((line) => line.includes('5 часов')) &&
+    lifestylePlan.supplements.some((line) => line.includes('Креатин')) &&
+    lifestylePlan.supplements.some((line) => line.includes('врач')) &&
+    lifestylePlan.answers?.food_preferences === 'Не люблю рыбу',
+  `${lifestylePlan.nutrition.join(' | ').slice(0, 120)}`,
 );
 
 /* 8.1 Шаг весов, правка по комментарию и история ревизий */
@@ -780,6 +1277,30 @@ check(
     revisedPlan.revisions[0].comment === 'шаг блинов 5 кг' &&
     revisedPlan.revisions[1].comment === 'ориентир 104.2 кг, меньше дней',
   `шаг=${revisedPlan.weightStepKg}; ревизий=${revisedPlan.revisions?.length || 0}`,
+);
+const categoryStepPlan = rankMentor.buildFallbackRankPlan(
+  {
+    movementId: 'wrpf_bench_press',
+    groupLabel: 'До 67.5 кг',
+    level: 'cms',
+    targetValue: 105,
+    currentValue: 95,
+    targetDate: '2027-02-20',
+    today: '2026-12-26',
+    answers: { training_days_per_week: '4' },
+    comment: 'Шаг блинов 5 кг; тренируйся 3 дня; убери планку',
+  },
+  mentorMovement,
+);
+check(
+  'комментарий с явным числом дней сокращает дни и не искажает подпись категории округлением',
+  categoryStepPlan.weightStepKg === 5 &&
+    categoryStepPlan.summary.includes('До 67.5 кг') &&
+    !categoryStepPlan.summary.includes('До 70 кг') &&
+    categoryStepPlan.weeks.every((week) => week.days.length === 3) &&
+    !JSON.stringify(categoryStepPlan.weeks).includes('Планка') &&
+    categoryStepPlan.revisions?.length === 1,
+  `${categoryStepPlan.summary}; дней=${categoryStepPlan.weeks[0]?.days.length}`,
 );
 const revisionPrompt = rankMentor.buildRankPlanPrompt(
   {
@@ -912,6 +1433,219 @@ check(
     roundedAiPlan.answers?.training_days_per_week === '4' &&
     roundedAiPlan.revisions?.length === 1,
   `${roundedAiPlan.summary}; вес шаблона=${roundedTemplateExercise?.targetWeight}`,
+);
+
+const aiTooManyDaysPlan = {
+  summary: 'Четыре дня',
+  weeks: [
+    {
+      week: 1,
+      days: [1, 2, 3, 4].map((index) => ({
+        day: `День ${index}`,
+        exercises: [{ name: 'Жим лёжа', sets: 3, reps: '5' }],
+      })),
+    },
+  ],
+};
+const aiOneDayPlan = {
+  summary: 'Один день',
+  weeks: [
+    {
+      week: 1,
+      days: [{ day: 'День 1', exercises: [{ name: 'Жим лёжа', sets: 3, reps: '5' }] }],
+    },
+  ],
+};
+const twoDayFallback = buildMentorPlan({ training_days_per_week: '2', session_minutes: '60' });
+const rejectedDaysPlan = rankMentor.normalizeRankPlan(
+  aiTooManyDaysPlan,
+  twoDayFallback,
+  'deepseek',
+  { movementId: 'wrpf_bench_press' },
+);
+const acceptedDaysPlan = rankMentor.normalizeRankPlan(
+  aiOneDayPlan,
+  twoDayFallback,
+  'deepseek',
+  { movementId: 'wrpf_bench_press' },
+);
+check(
+  'нормализация соблюдает лимит дней тренировок из анкеты',
+  rejectedDaysPlan.provider === 'fallback' &&
+    acceptedDaysPlan.provider === 'deepseek' &&
+    acceptedDaysPlan.weeks[0]?.days.length === 1,
+  `${rejectedDaysPlan.provider}/${acceptedDaysPlan.provider}`,
+);
+const commentFallbackPlan = buildMentorPlan({
+  training_days_per_week: '3',
+  session_minutes: '60',
+  training_place: 'Зал',
+  equipment: 'Штанга, скамья, стойки',
+}, { comment: 'убери планку' });
+const aiWithPlankPlan = {
+  summary: 'План с планкой',
+  weeks: [
+    {
+      week: 1,
+      days: [
+        {
+          day: 'День 1',
+          exercises: [
+            { name: 'Жим лёжа', sets: 3, reps: '5' },
+            { name: 'Планка', sets: 3, reps: '30' },
+          ],
+        },
+      ],
+    },
+  ],
+};
+const rejectedCommentPlan = rankMentor.normalizeRankPlan(
+  aiWithPlankPlan,
+  commentFallbackPlan,
+  'deepseek',
+  { movementId: 'wrpf_bench_press', comment: 'убери планку' },
+);
+const acceptedCommentPlan = rankMentor.normalizeRankPlan(
+  aiOneDayPlan,
+  commentFallbackPlan,
+  'deepseek',
+  { movementId: 'wrpf_bench_press', comment: 'убери планку' },
+);
+check(
+  'нормализация не возвращает упражнение, убранное комментарием',
+  rejectedCommentPlan.provider === 'fallback' &&
+    acceptedCommentPlan.provider === 'deepseek',
+  `${rejectedCommentPlan.provider}/${acceptedCommentPlan.provider}`,
+);
+const shoulderFallbackPlan = buildMentorPlan({
+  training_days_per_week: '3',
+  session_minutes: '60',
+  training_place: 'Зал',
+  equipment: 'Штанга, скамья, стойки',
+  injuries: 'Болит плечо',
+});
+const aiShoulderBadPlan = {
+  summary: 'План с жимом под углом',
+  weeks: [
+    {
+      week: 1,
+      days: [
+        {
+          day: 'День 1',
+          exercises: [
+            { name: 'Жим лёжа', sets: 3, reps: '5' },
+            { name: 'Жим гантелей под углом', sets: 3, reps: '10' },
+          ],
+        },
+      ],
+    },
+  ],
+};
+const aiShoulderGoodPlan = {
+  summary: 'План без рискованного жима',
+  weeks: [
+    {
+      week: 1,
+      days: [
+        {
+          day: 'День 1',
+          exercises: [
+            { name: 'Жим лёжа', sets: 3, reps: '5' },
+            { name: 'Планка', sets: 3, reps: '30' },
+          ],
+        },
+      ],
+    },
+  ],
+};
+check(
+  'нормализация учитывает травмы из анкеты',
+  rankMentor.normalizeRankPlan(aiShoulderBadPlan, shoulderFallbackPlan, 'deepseek', {
+    movementId: 'wrpf_bench_press',
+  }).provider === 'fallback' &&
+    rankMentor.normalizeRankPlan(aiShoulderGoodPlan, shoulderFallbackPlan, 'deepseek', {
+      movementId: 'wrpf_bench_press',
+    }).provider === 'deepseek',
+);
+const homeEquipFallbackPlan = buildMentorPlan({
+  training_days_per_week: '3',
+  session_minutes: '60',
+  training_place: 'Дом',
+  equipment: 'Гантели',
+});
+const aiHomeBarbellPlan = {
+  summary: 'План со штангой',
+  weeks: [
+    {
+      week: 1,
+      days: [
+        {
+          day: 'День 1',
+          exercises: [
+            { name: 'Жим штанги лежа', sets: 3, reps: '5' },
+            { name: 'Тяга штанги в наклоне', sets: 3, reps: '8' },
+          ],
+        },
+      ],
+    },
+  ],
+};
+const aiHomeAllowedPlan = {
+  summary: 'Домашний план',
+  weeks: [
+    {
+      week: 1,
+      days: [
+        {
+          day: 'День 1',
+          exercises: [
+            { name: 'Жим штанги лежа', sets: 3, reps: '5' },
+            { name: 'Планка', sets: 3, reps: '30' },
+            { name: 'Жим гантелей лёжа', sets: 3, reps: '10' },
+          ],
+        },
+      ],
+    },
+  ],
+};
+check(
+  'нормализация проверяет оборудование, но сохраняет основное движение цели',
+  rankMentor.normalizeRankPlan(aiHomeBarbellPlan, homeEquipFallbackPlan, 'deepseek', {
+    movementId: 'wrpf_bench_press',
+  }).provider === 'fallback' &&
+    rankMentor.normalizeRankPlan(aiHomeAllowedPlan, homeEquipFallbackPlan, 'deepseek', {
+      movementId: 'wrpf_bench_press',
+    }).provider === 'deepseek',
+);
+const aiOptionRoundedPlan = {
+  summary: 'Цель 104.2 кг',
+  weeks: [
+    {
+      week: 1,
+      days: [
+        {
+          day: 'День 1',
+          exercises: [{ name: 'Жим лёжа 104.2 кг', sets: 3, reps: '5', targetWeight: 104.2 }],
+        },
+      ],
+    },
+  ],
+};
+const optionAwarePlan = rankMentor.normalizeRankPlan(
+  aiOptionRoundedPlan,
+  commentedPlan,
+  'deepseek',
+  { movementId: 'wrpf_bench_press', comment: 'меньше дней; убери жим гантелей' },
+);
+check(
+  'нормализация с опциями сохраняет шаг, округление, ревизии и ответы',
+  optionAwarePlan.provider === 'deepseek' &&
+    optionAwarePlan.weightStepKg === 2.5 &&
+    optionAwarePlan.summary.includes('105 кг') &&
+    optionAwarePlan.weeks[0]?.days[0]?.exercises[0]?.name.includes('105 кг') &&
+    optionAwarePlan.revisions?.length === 1 &&
+    optionAwarePlan.answers?.training_days_per_week === '4',
+  `${optionAwarePlan.provider}; ${optionAwarePlan.summary}; ${optionAwarePlan.revisions?.length}`,
 );
 
 /* 9. План в шаблоны и цикл */
@@ -1173,6 +1907,33 @@ check(
     wizardGoalVariant.targetValue === 140,
   `${wizardGoalOne.id} / ${wizardGoalVariant.id}`,
 );
+const reactivatedVariantGoal = rankWizard.buildGoalRecord({
+  goals: [{ ...wizardGoalVariant, status: 'deferred' }],
+  movement: movement('wrpf_bench_press_single_ply'),
+  groupId: 'single-ply_82_5',
+  startValue: 125,
+  level: 'cms',
+  targetValue: 145,
+  status: 'active',
+}).goal;
+const editedDeferredGoal = rankWizard.buildGoalRecord({
+  goals: [{ ...wizardGoalVariant, status: 'deferred' }],
+  existing: { ...wizardGoalVariant, status: 'deferred' },
+  movement: movement('wrpf_bench_press_single_ply'),
+  groupId: 'single-ply_82_5',
+  startValue: 120,
+  level: 'cms',
+  targetValue: 145,
+}).goal;
+check(
+  'новая цель мастера для отложенного варианта активна, а правка сохраняет статус',
+  reactivatedVariantGoal.id === 'goal_wrpf_bench_press_single_ply' &&
+    reactivatedVariantGoal.status === 'active' &&
+    reactivatedVariantGoal.startValue === 125 &&
+    reactivatedVariantGoal.targetValue === 145 &&
+    editedDeferredGoal.status === 'deferred',
+  `${reactivatedVariantGoal.status}/${editedDeferredGoal.status}`,
+);
 const overlapActive = rankWizard.findOverlappingActiveGoals(
   [wizardGoalOne],
   rankWizard.movementBaseKey('wrpf_bench_press_single_ply'),
@@ -1256,8 +2017,63 @@ check(
     comboFallback.summary.includes('137.5') &&
     comboFallback.summary.includes('140') &&
     comboFallback.weeks.length >= 8 &&
+    comboFallback.weeks.every((week) => week.days.length === 4) &&
+    comboFallback.answers?.training_days_per_week === '4' &&
     comboFallback.warnings.some((line) => line.includes('обе цели растут медленнее')),
   comboFallback.summary.slice(0, 180),
+);
+const comboTwoDayPlan = rankMentor.buildFallbackRankPlan(
+  {
+    ...comboRequest,
+    answers: { training_days_per_week: '2', session_minutes: '45' },
+    goals: [
+      {
+        movementId: 'wrpf_squat',
+        level: 'cms',
+        targetValue: 180,
+        targetDate: '2027-03-01',
+        currentValue: 140,
+        groupLabel: 'До 82.5 кг',
+      },
+    ],
+  },
+  mentorMovement,
+);
+const comboThreeDayPlan = rankMentor.buildFallbackRankPlan(
+  {
+    ...comboRequest,
+    answers: { training_days_per_week: '3', session_minutes: '45' },
+    goals: [
+      {
+        movementId: 'wrpf_squat',
+        level: 'cms',
+        targetValue: 180,
+        targetDate: '2027-03-01',
+        currentValue: 140,
+        groupLabel: 'До 82.5 кг',
+      },
+    ],
+  },
+  mentorMovement,
+);
+const weekNames = (week) => [
+  ...new Set(week.days.flatMap((day) => day.exercises.map((exercise) => exercise.name))),
+];
+check(
+  'совмещённый fallback чередует цели по дням и неделям и соблюдает число дней',
+  comboTwoDayPlan.weeks.every((week) => week.days.length === 2) &&
+    comboTwoDayPlan.weeks[0]?.days[0]?.exercises[0]?.name.includes('Жим') &&
+    comboTwoDayPlan.weeks[0]?.days[1]?.exercises[0]?.name.includes('Присед') &&
+    comboTwoDayPlan.weeks[1]?.days[0]?.exercises[0]?.name.includes('Присед') &&
+    comboTwoDayPlan.weeks[1]?.days[1]?.exercises[0]?.name.includes('Жим') &&
+    comboTwoDayPlan.answers?.training_days_per_week === '2' &&
+    comboThreeDayPlan.weeks.every(
+      (week) =>
+        week.days.length === 3 &&
+        weekNames(week).some((name) => name.includes('Жим')) &&
+        weekNames(week).some((name) => name.includes('Присед')),
+    ),
+  `2 дня: ${comboTwoDayPlan.weeks[0]?.days.map((day) => day.focus).join(' / ')}`,
 );
 const comboGoalInputs = [
   {
@@ -1286,6 +2102,32 @@ check(
       },
       comboGoalInputs,
     ),
+);
+const aiCombinedMissingPlan = {
+  summary: 'Только жим штанги лежа 137.5 кг',
+  weeks: [
+    {
+      week: 1,
+      days: [{ day: 'День 1', exercises: [{ name: 'Жим лёжа', sets: 3, reps: '5' }] }],
+    },
+  ],
+};
+const aiCombinedFullPlan = {
+  summary: 'Совмещённый план: Жим штанги лежа 137.5 кг и Жим штанги лежа 140 кг',
+  weeks: comboFallback.weeks,
+  templates: comboFallback.templates,
+};
+check(
+  'нормализация отклоняет совмещённый ответ ИИ с потерянной целью и принимает полный',
+  rankMentor.normalizeRankPlan(aiCombinedMissingPlan, comboFallback, 'deepseek', {
+    goals: comboGoalInputs,
+    movementId: 'wrpf_bench_press',
+  }).provider === 'fallback' &&
+    rankMentor.normalizeRankPlan(aiCombinedFullPlan, comboFallback, 'deepseek', {
+      goals: comboGoalInputs,
+      movementId: 'wrpf_bench_press',
+    }).provider === 'deepseek',
+  `${rankMentor.normalizeRankPlan(aiCombinedMissingPlan, comboFallback, 'deepseek', { goals: comboGoalInputs, movementId: 'wrpf_bench_press' }).provider}/${rankMentor.normalizeRankPlan(aiCombinedFullPlan, comboFallback, 'deepseek', { goals: comboGoalInputs, movementId: 'wrpf_bench_press' }).provider}`,
 );
 const comboPrompt = rankMentor.buildRankPlanPrompt(comboRequest, mentorMovement, comboFallback);
 check(

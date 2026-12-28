@@ -284,6 +284,8 @@ export interface BuildGoalRecordInput {
   level: string;
   targetValue: number;
   targetDate?: string;
+  /** Явный статус новой/сохраняемой цели (например, мастер создаёт активную цель). */
+  status?: SportRankGoalStatus;
   now?: string;
 }
 
@@ -317,7 +319,7 @@ export function buildGoalRecord(input: BuildGoalRecordInput): {
     level: input.level as RankLevel,
     targetValue,
     createdAt: existing?.createdAt || input.now || new Date().toISOString(),
-    status: existing?.status || 'active',
+    status: input.status || existing?.status || 'active',
     baseKey: movementBaseKey(input.movement.id),
     ...(input.groupId ? { groupId: input.groupId } : {}),
     ...(Number.isFinite(startValue) && startValue > 0 ? { startValue } : {}),

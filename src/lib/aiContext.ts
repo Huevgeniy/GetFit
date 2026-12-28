@@ -256,6 +256,15 @@ export interface UserAiContext {
       startValue?: number;
       startLevel?: string;
       comboId?: string;
+      /** Краткая выжимка текущего плана цели для других ИИ-разделов. */
+      plan?: {
+        provider?: string;
+        weeks?: number;
+        summary?: string;
+        revisions?: number;
+        lastRevisionComment?: string;
+        lastRevisionAt?: string;
+      };
     }>;
     legacyGoal?: { movement?: string; rank?: string; value?: number };
   };
@@ -433,18 +442,36 @@ export function buildUserAiContext(input: BuildAiContextInput = {}): UserAiConte
     }));
   const goals = asArray<any>(rankState.goals)
     .slice(0, 8)
-    .map((goal) => ({
-      id: cleanText(goal.id, 120) || undefined,
-      movementId: cleanText(goal.movementId, 60),
-      level: cleanText(goal.level, 30),
-      targetValue: round1(num(goal.targetValue)),
-      targetDate: goal.targetDate || undefined,
-      status: cleanText(goal.status, 20) || undefined,
-      groupId: cleanText(goal.groupId, 100) || undefined,
-      startValue: num(goal.startValue) > 0 ? round1(num(goal.startValue)) : undefined,
-      startLevel: cleanText(goal.startLevel, 30) || undefined,
-      comboId: cleanText(goal.comboId, 120) || undefined,
-    }))
+    .map((goal) => {
+      const rawPlan = goal?.plan && typeof goal.plan === 'object' ? goal.plan : null;
+      const revisions = Array.isArray(rawPlan?.revisions)
+        ? rawPlan.revisions.filter((item: any) => item && typeof item === 'object')
+        : [];
+      const lastRevision = revisions.length > 0 ? revisions[revisions.length - 1] : null;
+      const plan = rawPlan
+        ? {
+            provider: cleanText(rawPlan.provider, 30) || undefined,
+            weeks: Array.isArray(rawPlan.weeks) ? rawPlan.weeks.length : undefined,
+            summary: cleanText(rawPlan.summary, 220) || undefined,
+            revisions: revisions.length || undefined,
+            lastRevisionComment: lastRevision ? cleanText(lastRevision.comment, 160) || undefined : undefined,
+            lastRevisionAt: lastRevision ? cleanText(lastRevision.at, 40) || undefined : undefined,
+          }
+        : undefined;
+      return {
+        id: cleanText(goal.id, 120) || undefined,
+        movementId: cleanText(goal.movementId, 60),
+        level: cleanText(goal.level, 30),
+        targetValue: round1(num(goal.targetValue)),
+        targetDate: goal.targetDate || undefined,
+        status: cleanText(goal.status, 20) || undefined,
+        groupId: cleanText(goal.groupId, 100) || undefined,
+        startValue: num(goal.startValue) > 0 ? round1(num(goal.startValue)) : undefined,
+        startLevel: cleanText(goal.startLevel, 30) || undefined,
+        comboId: cleanText(goal.comboId, 120) || undefined,
+        plan,
+      };
+    })
     .filter((goal) => goal.movementId && goal.targetValue > 0);
 
   const experiments = asArray<any>(input.experiments ?? state.experiments);

@@ -130,6 +130,7 @@ import {
 import {
   buildUserAiContext,
   formatAiContextBlock,
+  normalizeAiMemory,
   normalizeIncomingAiContext,
 } from './src/lib/aiContext.ts';
 import { SPORT_MOVEMENTS } from './src/data/ranksData.ts';
@@ -139,6 +140,7 @@ import {
   applyMentorAnswers,
   buildFallbackRankPlan,
   buildRankPlanPrompt,
+  effectiveMentorAnswers,
   normalizeRankPlan,
   planCoversCombinedGoals,
 } from './src/lib/rankMentor.ts';
@@ -3160,7 +3162,13 @@ app.post('/api/ai/rank-analyze', async (req, res) => {
   if (!text) {
     return res.status(400).json({ error: 'text_required', message: 'Опишите результаты текстом.' });
   }
-  const local = analyzeRankTextLocal(text);
+  const todayRaw =
+    typeof body.today === 'string' && /^\d{4}-\d{2}-\d{2}/.test(body.today)
+      ? body.today.slice(0, 10)
+      : '';
+  const parsedToday = todayRaw ? new Date(`${todayRaw}T12:00:00`) : null;
+  const analyzeNow = parsedToday && !Number.isNaN(parsedToday.getTime()) ? parsedToday : new Date();
+  const local = analyzeRankTextLocal(text, analyzeNow);
   let userProfile =
     body.userProfile && typeof body.userProfile === 'object' ? body.userProfile : undefined;
   if (!userProfile) {
@@ -3212,7 +3220,7 @@ app.post('/api/ai/rank-analyze', async (req, res) => {
         },
       });
     }
-    const analysis = validateRankAnalysis(parsed, text, aiResult.provider);
+    const analysis = validateRankAnalysis(parsed, text, aiResult.provider, analyzeNow);
     return res.json({ analysis });
   } catch (err: any) {
     console.error('[rank-analyze] ИИ недоступен, локальный разбор:', err?.message || err);
@@ -3381,21 +3389,31 @@ app.post('/api/ai/rank-plan', async (req, res) => {
         ? (storedState.user as Record<string, any>)
         : {};
     const answersInput = body.answers && typeof body.answers === 'object' ? body.answers : {};
-    const answers: Record<string, string> = {};
-    for (const [key, raw] of Object.entries(answersInput)) {
-      const cleaned = String(raw ?? '').trim().slice(0, 300);
-      if (cleaned) answers[key] = cleaned;
-    }
+    const baseMemory =
+      Array.isArray(storedUser.aiMemory) && storedUser.aiMemory.length > 0
+        ? storedUser.aiMemory
+        : Array.isArray(bodyUser.aiMemory) && bodyUser.aiMemory.length > 0
+          ? bodyUser.aiMemory
+          : storedUser.aiMemory || bodyUser.aiMemory;
+    // Эффективные ответы = сохранённая память анкеты + новые ответы (новые важнее).
+    const answers = effectiveMentorAnswers(baseMemory, answersInput);
+    const previousMemory = new Map(
+      normalizeAiMemory(baseMemory).map((entry) => [entry.key, entry.value]),
+    );
+    const memoryChanged = Object.entries(answers).some(
+      ([key, value]) => previousMemory.get(key) !== value,
+    );
+    const nextMemory = memoryChanged ? applyMentorAnswers(baseMemory, answers) : normalizeAiMemory(baseMemory);
     const mergedUser: Record<string, any> = {
       ...storedUser,
       ...bodyUser,
-      aiMemory: applyMentorAnswers(storedUser.aiMemory || bodyUser.aiMemory, answers),
+      aiMemory: nextMemory,
     };
-    if (Object.keys(answers).length > 0) {
+    if (memoryChanged) {
       try {
         await saveUserState(userId, {
           ...storedState,
-          user: { ...storedUser, aiMemory: mergedUser.aiMemory },
+          user: { ...storedUser, aiMemory: nextMemory },
         });
       } catch (saveErr: any) {
         console.error('[rank-plan] не удалось сохранить память ИИ:', saveErr?.message || saveErr);
@@ -3509,7 +3527,11 @@ app.post('/api/ai/rank-plan', async (req, res) => {
       if (aiResult?.text) {
         const parsed = parseJsonLoose(aiResult.text);
         if (parsed) {
-          plan = normalizeRankPlan(parsed, fallback, aiResult.provider);
+          plan = normalizeRankPlan(parsed, fallback, aiResult.provider, {
+            goals: combinedGoalInputs,
+            movementId: movement.id,
+            comment: request.comment,
+          });
           provider = plan.provider || aiResult.provider;
           if (combinedGoalInputs.length > 1 && !planCoversCombinedGoals(plan, combinedGoalInputs)) {
             plan = { ...fallback, provider: 'fallback' };

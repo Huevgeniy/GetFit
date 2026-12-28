@@ -44,6 +44,8 @@ export interface MentorContextInput {
     startValue?: number;
     startLevel?: string;
   }>;
+  /** Новые/уточнённые ответы анкеты: важнее сохранённой памяти. */
+  answers?: Record<string, string>;
 }
 
 /** Одна цель внутри совмещённого плана (или обычная одиночная цель). */
@@ -313,11 +315,17 @@ export function resolveWeightStepKg(
 function roundWeightsInText(text: string, stepKg?: number): string {
   const raw = cleanText(text, 1200);
   if (!raw || !stepKg || stepKg <= 0) return raw;
-  return raw.replace(/(-?\d+(?:[.,]\d+)?)\s*(кг|kg)(?![а-яёa-z])/gi, (match, numText) => {
-    const value = Number(String(numText).replace(',', '.'));
-    if (!Number.isFinite(value) || value <= 0) return match;
-    return `${roundToWeightStep(value, stepKg)} кг`;
-  });
+  return raw.replace(
+    /(-?\d+(?:[.,]\d+)?)\s*(кг|kg)(?![а-яёa-z])/gi,
+    (match, numText, _unit, offset, whole) => {
+      const value = Number(String(numText).replace(',', '.'));
+      if (!Number.isFinite(value) || value <= 0) return match;
+      const before = String(whole).slice(Math.max(0, Number(offset) - 16), Number(offset));
+      // «До 67.5 кг» — официальная подпись весовой категории, её не округляем.
+      if (/(?:^|[^а-яёa-z])до\s+$/i.test(before)) return match;
+      return `${roundToWeightStep(value, stepKg)} кг`;
+    },
+  );
 }
 
 function parseExcludedExerciseWords(comment?: string): string[] {
@@ -337,9 +345,17 @@ function parseExcludedExerciseWords(comment?: string): string[] {
 function isExcludedExercise(name: string, words: string[]): boolean {
   if (words.length === 0) return false;
   const normalized = String(name || '').toLowerCase().replace(/ё/g, 'е');
-  return words.some(
-    (word) => normalized.includes(word) || (normalized.length > 3 && word.includes(normalized)),
-  );
+  return words.some((word) => {
+    const clean = String(word || '').toLowerCase().replace(/ё/g, 'е').trim();
+    if (!clean) return false;
+    if (normalized.includes(clean) || (normalized.length > 3 && clean.includes(normalized))) return true;
+    // Простые падежные формы: «становую» → «становая», «приседания» → «приседания».
+    if (clean.length >= 5 && !clean.includes(' ')) {
+      const stem = clean.slice(0, 5);
+      if (normalized.includes(stem)) return true;
+    }
+    return false;
+  });
 }
 
 /** Факты из памяти и данных приложения: их не спрашиваем повторно. */
@@ -350,6 +366,8 @@ export function inferKnownFacts(input: MentorContextInput): Record<string, strin
     const value = cleanText(entry.value, 300);
     if (value) facts[entry.key] = value;
   }
+  // Эффективные ответы (память + новые ответы) важнее старых фактов профиля.
+  Object.assign(facts, sanitizeAnswers(input.answers));
   if (!facts.supplements && user?.activeSupplements?.trim()) {
     facts.supplements = cleanText(user.activeSupplements, 200);
   } else if (!facts.supplements && Array.isArray(user?.micronutrientSupplements) && user.micronutrientSupplements.length > 0) {
@@ -453,6 +471,25 @@ export function applyMentorAnswers(
   return upsertAiMemory(memory, items);
 }
 
+/**
+ * Эффективные ответы анкеты: сохранённая память ИИ + новые ответы.
+ * Новые ответы имеют приоритет над памятью; пустые значения игнорируются.
+ */
+export function effectiveMentorAnswers(
+  memory: AiMemoryEntry[] | undefined,
+  answers: Record<string, string> | undefined,
+): Record<string, string> {
+  const allowed = new Set(AI_MEMORY_FIELDS.map((field) => field.key));
+  const result: Record<string, string> = {};
+  for (const entry of normalizeAiMemory(memory)) {
+    if (!allowed.has(entry.key)) continue;
+    const value = cleanText(entry.value, 300);
+    if (value) result[entry.key] = value;
+  }
+  Object.assign(result, sanitizeAnswers(answers));
+  return result;
+}
+
 const LEVEL_TITLES: Record<string, string> = {
   '3_junior': '3 юношеский',
   '2_junior': '2 юношеский',
@@ -515,9 +552,209 @@ function sanitizeAnswers(raw: unknown): Record<string, string> {
 }
 
 function isHomeStyle(answers: Record<string, string>): boolean {
-  const place = `${answers.training_place || ''} ${answers.equipment || ''}`.toLowerCase();
-  const hasGym = /зал|штанга|стойк|скамь/.test(place) && !/нет зал|без зала/.test(place);
-  return /дом|улиц|площадк|турник|резин/.test(place) && !hasGym;
+  const place = String(answers.training_place || '').toLowerCase();
+  const equipment = String(answers.equipment || '').toLowerCase();
+  if (/дом|улиц|площадк|турник|квартир|резин/.test(place) && !/нет зал|без зала/.test(place)) return true;
+  if (/зал|фитнес|клуб/.test(place)) return false;
+  const combined = `${place} ${equipment}`;
+  const hasGym =
+    /зал|штанга|стойк|скамь|блок|тренажер/.test(combined) && !/нет зал|без зала/.test(combined);
+  return /турник|резин|гантел/.test(equipment) && !hasGym;
+}
+
+function parseAnsweredMinutes(answers: Record<string, string>): number {
+  const match = String(answers.session_minutes || '').match(/\d+(?:[.,]\d+)?/);
+  if (!match) return 0;
+  const value = Number(match[0].replace(',', '.'));
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return clamp(Math.round(value), 15, 180);
+}
+
+function resolveDaysPerWeek(answers: Record<string, string>, comment?: string, fallback = 3): number {
+  let days = parseLeadingNumber(answers.training_days_per_week, fallback, 2, 6);
+  const text = String(comment || '');
+  const explicit =
+    text.match(/(\d+)\s*(?:дн[яей]?|раза?|тренировк[аи]?)\s*в\s*недел[юи]/i) ||
+    text.match(
+      /(?:тренир[а-яё]*|занима[а-яё]*|ходи[а-яё]*|дела[а-яё]*|занят[а-яё]*)\s*(?:по\s+)?(\d+)\s*(?:дн[яей]?|раза?)/i,
+    ) ||
+    text.match(/(\d+)\s*(?:дн[яей]?|раза?)\s*(?:тренир[а-яё]*|занима[а-яё]*|в\s*недел)/i);
+  if (explicit) {
+    const parsed = Number(explicit[1]);
+    if (Number.isFinite(parsed) && parsed >= 2 && parsed <= 6) days = Math.round(parsed);
+  } else if (/меньше\s+(?:дн|тренир)|пореже|реже/i.test(text)) {
+    days = Math.max(2, days - 1);
+  } else if (/больше\s+(?:дн|тренир)|почаще|чаще/i.test(text)) {
+    days = Math.min(6, days + 1);
+  }
+  return days;
+}
+
+const RESTRICTION_STOP =
+  /^(?:нет|ничего|никаких|нельзя|не|делать|делаю|убери|убрать|исключи|исключить|без|из-за|потому|что|так|как|ограничений|травм|травма|болит|беспокоит|боль|сильно|слегка)$/i;
+
+function parseExercisePhrases(raw: unknown): string[] {
+  const text = cleanText(raw, 400).toLowerCase().replace(/ё/g, 'е');
+  if (
+    !text ||
+    (/^(?:нет|ничего|никаких|без ограничений|нет ограничений|здоров)\b/i.test(text) &&
+      !/бол|беспоко|травм|грыж|операц|плеч|колен|спин|поясниц|локт|кист|бедр|шея|нельзя/i.test(text))
+  ) {
+    return [];
+  }
+  const phrases = text
+    .split(/[,;/\n]+|\s+(?:и|или)\s+/i)
+    .map((part) =>
+      part
+        .replace(/^(?:нельзя|не\s+делать|не\s+могу|убери|убрать|исключи|исключить|без)\s+/i, '')
+        .replace(/\s+(?:из-за|потому что|так как|по причине).*$/i, '')
+        .replace(/[().]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    )
+    .filter((part) => part.length >= 3 && !RESTRICTION_STOP.test(part));
+  return Array.from(new Set(phrases)).slice(0, 8);
+}
+
+const INJURY_AVOID_RULES: Array<{ pattern: RegExp; avoid: string[] }> = [
+  {
+    pattern: /плеч|плечев|ключиц/i,
+    avoid: [
+      'жим стоя',
+      'жим над голов',
+      'жим гантелей сидя',
+      'жим гантелей под углом',
+      'боковые подъёмы',
+      'отжимания',
+      'брусь',
+      'австралийские подтягивания',
+    ],
+  },
+  {
+    pattern: /колен|колено|мениск/i,
+    avoid: ['приседания', 'присед', 'выпады', 'болгарск'],
+  },
+  {
+    pattern: /спин|поясниц|позвоноч|грыж|радикулит/i,
+    avoid: ['становая', 'румынская тяга', 'тяга штанги в наклоне', 'наклон', 'подъём таза', 'гиперэкстенз'],
+  },
+  {
+    pattern: /локт|кист|запяст|предплеч/i,
+    avoid: ['жим гантелей', 'отжимания', 'брусь', 'сгибания'],
+  },
+  {
+    pattern: /бедр|тазобедр|ягодиц/i,
+    avoid: ['приседания', 'присед', 'выпады', 'румынская тяга', 'подъём таза'],
+  },
+  {
+    pattern: /шея|шейн/i,
+    avoid: ['жим стоя', 'жим над голов', 'шраги'],
+  },
+];
+
+function injuryAvoidWords(answers: Record<string, string>): string[] {
+  const text = cleanText(answers.injuries, 400).toLowerCase().replace(/ё/g, 'е');
+  if (!text) return [];
+  if (/^(?:нет|ничего|здоров|без ограничений|нет ограничений)\b/i.test(text)) {
+    if (!/бол|беспоко|травм[аы]|грыж|операц|плеч|колен|спин|локт|кист|бедр|шея/i.test(text)) return [];
+  }
+  const words: string[] = [];
+  for (const rule of INJURY_AVOID_RULES) {
+    if (rule.pattern.test(text)) words.push(...rule.avoid);
+  }
+  return words;
+}
+
+/** Запрещённые упражнения и ограничения из ответов анкеты. */
+function answerRestrictionWords(answers: Record<string, string>): string[] {
+  const words = [
+    ...parseExercisePhrases(answers.unavailable_exercises),
+    ...parseExercisePhrases(answers.injuries),
+    ...injuryAvoidWords(answers),
+  ];
+  return Array.from(new Set(words));
+}
+
+interface EquipmentAccess {
+  check: boolean;
+  home: boolean;
+  hasDumbbells: boolean;
+  hasBarbell: boolean;
+  hasBlock: boolean;
+  hasPullupBar: boolean;
+  hasBench: boolean;
+}
+
+function equipmentAccess(answers: Record<string, string>): EquipmentAccess {
+  const equipment = cleanText(answers.equipment, 200).toLowerCase().replace(/ё/g, 'е');
+  const raw = `${equipment} ${cleanText(answers.training_place, 80).toLowerCase().replace(/ё/g, 'е')}`.trim();
+  const negated = (pattern: string) =>
+    new RegExp(`(?:нет|без)\\s+[^,;]{0,18}(?:${pattern})`).test(raw);
+  const home = isHomeStyle(answers);
+  const hasDumbbells = /гантел/.test(raw) && !negated('гантел');
+  const hasBarbell = /штанг|блин|плит/.test(raw) && !negated('штанг|блин');
+  const hasBlock = /блок|тренажер|кроссовер/.test(raw) && !negated('блок|тренажер');
+  const hasPullupBar =
+    (/турник|перекладин/.test(raw) && !negated('турник')) || /улиц|площадк/.test(raw);
+  const hasBench = /скам|лавк/.test(raw) && !negated('скам');
+  const vague = !equipment || /вс[её]|полн|разн|базов|много|любое|зал/i.test(equipment);
+  return { check: !vague || home, home, hasDumbbells, hasBarbell, hasBlock, hasPullupBar, hasBench };
+}
+
+function isExerciseAllowedByEquipment(name: string, answers: Record<string, string>): boolean {
+  const access = equipmentAccess(answers);
+  if (!access.check) return true;
+  const text = String(name || '').toLowerCase().replace(/ё/g, 'е');
+  if (/гантел/.test(text) && !access.hasDumbbells) return false;
+  if (/штанг|блин|гриф/.test(text) && !access.hasBarbell) return false;
+  if (/блок|кроссовер|тренажер/.test(text) && !access.hasBlock) return false;
+  if (/турник|подтягиван|перекладин/.test(text) && !access.hasPullupBar) return false;
+  if (/скамье|на скамье/.test(text) && !access.hasBench) return false;
+  return true;
+}
+
+function capitalizeExercise(name: string): string {
+  const clean = cleanText(name, 70);
+  return clean ? `${clean.charAt(0).toUpperCase()}${clean.slice(1)}` : '';
+}
+
+function accessoriesForAnswers(
+  mainName: string,
+  answers: Record<string, string>,
+  excludedWords: string[],
+): string[] {
+  const home = isHomeStyle(answers);
+  const base = accessoriesFor(mainName, home);
+  const pool = [
+    ...base,
+    'Планка',
+    'Растяжка',
+    'Отжимания',
+    'Приседания',
+    'Выпады',
+    'Тяга штанги в наклоне',
+    'Жим гантелей лёжа',
+  ];
+  const favorites = parseExercisePhrases(answers.favorite_exercises);
+  const preferred: string[] = [];
+  for (const favorite of favorites) {
+    const matched = pool.find((name) => isExcludedExercise(name, [favorite]));
+    if (matched) preferred.push(matched);
+    else if (favorite.length >= 5) preferred.push(capitalizeExercise(favorite));
+  }
+  const mainNorm = String(mainName || '').toLowerCase().replace(/ё/g, 'е').trim();
+  const result: string[] = [];
+  for (const candidate of [...preferred, ...pool]) {
+    const name = capitalizeExercise(candidate);
+    if (!name) continue;
+    const lower = name.toLowerCase().replace(/ё/g, 'е');
+    if (lower === mainNorm || result.some((item) => item.toLowerCase().replace(/ё/g, 'е') === lower)) continue;
+    if (isExcludedExercise(name, excludedWords)) continue;
+    if (!isExerciseAllowedByEquipment(name, answers)) continue;
+    result.push(name);
+    if (result.length >= 8) break;
+  }
+  return result.length > 0 ? result : ['Планка', 'Растяжка'];
 }
 
 function accessoriesFor(mainName: string, home: boolean): string[] {
@@ -774,9 +1011,8 @@ function buildFallbackSinglePlan(
   const unit = cleanText(request.unit || movement.unit, 20) || movement.unit;
   const mainName = cleanMovementName(movement);
   const higherBetter = kind !== 'run' && kind !== 'swim' && kind !== 'time';
-  let daysPerWeek = parseLeadingNumber(answers.training_days_per_week, 3, 2, 6);
-  if (/меньше\s+(?:дн|тренир)|пореже|реже/i.test(comment)) daysPerWeek = Math.max(2, daysPerWeek - 1);
-  else if (/больше\s+(?:дн|тренир)|почаще|чаще/i.test(comment)) daysPerWeek = Math.min(6, daysPerWeek + 1);
+  const daysPerWeek = resolveDaysPerWeek(answers, comment, 3);
+  const sessionMinutes = parseAnsweredMinutes(answers);
   const { weeks: rawWeeksCount, note: deadlineNote } = buildWeeksCount(request, today);
   const weeksCount =
     /короче|быстрее|меньше\s+недел|сократ/i.test(comment) && rawWeeksCount > 3
@@ -785,8 +1021,12 @@ function buildFallbackSinglePlan(
   const reference = current > 0 ? current : target;
   const home = isHomeStyle(answers);
   const excludedWords = parseExcludedExerciseWords(comment);
-  let accessories = accessoriesFor(mainName, home).filter((name) => !isExcludedExercise(name, excludedWords));
-  if (accessories.length === 0) accessories = ['Планка', 'Растяжка'];
+  const restrictionWords = Array.from(
+    new Set([...excludedWords, ...answerRestrictionWords(answers)]),
+  );
+  const accessories = accessoriesForAnswers(mainName, answers, restrictionWords);
+  const maxAccessoryCount =
+    sessionMinutes <= 0 ? 3 : sessionMinutes <= 30 ? 1 : sessionMinutes <= 45 ? 2 : 3;
   const slots = buildDaySlots(kind, daysPerWeek);
   const levelLabel = rankLevelTitle(request.level);
 
@@ -811,7 +1051,9 @@ function buildFallbackSinglePlan(
       if (kind === 'strength' || kind === 'reps') {
         const addAccessories = slot.role === 'accessory' || slot.role === 'volume' || slot.role === 'light' || kind === 'reps';
         if (addAccessories) {
-          for (const name of accessories.slice(0, slot.role === 'accessory' ? 3 : 2)) {
+          const limit =
+            slot.role === 'accessory' ? maxAccessoryCount : Math.min(2, maxAccessoryCount);
+          for (const name of accessories.slice(0, limit)) {
             if (name.toLowerCase() === mainName.toLowerCase()) continue;
             exerciseList.push({
               name,
@@ -819,6 +1061,14 @@ function buildFallbackSinglePlan(
               reps: kind === 'reps' ? '8–12' : '10–12',
               note: 'Подсобное упражнение, без отказа в первых подходах.',
             });
+          }
+        }
+      }
+      if (sessionMinutes > 0 && sessionMinutes <= 30) {
+        for (let index = 0; index < exerciseList.length; index += 1) {
+          const exercise = exerciseList[index];
+          if (exercise.sets && exercise.sets > 3) {
+            exerciseList[index] = { ...exercise, sets: 3 };
           }
         }
       }
@@ -851,7 +1101,7 @@ function buildFallbackSinglePlan(
     return {
       title: `${mainName}: ${slot?.focus || day.focus || `день ${index + 1}`}`,
       scheduledDay: 'Любой день',
-      restBetweenExercisesMinutes: 2,
+      restBetweenExercisesMinutes: sessionMinutes > 0 && sessionMinutes <= 30 ? 1 : 2,
       exercises: day.exercises.map((exercise) => {
         const targetWeight =
           exercise.percent && reference > 0 && kind === 'strength'
@@ -930,6 +1180,8 @@ function buildFallbackSinglePlan(
 
   const proteinAnswer = answers.protein_readiness || '';
   const sleepAnswer = answers.sleep_readiness || '';
+  const sleepQuality = answers.sleep_quality || '';
+  const foodPreferences = answers.food_preferences || '';
   const supplementsAnswer = answers.supplements || '';
   const nutrition =
     /нет/i.test(proteinAnswer)
@@ -941,6 +1193,15 @@ function buildFallbackSinglePlan(
           'Распредели белковые продукты на 3–4 приёма пищи в течение дня.',
           'Конкретную норму белка и калорий обсуди с врачом или диетологом — приложение не заменяет консультацию.',
         ];
+  if (/частично/i.test(proteinAnswer)) {
+    nutrition.push('Белок можно добавлять постепенно: один белковый приём пищи в день — уже шаг вперёд.');
+  }
+  if (
+    foodPreferences &&
+    !/^(нет|ничего|без ограничений|нет ограничений|люблю всё|все ем)$/i.test(foodPreferences.trim())
+  ) {
+    nutrition.push(`Учтены предпочтения в еде: ${foodPreferences}.`);
+  }
   const sleep =
     /нет/i.test(sleepAnswer)
       ? [
@@ -951,6 +1212,12 @@ function buildFallbackSinglePlan(
           'Стабильный режим сна и достаточная продолжительность — приоритет в тяжёлые недели.',
           'Если утром пульс выше обычного или сил мало — снизь объём тренировки.',
         ];
+  if (sleepQuality && !/^(нет|не знаю|нормально)$/i.test(sleepQuality.trim())) {
+    sleep.push(`Сон по ответу: ${sleepQuality}. Держи стабильное время подъёма и не сокращай сон в тяжёлые недели.`);
+  }
+  if (/частично/i.test(sleepAnswer)) {
+    sleep.push('Можно начать с одного небольшого шага: фиксированное время подъёма даже в выходные.');
+  }
   const supplements =
     supplementsAnswer && !/^(нет|ничего|нет\.?|ничего не принимаю)$/i.test(supplementsAnswer.trim())
       ? [
@@ -966,8 +1233,19 @@ function buildFallbackSinglePlan(
   if (deadlineNote) warnings.push(deadlineNote);
   if (current <= 0) warnings.push('Текущий результат не указан — веса в процентах считаются от целевого значения.');
   if (home) warnings.push('Учтено, что тренировки проходят не в зале: часть подсобки заменена доступными упражнениями.');
+  if (equipmentAccess(answers).check && !isExerciseAllowedByEquipment(mainName, answers)) {
+    warnings.push(
+      `Основное движение цели (${mainName}) требует оборудования, которого нет в ответе (${answers.equipment || answers.training_place}). Оно сохранено как цель — проверь возможность выполнения или подбери доступный вариант.`,
+    );
+  }
+  if (sessionMinutes > 0) {
+    warnings.push(`Длительность тренировки учтена: ~${sessionMinutes} мин, объём и число упражнений ограничены.`);
+  }
   if (answerContainsUnavailable(answers)) {
     warnings.push(`Ограничение учтено: ${answers.unavailable_exercises}. Проверь, что в плане нет нежелательных упражнений.`);
+  }
+  if (answers.injuries && !/^(нет|ничего|здоров|без ограничений|нет ограничений)$/i.test(answers.injuries.trim())) {
+    warnings.push(`Учтены травмы и ограничения: ${answers.injuries}. При боли остановись и обратись к врачу.`);
   }
   if (movement.source && movement.source.verified === false) {
     warnings.push('Нормативы в приложении требуют сверки с официальной таблицей федерации; цель по значению могла быть рассчитана по встроенной редакции.');
@@ -987,7 +1265,8 @@ function buildFallbackSinglePlan(
 
   const levelTitle = rankLevelTitle(request.level);
   const groupPart = request.groupLabel ? ` (${request.groupLabel})` : '';
-  const baseSummary = `${mainName}${groupPart} — цель «${levelTitle}»: ${formatPlanValue(kind, target)}${request.targetDate ? ` к ${request.targetDate.slice(0, 10)}` : ''}. План на ${weeksCount} нед., ${daysPerWeek} тренировок в неделю.`;
+  const timePart = sessionMinutes > 0 ? `, ~${sessionMinutes} мин на тренировку` : '';
+  const baseSummary = `${mainName}${groupPart} — цель «${levelTitle}»: ${formatPlanValue(kind, target)}${request.targetDate ? ` к ${request.targetDate.slice(0, 10)}` : ''}. План на ${weeksCount} нед., ${daysPerWeek} тренировок в неделю${timePart}.`;
   const summary = roundWeightsInText(
     comment ? `${baseSummary} Правка по комментарию: «${comment.slice(0, 140)}».` : baseSummary,
     stepKg,
@@ -1082,19 +1361,22 @@ function buildCombinedFallbackPlan(
   if (entries.length <= 1) return primaryPlan;
 
   const maxWeeks = Math.max(...entries.map((entry) => entry.plan.weeks?.length || 0));
-  const maxDays = Math.max(...entries.map((entry) => entry.plan.weeks?.[0]?.days?.length || 0));
-  const daysCount = Math.max(1, Math.min(6, Math.max(maxDays, entries.length)));
+  const requestedDays = resolveDaysPerWeek(answers, comment, 3);
+  const daysCount = Math.max(1, Math.min(6, requestedDays));
 
   const weeks: RankPlanWeek[] = [];
   for (let weekIndex = 0; weekIndex < maxWeeks; weekIndex += 1) {
     const days: RankPlanDay[] = [];
+    const entryDayCounts = new Map<number, number>();
     for (let dayIndex = 0; dayIndex < daysCount; dayIndex += 1) {
-      const entry = entries[dayIndex % entries.length];
+      const entryIndex = (dayIndex + weekIndex) % entries.length;
+      const entry = entries[entryIndex];
       const entryWeeks = entry.plan.weeks || [];
       const sourceWeek = entryWeeks[Math.min(weekIndex, Math.max(0, entryWeeks.length - 1))];
       const sourceDays = sourceWeek?.days || [];
       if (sourceDays.length === 0) continue;
-      const ownDayIndex = Math.floor(dayIndex / entries.length);
+      const ownDayIndex = entryDayCounts.get(entryIndex) || 0;
+      entryDayCounts.set(entryIndex, ownDayIndex + 1);
       const sourceDay = sourceDays[ownDayIndex % sourceDays.length];
       if (!sourceDay) continue;
       days.push({
@@ -1561,6 +1843,111 @@ function parseMilestones(raw: unknown, stepKg: number): Array<{ week?: number; t
   return result;
 }
 
+export interface NormalizeRankPlanOptions {
+  /** Цели совмещённого плана (если их больше одной, план обязан покрыть все). */
+  goals?: RankPlanGoalInput[];
+  /** Основное движение цели: его упражнение не считаем нарушением ограничений. */
+  movementId?: string;
+  /** Комментарий правки: запрещённые в нём упражнения тоже нельзя возвращать. */
+  comment?: string;
+}
+
+function planMainExerciseNames(options: NormalizeRankPlanOptions): string[] {
+  const names: string[] = [];
+  const addName = (raw: unknown) => {
+    const name = normalizePlanText(raw);
+    if (name && !names.includes(name)) names.push(name);
+  };
+  const addMovement = (movementId?: string) => {
+    if (!movementId) return;
+    const movement = SPORT_MOVEMENTS.find((item) => item.id === movementId);
+    if (!movement) return;
+    addName(cleanMovementName(movement));
+    for (const alias of movement.aliases || []) addName(alias);
+  };
+  addMovement(options.movementId);
+  for (const goal of options.goals || []) addMovement(goal?.movementId);
+  return names;
+}
+
+function collectPlanExerciseNames(plan: RankGoalPlan): string[] {
+  const names: string[] = [];
+  for (const week of plan.weeks || []) {
+    for (const day of week.days || []) {
+      for (const exercise of day.exercises || []) {
+        if (exercise?.name) names.push(exercise.name);
+      }
+    }
+  }
+  for (const template of plan.templates || []) {
+    for (const exercise of template.exercises || []) {
+      if (exercise?.name) names.push(exercise.name);
+    }
+  }
+  return names;
+}
+
+/**
+ * Проверяет, что ответ ИИ не нарушает ответы анкеты и комментарий:
+ * число тренировочных дней, доступное оборудование и запрещённые упражнения.
+ */
+function planAnswerViolations(
+  plan: RankGoalPlan,
+  fallback: RankGoalPlan,
+  options: NormalizeRankPlanOptions,
+): string[] {
+  const violations: string[] = [];
+  const answers = sanitizeAnswers(fallback.answers);
+  const fallbackDays = Math.max(
+    0,
+    ...(fallback.weeks || []).map((week) => (week.days || []).length),
+  );
+  const answeredDays = parseLeadingNumber(answers.training_days_per_week, 0, 2, 6);
+  let maxDays = fallbackDays > 0 ? fallbackDays : 6;
+  if (answeredDays > 0) maxDays = Math.min(maxDays, answeredDays);
+  if (maxDays > 0) {
+    for (const week of plan.weeks || []) {
+      if ((week.days || []).length > maxDays) {
+        violations.push(`дней в неделе больше ${maxDays}`);
+        break;
+      }
+    }
+  }
+
+  const excludedWords = Array.from(
+    new Set([
+      ...parseExcludedExerciseWords(options.comment),
+      ...answerRestrictionWords(answers),
+    ]),
+  );
+  const equipmentCheck = equipmentAccess(answers).check;
+  const mainNames = planMainExerciseNames(options);
+  const isMainExercise = (name: string) => {
+    if (mainNames.length === 0) return false;
+    const normalized = normalizePlanText(name);
+    return mainNames.some(
+      (mainName) =>
+        normalized === mainName ||
+        normalized.includes(mainName) ||
+        (normalized.length >= 4 && mainName.includes(normalized)),
+    );
+  };
+  if (excludedWords.length > 0 || equipmentCheck) {
+    for (const name of collectPlanExerciseNames(plan)) {
+      if (isMainExercise(name)) continue;
+      if (excludedWords.length > 0 && isExcludedExercise(name, excludedWords)) {
+        violations.push(`запрещённое упражнение: ${name}`);
+        break;
+      }
+      if (equipmentCheck && !isExerciseAllowedByEquipment(name, answers)) {
+        violations.push(`недоступное оборудование: ${name}`);
+        break;
+      }
+    }
+  }
+  return violations;
+}
+
 /**
  * Проверка и нормализация ответа ИИ. Всё, что не прошло проверку,
  * заменяется детерминированным базовым планом; веса округляются до шага.
@@ -1569,6 +1956,7 @@ export function normalizeRankPlan(
   raw: unknown,
   fallback: RankGoalPlan,
   provider: string,
+  options: NormalizeRankPlanOptions = {},
 ): RankGoalPlan {
   const stepKg =
     Number.isFinite(Number(fallback.weightStepKg)) && Number(fallback.weightStepKg) > 0
@@ -1592,12 +1980,14 @@ export function normalizeRankPlan(
   const templates = parseTemplates(value.templates, stepKg);
   const milestones = parseMilestones(value.milestones, stepKg);
 
-  return {
+  const aiSummary = roundWeightsInText(summary, stepKg).slice(0, 600);
+  const aiFeasibility = roundWeightsInText(cleanStr(value.feasibility, 600), stepKg).slice(0, 600);
+  const candidate: RankGoalPlan = {
     id: fallback.id,
     createdAt: fallback.createdAt,
     provider: provider || 'ai',
-    summary: roundWeightsInText(summary || fallback.summary, stepKg).slice(0, 600),
-    feasibility: roundWeightsInText(cleanStr(value.feasibility, 600) || fallback.feasibility || '', stepKg).slice(0, 600),
+    summary: aiSummary || fallback.summary,
+    feasibility: aiFeasibility || fallback.feasibility || '',
     weeklySchedule: weeklySchedule.length ? weeklySchedule : fallback.weeklySchedule,
     weeks: weeks.length ? weeks : fallback.weeks,
     templates: templates.length ? templates : fallback.templates,
@@ -1610,6 +2000,31 @@ export function normalizeRankPlan(
     weightStepKg: stepKg,
     ...(fallback.revisions && fallback.revisions.length > 0 ? { revisions: fallback.revisions } : {}),
   };
+
+  if (planAnswerViolations(candidate, fallback, options).length > 0) {
+    return { ...fallback, weightStepKg: stepKg, provider: 'fallback' };
+  }
+  const combinedGoals = (options.goals || []).filter(
+    (goal) => goal && goal.movementId && Number(goal.targetValue) > 0,
+  );
+  if (combinedGoals.length > 1) {
+    // Совмещённый план должен покрывать обе цели именно в ответе ИИ,
+    // а не за счёт подставленных предупреждений и ориентиров из fallback.
+    const aiCoverage: RankGoalPlan = {
+      ...candidate,
+      summary: aiSummary,
+      feasibility: aiFeasibility,
+      weeklySchedule,
+      weeks,
+      templates,
+      milestones,
+      warnings,
+    };
+    if (!planCoversCombinedGoals(aiCoverage, combinedGoals)) {
+      return { ...fallback, weightStepKg: stepKg, provider: 'fallback' };
+    }
+  }
+  return candidate;
 }
 
 function normalizePlanText(value: unknown): string {
